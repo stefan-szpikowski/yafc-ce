@@ -7,6 +7,26 @@ using Yafc.Model;
 namespace Yafc.RangeAnalysisBenchmark;
 
 /// <summary>
+/// Creates the GLOP solvers of the benchmark, with optional extra parameters for experiments.
+/// </summary>
+internal static class Glop {
+    /// <summary>Extra GLOP parameters in text format (for example "use_dual_simplex:true"), added to every solver created afterwards.</summary>
+    public static string extraParameters { get; set; } = "";
+
+    /// <param name="yafcParameters">Use the relaxed tolerance of <see cref="DataUtils.CreateSolver"/>, like the normal solve.</param>
+    public static Solver Create(bool yafcParameters) {
+        Solver solver = Solver.CreateSolver("GLOP_LINEAR_PROGRAMMING");
+        string parameters = ((yafcParameters ? "solution_feasibility_tolerance:1e-1 " : "") + extraParameters).Trim();
+
+        if (parameters != "" && !solver.SetSolverSpecificParametersAsString(parameters)) {
+            throw new InvalidOperationException("GLOP did not accept the parameters " + parameters);
+        }
+
+        return solver;
+    }
+}
+
+/// <summary>
 /// One persistent GLOP instance of a page's linear program, in which only the chest rows change between solves (RFC §6.2, step 1).
 /// With <c>withCosts</c> it is the normal Yafc problem (minimum cost). Without it, it only asks whether the state is feasible.
 /// </summary>
@@ -23,7 +43,7 @@ internal sealed class StateLp : IDisposable {
     /// GLOP's default (strict) tolerances.</param>
     public StateLp(BenchModel model, bool withCosts, bool yafcParameters) {
         this.model = model;
-        solver = yafcParameters ? DataUtils.CreateSolver() : Solver.CreateSolver("GLOP_LINEAR_PROGRAMMING");
+        solver = Glop.Create(yafcParameters);
         vars = new Variable[model.columnCount];
         constraints = new Constraint[model.rowCount];
         var objective = solver.Objective();
@@ -86,8 +106,10 @@ internal sealed class StateLp : IDisposable {
 }
 
 /// <summary>
-/// The normal Yafc problem (minimum cost, Yafc's parameters) where the constrained rows may be unbalanced by at most a given total, in the
-/// units of the links. Used to size the states whose smallest imbalance is above 0 but below the deadlock threshold.
+/// The normal Yafc problem (minimum cost, Yafc's parameters) where the constrained rows may be unbalanced, in the units of the links.
+/// Without a penalty, the total imbalance is limited by <see cref="Solve"/>: used to size the states whose smallest imbalance is above 0 but
+/// below the deadlock threshold, after the phase-1 LP. With a penalty, each unit of imbalance costs <c>penalty</c>, so one solve gives both a
+/// (nearly) smallest imbalance and the cheapest solution with it (<see cref="SolvePenalty"/>).
 /// </summary>
 internal sealed class SlackLp : IDisposable {
     private readonly BenchModel model;
@@ -97,10 +119,11 @@ internal sealed class SlackLp : IDisposable {
     private readonly Constraint budget;
 
     public int solveCount { get; private set; }
+    public TimeSpan solveTime { get; private set; }
 
-    public SlackLp(BenchModel model) {
+    public SlackLp(BenchModel model, double? penalty = null) {
         this.model = model;
-        solver = DataUtils.CreateSolver();
+        solver = Glop.Create(yafcParameters: true);
         var objective = solver.Objective();
         objective.SetMinimization();
         vars = new Variable[model.columnCount];
@@ -116,7 +139,7 @@ internal sealed class SlackLp : IDisposable {
         }
 
         constraints = new Constraint[model.rowCount];
-        budget = solver.MakeConstraint(0, 0, "imbalance");
+        budget = solver.MakeConstraint(0, penalty == null ? 0 : double.PositiveInfinity, "imbalance");
 
         for (int i = 0; i < constraints.Length; i++) {
             constraints[i] = solver.MakeConstraint(model.rowMin[i], model.rowMax[i], model.rowNames[i]);
@@ -128,6 +151,11 @@ internal sealed class SlackLp : IDisposable {
                 constraints[i].SetCoefficient(negative, -1);
                 budget.SetCoefficient(positive, 1);
                 budget.SetCoefficient(negative, 1);
+
+                if (penalty is double cost) {
+                    objective.SetCoefficient(positive, cost);
+                    objective.SetCoefficient(negative, cost);
+                }
             }
         }
 
@@ -137,6 +165,11 @@ internal sealed class SlackLp : IDisposable {
             }
         }
     }
+
+    /// <summary>
+    /// With a penalty: solves without a limit on the imbalance. Returns the recipes per second, or <see langword="null"/>.
+    /// </summary>
+    public double[]? SolvePenalty(out Solver.ResultStatus status) => Solve(double.PositiveInfinity, out status);
 
     public void SetChestAmounts(double[] amounts) {
         for (int i = 0; i < amounts.Length; i++) {
@@ -151,7 +184,9 @@ internal sealed class SlackLp : IDisposable {
     /// </summary>
     public double[]? Solve(double maximumImbalance, out Solver.ResultStatus status) {
         budget.SetBounds(0, maximumImbalance);
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
         status = solver.Solve();
+        solveTime += System.Diagnostics.Stopwatch.GetElapsedTime(start);
         solveCount++;
 
         if (status is not (Solver.ResultStatus.OPTIMAL or Solver.ResultStatus.FEASIBLE)) {
@@ -175,10 +210,11 @@ internal sealed class Phase1Lp : IDisposable {
     private readonly (Variable positive, Variable negative)?[] slacks;
 
     public int solveCount { get; private set; }
+    public TimeSpan solveTime { get; private set; }
 
     public Phase1Lp(BenchModel model) {
         this.model = model;
-        solver = Solver.CreateSolver("GLOP_LINEAR_PROGRAMMING");
+        solver = Glop.Create(yafcParameters: false);
         var objective = solver.Objective();
         objective.SetMinimization();
         double[] scale = model.rowScale;
@@ -230,7 +266,9 @@ internal sealed class Phase1Lp : IDisposable {
     /// Returns Φ for the current chest amounts, or NaN if GLOP did not find the optimum.
     /// </summary>
     public double Solve(out Solver.ResultStatus status) {
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
         status = solver.Solve();
+        solveTime += System.Diagnostics.Stopwatch.GetElapsedTime(start);
         solveCount++;
 
         return status == Solver.ResultStatus.OPTIMAL ? solver.Objective().Value() : double.NaN;

@@ -11,7 +11,7 @@ dotnet build RangeAnalysisBenchmark/RangeAnalysisBenchmark.csproj -c Release
 cd RangeAnalysisBenchmark/bin/Release/net10.0
 LD_LIBRARY_PATH=$PWD ./RangeAnalysisBenchmark --data <factorio>/data --mods <factorio>/mods --project <file.yafc> --out report.md \
     [--page <name substring>] [--milp-seconds 120] [--max-solves 20000] [--subset-size 10] [--subsets 3] [--random 500] [--seed 1] \
-    [--threshold-per-hour 1] [--scaled-rows 0] [--only decomposition|round3]
+    [--threshold-per-hour 1] [--scaled-rows 0] [--only decomposition|round3|round4|round4b]
 ```
 
 A state deadlocks when its smallest total unbalanced flow (Φ, in the units of the links) is above `--threshold-per-hour` / 3600 per

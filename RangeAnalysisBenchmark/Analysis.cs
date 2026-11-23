@@ -14,8 +14,11 @@ internal static class Analysis {
         ReportStatistics(model, report);
         CheckReproduction(model, report);
 
-        if (settings.only == "round3") {
-            RunWeightExperiment(model, settings, report);
+        if (settings.only is "round3" or "round4" or "round4b") {
+            if (settings.only == "round3") {
+                RunWeightExperiment(model, settings, report);
+            }
+
             CompareStageBChecks(model, settings, report);
             return;
         }
@@ -71,35 +74,92 @@ internal static class Analysis {
     }
 
     /// <summary>
-    /// Runs the same Stage B search (simple states, then Jacobian) with each <see cref="CheckMode"/>, and compares time and results.
+    /// Runs the same Stage B search (simple states, then Jacobian) with each <see cref="CheckMode"/>, with GLOP's default (primal) and the dual
+    /// simplex, and compares time and results. The classifications are checked against the exact phase-1 LP afterwards (not timed).
     /// </summary>
     private static void CompareStageBChecks(BenchModel model, BenchmarkSettings settings, Report report) {
         report.Line("### Stage B: deadlock checks compared (simple states + Jacobian, all chests)");
+        report.Line($"Penalty per unit of imbalance: {StageB.penaltyFactor:G3} × largest recipe cost ({model.columnCosts.Max(Math.Abs):G3}).");
         int[] all = [.. Enumerable.Range(0, model.chests.Length)];
-        Dictionary<CheckMode, double[]> maxima = [];
+        Dictionary<string, double[]> maxima = [];
+        Dictionary<string, double[]> maxImbalances = [];
+        CheckMode[] modes = settings.only == "round4b" ? [CheckMode.StrictLp, CheckMode.Residual]
+            : settings.only == "round4"
+            ? [CheckMode.None, CheckMode.StrictLp, CheckMode.Residual, CheckMode.ResidualPenalty, CheckMode.Penalty]
+            : [CheckMode.None, CheckMode.StrictLp, CheckMode.Residual];
+        string[] variants = settings.only == "round4" ? ["", "use_dual_simplex:true"] : settings.only == "round4b" ? ["use_dual_simplex:true"] : [""];
 
-        foreach (CheckMode mode in new[] { CheckMode.None, CheckMode.StrictLp, CheckMode.Residual }) {
-            using StageB search = new(model, all, new bool[model.chests.Length], mode);
-            Stopwatch time = Stopwatch.StartNew();
-            search.RunSimpleStates(2);
-            TimeSpan simpleTime = time.Elapsed;
-            int simpleStates = search.cornerCount;
-            search.RunJacobianSearch(settings.maxSolves);
-            time.Stop();
-            maxima[mode] = search.max;
-            report.Line($"  {mode}: simple states {simpleStates} in {simpleTime.TotalSeconds:F2} s; total {search.cornerCount} states in {time.Elapsed.TotalSeconds:F2} s "
-                + $"({search.evaluationTime.TotalMilliseconds / Math.Max(1, search.cornerCount):F2} ms per state); LP solves {search.totalSolves} "
-                + $"({(double)search.totalSolves / Math.Max(1, search.cornerCount + search.perturbationSolves):F2} per solve point, {search.perturbationSolves} perturbations); "
-                + $"deadlocks {search.deadlockCount}; not sized {search.infeasibleStates + search.abnormalStates - search.deadlockCount}; "
-                + $"sized below the threshold {search.subThresholdSized}; residual above the threshold after a normal solve {search.residualFallbacks}; "
-                + $"normal LP solved a deadlocked state {search.relaxedButDeadlocked}.");
+        foreach (string variant in variants) {
+            Glop.extraParameters = variant;
+            report.Line($"GLOP parameters: {(variant == "" ? "default (primal simplex)" : variant)}");
+
+            foreach (CheckMode mode in modes) {
+                using StageB search = new(model, all, new bool[model.chests.Length], mode);
+                Stopwatch time = Stopwatch.StartNew();
+                search.RunSimpleStates(2);
+                TimeSpan simpleTime = time.Elapsed;
+                int simpleStates = search.cornerCount;
+                search.RunJacobianSearch(settings.maxSolves);
+                time.Stop();
+                string name = $"{mode}{(variant == "" ? "" : " (dual)")}";
+                maxima[name] = search.max;
+                maxImbalances[name] = search.maxImbalance;
+
+                static string Average(TimeSpan total, int count) => count == 0 ? "-" : $"{total.TotalMilliseconds / count:F2} ms";
+                report.Line($"  {name}: simple states {simpleStates} in {simpleTime.TotalSeconds:F2} s; total {search.cornerCount} states + "
+                    + $"{search.perturbationSolves} perturbations in {time.Elapsed.TotalSeconds:F2} s. LP solves: normal {search.solveCount} "
+                    + $"(avg {Average(search.solveTime, search.solveCount)}), phase-1 {search.strictSolves} (avg {Average(search.strictTime, search.strictSolves)}), "
+                    + $"slack/penalty {search.slackSolves} (avg {Average(search.slackTime, search.slackSolves)}). Deadlocks {search.deadlockCount}; "
+                    + $"not sized {search.infeasibleStates + search.abnormalStates - search.deadlockCount}; sized with an imbalance below the threshold "
+                    + $"{search.subThresholdSized}; normal solution above the threshold {search.residualFallbacks}; normal LP solved a deadlock {search.relaxedButDeadlocked}.");
+
+                if (mode != CheckMode.None) {
+                    VerifyClassification(model, search, report);
+                }
+            }
         }
 
-        foreach (var (a, b) in new[] { (CheckMode.StrictLp, CheckMode.Residual), (CheckMode.None, CheckMode.Residual) }) {
-            int higher = Enumerable.Range(0, model.columnCount).Count(m => !Matches(maxima[a][m], maxima[b][m]));
-            int lower = Enumerable.Range(0, model.columnCount).Count(m => !Matches(maxima[b][m], maxima[a][m]));
-            report.Line($"  Worst-case recipes per second, {b} vs {a}: higher in {higher} columns, lower in {lower} columns.");
+        Glop.extraParameters = "";
+        string reference = maxima.Keys.First(n => n.StartsWith("StrictLp", StringComparison.Ordinal));
+
+        foreach (string name in maxima.Keys.Where(n => n != reference)) {
+            int higher = Enumerable.Range(0, model.columnCount).Count(m => !Matches(maxima[reference][m], maxima[name][m]));
+            int[] lower = [.. Enumerable.Range(0, model.columnCount).Where(m => !Matches(maxima[name][m], maxima[reference][m]))];
+            int sloppy = lower.Count(m => maxImbalances[reference][m] > StageA.threshold);
+            report.Line($"  Worst-case recipes per second, {name} vs {reference}: higher in {higher} columns, lower in {lower.Length} columns; "
+                + $"in {sloppy} of the lower columns, the {reference} maximum comes from a solution whose own imbalance is above the threshold.");
+
+            foreach (int m in lower.Take(8)) {
+                report.Line($"    {model.columnNames[m]}: {maxima[name][m]:G4} vs {maxima[reference][m]:G4} (imbalance of the {reference} solution "
+                    + $"{maxImbalances[reference][m] * 3600:G4}/h; of the {name} solution {maxImbalances[name][m] * 3600:G4}/h)");
+            }
         }
+    }
+
+    /// <summary>
+    /// Checks every classification of <paramref name="search"/> against the exact phase-1 LP.
+    /// </summary>
+    private static void VerifyClassification(BenchModel model, StageB search, Report report) {
+        using Phase1Lp exact = new(model);
+        int wrongDeadlock = 0, missedDeadlock = 0, notSmallest = 0;
+        double worstExcess = 0;
+
+        foreach (var (key, imbalance) in search.checkedImbalance) {
+            bool[] state = [.. key.Select(c => c == '1')];
+            exact.SetChestAmounts(model.Amounts(state));
+            double phi = exact.Solve(out _);
+            bool deadlocked = phi > StageA.threshold;
+            wrongDeadlock += !deadlocked && imbalance > StageA.threshold ? 1 : 0;
+            missedDeadlock += deadlocked && imbalance <= StageA.threshold ? 1 : 0;
+
+            if (imbalance > phi + 1e-7) {
+                notSmallest++;
+                worstExcess = Math.Max(worstExcess, imbalance - phi);
+            }
+        }
+
+        report.Line($"    Check of {search.checkedImbalance.Count} classifications against the exact phase-1 LP: false deadlocks {wrongDeadlock}, "
+            + $"missed deadlocks {missedDeadlock}; imbalance above the smallest possible in {notSmallest} states (largest excess {worstExcess * 3600:G3}/h).");
     }
 
     /// <summary>
