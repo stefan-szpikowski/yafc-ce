@@ -194,6 +194,7 @@ public class PreferencesScreen : PseudoScreen {
             }
         }
 
+        BuildDeadlockTolerances(gui, settings);
         gui.AllocateSpacing();
 
         if (gui.BuildCheckBox(LSs.PrefsShowInaccessibleMilestoneOverlays, preferences.showMilestoneOnInaccessible, out newValue)) {
@@ -212,6 +213,40 @@ public class PreferencesScreen : PseudoScreen {
 
         if (gui.BuildCheckBox(LSs.PrefsExportEntitiesWithFuelFilterSet, Preferences.Instance.exportEntitiesWithFuelFilter, out newValue)) {
             Preferences.Instance.exportEntitiesWithFuelFilter = newValue;
+        }
+    }
+
+    /// <summary>
+    /// Builds the three deadlock tolerances of the range analysis. They are stored per second and shown per hour, because they are small.
+    /// </summary>
+    private static void BuildDeadlockTolerances(ImGui gui, ProjectSettings settings) {
+        using (gui.EnterRowWithHelpIcon(LSs.PrefsDeadlockToleranceHint)) {
+            gui.BuildText(LSs.PrefsDeadlockTolerance, topOffset: 0.5f);
+        }
+
+        float? edit(string label, float perSecond) {
+            using (gui.EnterRow()) {
+                gui.BuildText(label, topOffset: 0.5f);
+                DisplayAmount perHour = new(perSecond * 3600);
+
+                if (gui.BuildFloatInput(perHour, TextBoxDisplayStyle.DefaultTextInput) && perHour.Value > 0) {
+                    return perHour.Value / 3600;
+                }
+            }
+
+            return null;
+        }
+
+        if (edit(LSs.PrefsDeadlockToleranceItems, settings.deadlockToleranceItems) is float items) {
+            settings.RecordUndo().deadlockToleranceItems = items;
+        }
+
+        if (edit(LSs.PrefsDeadlockToleranceFluids, settings.deadlockToleranceFluids) is float fluids) {
+            settings.RecordUndo().deadlockToleranceFluids = fluids;
+        }
+
+        if (edit(LSs.PrefsDeadlockToleranceEnergy, settings.deadlockToleranceEnergy) is float energy) {
+            settings.RecordUndo().deadlockToleranceEnergy = energy;
         }
     }
 

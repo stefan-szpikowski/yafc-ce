@@ -98,6 +98,46 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
     }
 
     /// <summary>
+    /// Gets the desired products of this table whose chests can be full: their minimum is below their amount.
+    /// </summary>
+    public IEnumerable<ProductionLink> VariableChests() => links.Where(l => l.amount > 0 && l.rangeMin < l.amount);
+
+    /// <summary>
+    /// Shows the scenario in which the chest of <paramref name="chest"/> is full if it requests in the shown state, or requests if it is full.
+    /// The other chests stay as they are; without full chests, the sheet shows the nominal state.
+    /// </summary>
+    public void ShowChestToggled(ProductionLink chest) {
+        HashSet<ProductionLink> full = [.. scenario?.fullChests ?? []];
+
+        if (!full.Remove(chest)) {
+            _ = full.Add(chest);
+        }
+
+        ShowFullChests(full);
+    }
+
+    /// <summary>
+    /// Shows the scenario in which only the chest of <paramref name="chest"/> requests: all other chests are full.
+    /// </summary>
+    public void ShowChestAlone(ProductionLink chest) => ShowFullChests(VariableChests().Where(l => l != chest));
+
+    /// <summary>
+    /// Shows the scenario in which the chests of <paramref name="fullChests"/> are full, or the nominal state if there are none.
+    /// </summary>
+    private void ShowFullChests(IEnumerable<ProductionLink> fullChests) {
+        HashSet<ProductionLink> variable = [.. VariableChests()];
+        List<ProductionLink> full = [.. fullChests.Where(variable.Contains)];
+
+        if (full.Count == 0) {
+            ShowNominal();
+
+            return;
+        }
+
+        ShowScenario(new ChestScenario(full, links.Where(l => l.amount > 0).Select(l => (l, l.rangeMin, l.amount)), []));
+    }
+
+    /// <summary>
     /// Shows a chest scenario instead of the nominal state, and adds it to the <see cref="scenarioHistory"/>. The sheet never switches to a
     /// scenario by itself. The scenario is not saved and not recorded in the undo history.
     /// </summary>

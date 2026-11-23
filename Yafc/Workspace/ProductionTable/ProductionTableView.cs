@@ -38,6 +38,8 @@ public class ProductionTableView : ProjectPageView<ProductionTable> {
     }
 
     private class RecipePadColumn(ProductionTableView view) : ProductionTableDataColumn(view, "", 3f, hasMenu: false) {
+        public override void BuildHeader(ImGui gui) => view.BuildRangeAnalysisButton(gui);
+
         public override void BuildElement(ImGui gui, RecipeRow row) {
             gui.allocator = RectAllocator.Center;
             gui.spacing = 0f;
@@ -1187,6 +1189,38 @@ goodsHaveNoProduction:;
                 link.RecordUndo().algorithm = newValue ? LinkAlgorithm.AllowOverProduction : LinkAlgorithm.Match;
             }
 
+            if (type == ProductDropdownType.DesiredProduct && link != null && link.owner == model && model.rangeAnalysisEnabled && link.amount > 0) {
+                using (gui.EnterRowWithHelpIcon(LSs.RangeAnalysisMinimumHint)) {
+                    gui.BuildText(LSs.RangeAnalysisMinimum, topOffset: 0.5f);
+                    DisplayAmount minimum = new(link.rangeMin, goods.target.flowUnitOfMeasure);
+
+                    if (gui.BuildFloatInput(minimum, TextBoxDisplayStyle.DefaultTextInput) && minimum.Value >= 0) {
+                        link.RecordUndo().amountMin = Math.Min(minimum.Value, link.amount);
+                        // Show the new value (formatted) at once, in this field and in the amount under the chest, not after the analysis.
+                        gui.Rebuild();
+                        targetGui.Rebuild();
+                    }
+                }
+
+                // A chest with a fixed target (minimum = amount) is the same when full, so it has no scenarios of its own.
+                if (link.rangeMin < link.amount) {
+                    bool full = model.scenario?.IsFull(link) == true;
+
+                    if (gui.BuildButton(full ? LSs.RangeAnalysisShowChestRequesting : LSs.RangeAnalysisShowChestFull)
+                        .WithTooltip(gui, LSs.RangeAnalysisShowChestToggledHint) && gui.CloseDropdown()) {
+
+                        model.ShowChestToggled(link);
+                    }
+
+                    // With one chest that can be full, it requests alone in the nominal state.
+                    if (model.VariableChests().Skip(1).Any()
+                        && gui.BuildButton(LSs.RangeAnalysisShowAlone).WithTooltip(gui, LSs.RangeAnalysisShowAloneHint) && gui.CloseDropdown()) {
+
+                        model.ShowChestAlone(link);
+                    }
+                }
+            }
+
             if (iLink != null && gui.BuildButton(LSs.ProductionTableViewLinkSummary) && gui.CloseDropdown()) {
                 ProductionLinkSummaryScreen.Show(iLink.DisplayLink);
             }
@@ -1336,6 +1370,12 @@ goodsHaveNoProduction:;
             };
         }
 
+        if (element.owner == model && model.rangeAnalysisEnabled && element.amount > 0) {
+            DrawChest(gui, element, iconColor, tooltipOptions);
+
+            return;
+        }
+
         DisplayAmount amount = new(element.amount, element.goods.target.flowUnitOfMeasure);
         switch (gui.BuildFactorioObjectWithEditableAmount(element.goods, amount, ButtonDisplayStyle.ProductionTableScaled(iconColor), tooltipOptions: tooltipOptions)) {
             case GoodsWithAmountEvent.LeftButtonClick:
@@ -1347,6 +1387,45 @@ goodsHaveNoProduction:;
                 break;
             case GoodsWithAmountEvent.TextEditing when amount.Value != 0:
                 element.RecordUndo().amount = amount.Value;
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Draws a desired product of the root table in the range analysis mode: an output chest with the range "min–max". In a chest
+    /// scenario, a full chest shows its minimum in grey.
+    /// </summary>
+    private void DrawChest(ImGui gui, ProductionLink element, SchemeColor iconColor, ObjectTooltipOptions tooltipOptions) {
+        UnitOfMeasure unit = element.goods.target.flowUnitOfMeasure;
+        string text = DataUtils.FormatAmountRange(element.rangeMin, element.amount, unit);
+
+        if (model.scenario?.IsFull(element) == true) {
+            // A full chest is grey, unless its link is unbalanced: then the red of the deadlock is more important.
+            if (!element.flags.HasFlags(ProductionLink.Flags.LinkNotMatched)) {
+                iconColor = SchemeColor.Grey;
+            }
+
+            string full = LSs.RangeAnalysisFullChest.L(DataUtils.FormatAmount(element.rangeMin, unit), DataUtils.FormatAmount(element.amount, unit));
+            tooltipOptions.DrawBelowHeader += gui => gui.BuildText(full, TextBlockDisplayStyle.WrappedText);
+        }
+
+        switch (gui.BuildFactorioObjectWithEditableText(element.goods, text, out string newText, ButtonDisplayStyle.ProductionTableScaled(iconColor),
+            tooltipOptions)) {
+
+            case GoodsWithAmountEvent.LeftButtonClick:
+                OpenProductDropdown(gui, gui.lastRect, element.goods, element.amount, element, ProductDropdownType.DesiredProduct, null, element.owner);
+                break;
+            case GoodsWithAmountEvent.RightButtonClick:
+                RebuildIf(element.Destroy());
+                break;
+            case GoodsWithAmountEvent.TextEditing when DataUtils.TryParseAmountRange(newText, out float? min, out float max, unit) && max != 0:
+                // A single amount changes the maximum and keeps the minimum (limited to the new maximum).
+                element.RecordUndo().amount = max;
+
+                if (min != null || element.amountMin > max) {
+                    element.amountMin = Math.Min(min ?? max, max);
+                }
+
                 break;
         }
     }
@@ -1571,8 +1650,8 @@ goodsHaveNoProduction:;
         for (int i = firstProduct; i < flow.Length; i++) {
             float amt = flow[i].amount;
 
-            if (isForSummary) {
-                amt -= flow[i].link?.amount ?? 0;
+            if (isForSummary && flow[i].link is IProductionLink link) {
+                amt -= table.ShownAmount(link);
             }
 
             if (amt <= 0f) {
@@ -1715,7 +1794,211 @@ goodsHaveNoProduction:;
 
     protected override void BuildHeader(ImGui gui) {
         base.BuildHeader(gui);
+        BuildRangeAnalysisHeader(gui);
         flatHierarchyBuilder.BuildHeader(gui);
+    }
+
+    /// <summary>
+    /// Builds the banner of the range analysis. It is shown whenever the mode is on, and it describes the scenario that the sheet shows
+    /// and the latest finished analysis: red if the shown scenario deadlocks, orange if it is balanced but another scenario deadlocks, green if
+    /// the player balanced the shown scenario, and otherwise the status of the analysis (light green when no deadlock is proven, light yellow
+    /// while it is not). The sheet never switches to a scenario by itself. The banner is one row; the details are in the tooltip of its text.
+    /// </summary>
+    private void BuildRangeAnalysisHeader(ImGui gui) {
+        if (model == null || !model.rangeAnalysisEnabled) {
+            return;
+        }
+
+        ChestScenario? shown = model.scenario;
+        RangeAnalysisResult? finished = model.rangeAnalysis?.finishedResult;
+        ChestScenario? witness = finished?.witness;
+        bool updating = model.rangeAnalysis?.result.isRunning ?? true;
+        (string label, Action action) backToBase = (LSs.RangeAnalysisBackToNominal, model.ShowNominal);
+
+        if (shown != null) {
+            // While the analysis runs again after an edit, the scenario keeps the imbalances of the previous analysis.
+            if (witness?.SameState(shown) ?? shown.imbalances.Count > 0) {
+                // The kind of the deadlock (with some chests full, or with all chests requesting) is the first line of the tooltip.
+                BuildRangeAnalysisBanner(gui, SchemeColor.Error, SchemeColor.ErrorText, updating, LSs.RangeAnalysisShowingScenario,
+                    DeadlockText(shown) + "\n" + DeadlockDetails(shown), LSs.RangeAnalysisConversionHint, backToBase);
+            }
+            else if (witness != null) {
+                BuildRangeAnalysisBanner(gui, SchemeColor.Warning, SchemeColor.WarningText, updating,
+                    LSs.RangeAnalysisScenarioBalancedOtherDeadlock + " " + DeadlockText(witness), DeadlockDetails(witness), LSs.RangeAnalysisConversionHint,
+                    (LSs.RangeAnalysisShowScenario, () => model.ShowScenario(witness)), backToBase);
+            }
+            else {
+                // Not GreenText: it is black also in the dark mode, where the green is dark.
+                BuildRangeAnalysisBanner(gui, SchemeColor.Green, SchemeColor.BackgroundText, updating, LSs.RangeAnalysisScenarioBalanced,
+                    ChestsDetails(shown), null, backToBase);
+            }
+        }
+        else if (witness?.fullChests.Count == 0) {
+            // The base scenario itself deadlocks.
+            BuildRangeAnalysisBanner(gui, SchemeColor.Error, SchemeColor.ErrorText, updating, DeadlockText(witness), DeadlockDetails(witness),
+                LSs.RangeAnalysisConversionHint);
+        }
+        else if (witness != null) {
+            BuildRangeAnalysisBanner(gui, SchemeColor.Warning, SchemeColor.WarningText, updating,
+                LSs.RangeAnalysisNominalBalancedOtherDeadlock + " " + DeadlockText(witness), DeadlockDetails(witness), LSs.RangeAnalysisConversionHint,
+                (LSs.RangeAnalysisShowScenario, () => model.ShowScenario(witness)));
+        }
+        else {
+            // No deadlock (yet): the status of the analysis, which the button of the mode also shows. A light color, so that the banner does not
+            // blend with the tabs above it.
+            var (status, hint, color) = DescribeRangeAnalysis(model.rangeAnalysis?.result);
+            var (background, text) = color switch {
+                SchemeColor.Green => (SchemeColor.TagColorGreen, SchemeColor.BackgroundText),
+                SchemeColor.Error => (SchemeColor.Error, SchemeColor.ErrorText),
+                _ => (SchemeColor.TagColorYellow, SchemeColor.BackgroundText),
+            };
+            BuildRangeAnalysisBanner(gui, background, text, false, status, hint, null);
+        }
+    }
+
+    /// <summary>
+    /// Returns the short description of a deadlocked scenario for the banner. Its full chests and unbalanced links are in
+    /// <see cref="DeadlockDetails"/>.
+    /// </summary>
+    private static string DeadlockText(ChestScenario deadlock)
+        => deadlock.fullChests.Count == 0 ? LSs.RangeAnalysisDeadlockAllRequesting : LSs.RangeAnalysisDeadlockFullChests;
+
+    /// <summary>Returns the full chests of a scenario, for the tooltip of the banner, or <see langword="null"/> if it has none.</summary>
+    private static string? ChestsDetails(ChestScenario scenario) => scenario.fullChests.Count == 0 ? null
+        : LSs.RangeAnalysisFullChestsHint.L(string.Join(LSs.ListSeparator, scenario.fullChests.Select(l => l.goods.target.locName)));
+
+    /// <summary>
+    /// Returns the details of a deadlocked scenario for the tooltip of the banner: its full chests and all links that cannot be balanced.
+    /// </summary>
+    private static string DeadlockDetails(ChestScenario deadlock) {
+        List<string> lines = [];
+
+        if (ChestsDetails(deadlock) is string chests) {
+            lines.Add(chests);
+        }
+
+        foreach (var imbalance in deadlock.imbalances) {
+            IObjectWithQuality<Goods> goods = imbalance.link.goods;
+            string amount = DataUtils.FormatAmount(MathF.Abs(imbalance.amount), goods.target.flowUnitOfMeasure);
+            lines.Add(imbalance.amount > 0 ? LSs.RangeAnalysisSurplus.L(goods.target.locName, amount) : LSs.RangeAnalysisShortage.L(goods.target.locName, amount));
+        }
+
+        return string.Join("\n", lines);
+    }
+
+    /// <summary>
+    /// Builds the small button that switches the range analysis mode, in the left corner of the column headers. Its color shows the status of
+    /// the analysis, and its tooltip describes it.
+    /// </summary>
+    private void BuildRangeAnalysisButton(ImGui gui) {
+        if (model == null) {
+            return;
+        }
+
+        bool enabled = model.rangeAnalysisEnabled;
+        var (status, hint, color) = enabled ? DescribeRangeAnalysis(model.rangeAnalysis?.result)
+            : (LSs.RangeAnalysisOff, null, SchemeColor.BackgroundTextFaint);
+
+        if (enabled && color == SchemeColor.BackgroundTextFaint) {
+            color = SchemeColor.BackgroundText; // Running: visible, but not a result yet.
+        }
+        else if (color == SchemeColor.Green) {
+            color = SchemeColor.GreenIcon; // The green background is too dark for an icon in the dark mode.
+        }
+
+        string tooltip = LSs.RangeAnalysis + ": " + status + (hint == null ? "" : "\n" + hint) + "\n\n" + LSs.RangeAnalysisHint + "\n\n"
+            + (enabled ? LSs.RangeAnalysisClickToSwitchOff : LSs.RangeAnalysisClickToSwitchOn);
+
+        // The same size and position as the menu buttons of the other column headers (TextDataColumn.BuildHeader).
+        Rect cell = gui.statePosition;
+        Rect rect = new Rect(cell.X + ((cell.Width - 2f) / 2), cell.Y - 0.1f, 2f, 2f);
+
+        if (gui.isBuilding) {
+            gui.DrawIcon(rect, Icon.Search, color);
+        }
+
+        ButtonEvent evt = gui.BuildButton(rect, SchemeColor.None, SchemeColor.Grey);
+
+        if (evt == ButtonEvent.MouseOver) {
+            gui.ShowTooltip(rect, tooltip, 25f);
+        }
+        else if (evt == ButtonEvent.Click) {
+            model.RecordUndo().rangeAnalysisEnabled = !enabled;
+        }
+    }
+
+    private static (string text, string? hint, SchemeColor color) DescribeRangeAnalysis(RangeAnalysisResult? result) {
+        switch (result?.status) {
+            case null or RangeAnalysisStatus.Waiting:
+                return (LSs.RangeAnalysisWaiting, null, SchemeColor.BackgroundTextFaint);
+            case RangeAnalysisStatus.Analysing when result.step == RangeAnalysisStep.Proof:
+                return (LSs.RangeAnalysisProof, LSs.RangeAnalysisProofHint, SchemeColor.BackgroundTextFaint);
+            case RangeAnalysisStatus.Analysing:
+                return (LSs.RangeAnalysisSingleChests, LSs.RangeAnalysisSingleChestsHint, SchemeColor.BackgroundTextFaint);
+            case RangeAnalysisStatus.DeadlockFound:
+                return (LSs.RangeAnalysisDeadlockFound, null, SchemeColor.Error);
+            case RangeAnalysisStatus.NoDeadlockProven:
+                return (LSs.RangeAnalysisProven, LSs.RangeAnalysisProvenHint, SchemeColor.Green);
+            case RangeAnalysisStatus.NoDeadlockNotProven:
+                string hint = double.IsFinite(result.boundFactor)
+                    ? LSs.RangeAnalysisNotProvenHint.L(DataUtils.FormatAmount((float)result.boundFactor, UnitOfMeasure.None))
+                    : LSs.RangeAnalysisNotProvenNoBoundHint;
+
+                if (result.proofSolverUnavailable) {
+                    hint += "\n" + LSs.RangeAnalysisProofSolverUnavailable;
+                }
+
+                return (LSs.RangeAnalysisNotProven, hint, SchemeColor.BackgroundText);
+            default:
+                return (LSs.RangeAnalysisFailed.L(result.error ?? ""), null, SchemeColor.Error);
+        }
+    }
+
+    /// <summary>The padding of the buttons of the banner: smaller than usual, so that the banner stays one line of text high.</summary>
+    private static readonly Padding BannerButtonPadding = new(0.5f, 0.1f);
+
+    /// <summary>
+    /// Builds the banner of the range analysis: one row with a text on the left (wrapped if needed, with its details in a tooltip), and the
+    /// buttons side by side and a help icon on the right. The buttons are low, so the row is about one line of text high.
+    /// </summary>
+    /// <param name="rowText">The text of the banner.</param>
+    /// <param name="details">The tooltip of the text, or <see langword="null"/>.</param>
+    /// <param name="help">The tooltip of the help icon at the right end, or <see langword="null"/> for no icon.</param>
+    /// <param name="buttons">The buttons, from left to right: their labels and actions.</param>
+    private static void BuildRangeAnalysisBanner(ImGui gui, SchemeColor background, SchemeColor text, bool updating, string rowText, string? details,
+        string? help, params (string label, Action action)[] buttons) {
+
+        using (gui.EnterGroup(new Padding(0.5f, 0.2f), RectAllocator.LeftAlign, text)) {
+            using (gui.EnterRow(allocator: RectAllocator.RightRow)) {
+                if (help != null) {
+                    gui.BuildIcon(Icon.Help, 1.25f, text);
+                    _ = gui.BuildButton(gui.lastRect, SchemeColor.None, SchemeColor.None).WithTooltip(gui, help);
+                }
+
+                foreach (var (label, action) in buttons.Reverse()) {
+                    if (gui.BuildButton(label, padding: BannerButtonPadding)) {
+                        action();
+                    }
+                }
+
+                gui.allocator = RectAllocator.RemainingRow;
+
+                if (updating) {
+                    rowText += " " + LSs.RangeAnalysisUpdating;
+                }
+
+                // Next to buttons the text starts at the height of their text.
+                gui.BuildText(rowText, TextBlockDisplayStyle.WrappedText, topOffset: buttons.Length > 0 ? BannerButtonPadding.top : 0f);
+
+                if (details != null) {
+                    _ = gui.BuildButton(gui.lastRect, SchemeColor.None, SchemeColor.None).WithTooltip(gui, details);
+                }
+            }
+        }
+
+        if (gui.isBuilding) {
+            gui.DrawRectangle(gui.lastRect, background);
+        }
     }
 
     protected override void BuildPageTooltip(ImGui gui, ProductionTable contents) {

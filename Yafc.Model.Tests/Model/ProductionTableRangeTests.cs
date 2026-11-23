@@ -115,6 +115,47 @@ public class ProductionTableRangeTests {
     }
 
     [Fact]
+    public void ShowChestToggled_FillsAndEmptiesAChest() {
+        Sheet sheet = CreateSheet();
+
+        sheet.table.ShowChestToggled(sheet.b);
+        Assert.Equal([sheet.b], sheet.table.scenario!.fullChests);
+
+        sheet.table.ShowChestToggled(sheet.a);
+        Assert.Equal([sheet.a, sheet.b], sheet.table.scenario!.fullChests);
+
+        sheet.table.ShowChestToggled(sheet.b);
+        Assert.Equal([sheet.a], sheet.table.scenario!.fullChests);
+
+        // Without full chests, the sheet shows the nominal state.
+        sheet.table.ShowChestToggled(sheet.a);
+        Assert.Null(sheet.table.scenario);
+        Assert.Equal(3, sheet.table.scenarioHistory.Count); // {b}, {a, b} and {a}.
+    }
+
+    [Fact]
+    public void ShowChestAlone_FillsTheOtherChests() {
+        Sheet sheet = CreateSheet();
+
+        sheet.table.ShowChestAlone(sheet.a);
+
+        // The waste link is not a chest (its amount is 0).
+        Assert.Equal([sheet.b], sheet.table.scenario!.fullChests);
+    }
+
+    [Fact]
+    public void ShowChestAlone_IgnoresAChestWithAFixedTarget() {
+        Sheet sheet = CreateSheet();
+        sheet.a.amountMin = 1;
+
+        Assert.Equal([sheet.b], sheet.table.VariableChests());
+        sheet.table.ShowChestToggled(sheet.a);
+        Assert.Null(sheet.table.scenario);
+        sheet.table.ShowChestAlone(sheet.b);
+        Assert.Null(sheet.table.scenario);
+    }
+
+    [Fact]
     public async Task EditingAChest_EndsTheScenarioAndForgetsIt() {
         Sheet sheet = CreateSheet();
         ChestScenario shown = await AnalyseAndShowDeadlock(sheet);
