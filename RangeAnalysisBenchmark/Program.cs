@@ -1,0 +1,115 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using Yafc.Model;
+using Yafc.Parser;
+
+namespace Yafc.RangeAnalysisBenchmark;
+
+/// <summary>
+/// Temporary benchmark of the range analysis (RFC stages A and B) on the pages of a real project. Not intended for upstream.
+/// Usage: RangeAnalysisBenchmark --data &lt;factorio data&gt; --mods &lt;mods folder&gt; --project &lt;file.yafc&gt; --out &lt;report.md&gt;
+///   [--page &lt;name substring&gt;] [--milp-seconds 120] [--max-solves 20000] [--subset-size 10] [--subsets 3] [--random 500] [--seed 1]
+/// </summary>
+public static class Program {
+    public static async Task<int> Main(string[] args) {
+        Dictionary<string, string> options = [];
+
+        for (int i = 0; i + 1 < args.Length; i += 2) {
+            options[args[i].TrimStart('-')] = args[i + 1];
+        }
+
+        if (!options.ContainsKey("data") || !options.ContainsKey("project") || !options.ContainsKey("out")) {
+            Console.Error.WriteLine("Usage: RangeAnalysisBenchmark --data <factorio data> --mods <mods> --project <file.yafc> --out <report.md> [--page <name>]");
+            return 2;
+        }
+
+        // YafcLib changes the current directory, so resolve the paths first.
+        string data = Path.GetFullPath(options["data"]);
+        string mods = options.TryGetValue("mods", out string? m) ? Path.GetFullPath(m) : "";
+        string project = Path.GetFullPath(options["project"]);
+        string output = Path.GetFullPath(options["out"]);
+        BenchmarkSettings settings = new() {
+            pageFilter = options.GetValueOrDefault("page"),
+            milpTime = TimeSpan.FromSeconds(Number(options, "milp-seconds", 120)),
+            maxSolves = (int)Number(options, "max-solves", 20000),
+            subsetSize = (int)Number(options, "subset-size", 10),
+            subsets = (int)Number(options, "subsets", 3),
+            randomCorners = (int)Number(options, "random", 500),
+            seed = (int)Number(options, "seed", 1),
+        };
+
+        YafcLib.RegisterDefaultAnalysis();
+        using Report report = new(output);
+        report.Line("# Range analysis benchmark");
+        report.Line($"Date: {DateTime.Now:yyyy-MM-dd HH:mm}, project: {Path.GetFileName(project)}, data: {data}, mods: {mods}");
+        report.Line($"Settings: {settings}");
+
+        ErrorCollector errors = new();
+        DateTime loadStart = DateTime.Now;
+        Project loaded = FactorioDataSource.Parse(data, mods, project, false, false, new QuietProgress(), errors, "en", false, false);
+        report.Line($"Loaded in {(DateTime.Now - loadStart).TotalSeconds:F1} s, errors: {errors.severity}.");
+
+        foreach (var (error, severity) in errors.GetArrErrors()) {
+            report.Line($"  load {severity}: {error}");
+        }
+
+        // Like MainScreen.SetProject (the model thread switcher stays the synchronous default).
+        Project.current = loaded;
+        DataUtils.SetupForProject(loaded);
+
+        SolverChecks.Run(report);
+
+        foreach (var page in loaded.pages) {
+            if (page.content is not ProductionTable table) {
+                continue;
+            }
+
+            if (settings.pageFilter != null && !page.name.Contains(settings.pageFilter, StringComparison.OrdinalIgnoreCase)) {
+                continue;
+            }
+
+            report.Section($"Page \"{page.name}\"");
+            string? solveError = await page.ExternalSolve();
+            report.Line($"Normal Yafc solve: {solveError ?? "OK"}");
+            SolverModel solverModel = table.BuildSolverModel();
+            BenchModel model = BenchModel.Create(page, table, solverModel);
+
+            if (model.chests.Length == 0) {
+                report.Line("No desired products that can be chests; skipped.");
+                continue;
+            }
+
+            Analysis.Run(model, settings, report);
+        }
+
+        return 0;
+    }
+
+    private static double Number(Dictionary<string, string> options, string name, double defaultValue)
+        => options.TryGetValue(name, out string? value) ? double.Parse(value, CultureInfo.InvariantCulture) : defaultValue;
+
+    private sealed class QuietProgress : IProgress<(string, string)> {
+        private string last = "";
+
+        public void Report((string, string) value) {
+            if (value.Item1 != last) {
+                last = value.Item1;
+                Console.Error.WriteLine("  " + value.Item1);
+            }
+        }
+    }
+}
+
+internal sealed record BenchmarkSettings {
+    public string? pageFilter { get; init; }
+    public TimeSpan milpTime { get; init; }
+    public int maxSolves { get; init; }
+    public int subsetSize { get; init; }
+    public int subsets { get; init; }
+    public int randomCorners { get; init; }
+    public int seed { get; init; }
+}

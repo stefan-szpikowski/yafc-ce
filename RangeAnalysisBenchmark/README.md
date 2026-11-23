@@ -1,0 +1,30 @@
+# Range analysis benchmark (temporary, not for upstream)
+
+Measures the algorithms of the range analysis RFC (Stage A: deadlock MILP with SCIP, Stage B: worst-case sizing with GLOP) on the
+pages of a real project, before PR 2. It loads the project without the GUI, solves every page normally, takes the `SolverModel`
+of the page, and adds what the analysis needs (chests, recipe times, flows of all goods).
+
+Build and run (Linux; `LD_LIBRARY_PATH` is needed so that `liblua52.so` is found):
+
+```
+dotnet build RangeAnalysisBenchmark/RangeAnalysisBenchmark.csproj -c Release
+cd RangeAnalysisBenchmark/bin/Release/net10.0
+LD_LIBRARY_PATH=$PWD ./RangeAnalysisBenchmark --data <factorio>/data --mods <factorio>/mods --project <file.yafc> --out report.md \
+    [--page <name substring>] [--milp-seconds 120] [--max-solves 20000] [--subset-size 10] [--subsets 3] [--random 500] [--seed 1]
+```
+
+Only the mods enabled in `mods/mod-list.json` are loaded. Pass a copy of the project file.
+
+What the report contains, for each page with desired products in the root table (the chests, Min = 0, Max = the amount):
+* SCIP smoke test: creation, a tiny MIP, and `InterruptSolve` from another thread.
+* Sheet statistics, and a check that the benchmark's copy of the LP gives the same solution as the normal solve.
+* Stage A on all chests: max Φ with the witness, checked by a phase-1 LP, a strict LP and the normal Yafc LP; the unbalanced links of
+  the witness; the "first witness" variant; a proof attempt above the maximum.
+* Brute force over 2^10 corners of random chest subsets, for Stage A (max Φ) and Stage B (largest recipes per second per column).
+* Stage A time against the number of chests (10, 20, 30, …).
+* Stage B on all chests: seeds, Jacobian search, random corners as a check, worst case against nominal buildings, flow ranges,
+  electricity production.
+
+Changes outside this folder: `InternalsVisibleTo` in `Yafc.Model.csproj`, and `ProductionTable.BuildSolverModel` is internal.
+
+Results: `results/`.

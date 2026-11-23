@@ -1,0 +1,355 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Linq;
+using Google.OrTools.LinearSolver;
+
+namespace Yafc.RangeAnalysisBenchmark;
+
+/// <summary>
+/// Runs and reports the benchmark steps for one page.
+/// </summary>
+internal static class Analysis {
+    public static void Run(BenchModel model, BenchmarkSettings settings, Report report) {
+        ReportStatistics(model, report);
+        CheckReproduction(model, report);
+        RunStageA(model, settings, report);
+        RunSubsetComparisons(model, settings, report);
+        RunProofScaling(model, settings, report);
+        RunStageB(model, settings, report);
+    }
+
+    /// <summary>
+    /// Measures how the time of Stage A (maximising Φ, stopped at an absolute gap of ε) grows with the number of chests: random subsets of
+    /// 10, 20, 30, ... chests, the other chests fixed at Max.
+    /// </summary>
+    private static void RunProofScaling(BenchModel model, BenchmarkSettings settings, Report report) {
+        report.Line("### Stage A scaling (maximise Φ, stop at absolute gap ε; other chests at Max)");
+        Random random = new(settings.seed + 100);
+
+        for (int size = 10; size < model.chests.Length + 10; size += 10) {
+            int[] subset = RandomSubset(model, size, random);
+            bool?[] fixedStates = [.. Enumerable.Range(0, model.chests.Length).Select(i => subset.Contains(i) ? (bool?)null : true)];
+            StageAResult result = StageA.Run(model, settings.milpTime, fixedStates, absoluteGap: StageA.epsilon);
+            bool proven = !double.IsNaN(result.value) && result.bound - result.value <= StageA.epsilon * 1.001;
+            string outcome = result.value > StageA.epsilon ? (proven ? "deadlock, max Φ proven" : "deadlock found, max not proven")
+                : proven ? "PROVEN: no deadlock" : "no deadlock found, NOT proven";
+            report.Line($"  {subset.Length} chests: {outcome}; status {result.status}, Φ = {result.value:G4}, bound = {result.bound:G4}, "
+                + $"time {result.time.TotalSeconds:F3} s, nodes {result.nodes}.");
+        }
+    }
+
+    private static bool Matches(double found, double reference) => found >= reference - (1e-6 * (1 + Math.Abs(reference)));
+
+    private static string Chests(BenchModel model, bool[] state, bool full)
+        => string.Join(", ", model.chests.Where((_, i) => state[i] == full).Select(c => c.name));
+
+    private static void ReportStatistics(BenchModel model, Report report) {
+        report.Line("### Sheet");
+        int constrained = model.rowKinds.Count(k => k != RowKind.Free);
+        int nonZeros = model.columnEntries.Sum(e => e.Length);
+        int fixedColumns = Enumerable.Range(0, model.columnCount).Count(model.IsFixed);
+        var magnitudes = model.columnEntries.SelectMany(e => e).Select(e => Math.Abs(e.amount)).ToList();
+        report.Line($"Columns (recipes): {model.columnCount}, fixed buildings: {fixedColumns}; rows (links): {model.rowCount}, constrained: {constrained} "
+            + $"(= {model.rowKinds.Count(k => k == RowKind.Equal)}, ≥ {model.rowKinds.Count(k => k == RowKind.AtLeast)}, "
+            + $"≤ {model.rowKinds.Count(k => k == RowKind.AtMost)}); non-zeros: {nonZeros}.");
+        report.Line($"Chests (desired products of the root table): {model.chests.Length}; excluded (free row): {model.excludedChests.Length} "
+            + $"{(model.excludedChests.Length > 0 ? "[" + string.Join(", ", model.excludedChests) + "]" : "")}; "
+            + $"nested links with an amount (kept constant): {model.nestedLinksWithAmount}.");
+        report.Line($"Chest kinds: {string.Join(", ", model.chests.GroupBy(c => c.kind).Select(g => $"{g.Key} {g.Count()}"))}; "
+            + $"Max from {model.chests.Min(c => c.max):G4} to {model.chests.Max(c => c.max):G4}.");
+
+        if (magnitudes.Count > 0) {
+            double[] rowRatios = new double[model.rowCount];
+            double[] rowMinimum = Enumerable.Repeat(double.PositiveInfinity, model.rowCount).ToArray();
+            double[] rowMaximum = new double[model.rowCount];
+
+            foreach (var (row, amount) in model.columnEntries.SelectMany(e => e)) {
+                rowMinimum[row] = Math.Min(rowMinimum[row], Math.Abs(amount));
+                rowMaximum[row] = Math.Max(rowMaximum[row], Math.Abs(amount));
+            }
+
+            for (int row = 0; row < model.rowCount; row++) {
+                rowRatios[row] = rowMaximum[row] > 0 ? rowMaximum[row] / rowMinimum[row] : 1;
+            }
+
+            report.Line($"|coefficient| from {magnitudes.Min():G3} to {magnitudes.Max():G3} (ratio {magnitudes.Max() / magnitudes.Min():G3}); "
+                + $"largest ratio within one row: {rowRatios.Max():G3} ({model.rowNames[Array.IndexOf(rowRatios, rowRatios.Max())]}); "
+                + $"rows with ratio > 1e3: {rowRatios.Count(r => r > 1e3)}.");
+        }
+    }
+
+    /// <summary>
+    /// Checks that the benchmark's copy of the problem gives the same solution as the normal Yafc solve, and the same unlinked flows.
+    /// </summary>
+    private static void CheckReproduction(BenchModel model, Report report) {
+        report.Line("### Reproduction of the normal solve (all chests at Max)");
+        using StateLp lp = new(model, withCosts: true, yafcParameters: true);
+        lp.SetChestAmounts(model.Amounts([.. model.chests.Select(_ => true)]));
+        double[]? solution = lp.Solve(out var status);
+
+        if (solution == null) {
+            report.Line($"Status {status}: no solution. The checks below are not meaningful.");
+            return;
+        }
+
+        double worst = 0;
+        int compared = 0;
+
+        for (int i = 0; i < solution.Length; i++) {
+            if (!double.IsNaN(model.nominalRecipesPerSecond[i])) {
+                compared++;
+                worst = Math.Max(worst, Math.Abs(solution[i] - model.nominalRecipesPerSecond[i]) / (1e-9 + Math.Abs(model.nominalRecipesPerSecond[i])));
+            }
+        }
+
+        report.Line($"Status {status}, solve {lp.solveTime.TotalMilliseconds:F1} ms. Recipes per second vs the normal solve: {compared} columns, "
+            + $"largest relative difference {worst:G3}.");
+
+        double[] flow = new double[model.goodsNames.Length];
+
+        for (int column = 0; column < solution.Length; column++) {
+            foreach (var (goods, amount) in model.columnFlows[column]) {
+                flow[goods] += amount * solution[column];
+            }
+        }
+
+        double worstFlow = model.nominalUnlinkedFlow.Select(f => Math.Abs(flow[f.goods] - f.amount) / (1e-6 + Math.Abs(f.amount))).DefaultIfEmpty().Max();
+        report.Line($"Unlinked goods flows vs the root table summary: {model.nominalUnlinkedFlow.Length} goods, largest relative difference {worstFlow:G3}.");
+    }
+
+    private static void RunStageA(BenchModel model, BenchmarkSettings settings, Report report) {
+        report.Line("### Stage A: deadlock MILP (SCIP), all chests");
+        StageAResult result = StageA.Run(model, settings.milpTime);
+        report.Line($"Status {result.status}, max Φ = {result.value:G6}, bound = {result.bound:G6}, time {result.time.TotalSeconds:F3} s, "
+            + $"nodes {result.nodes}.");
+
+        if (double.IsNaN(result.value)) {
+            return;
+        }
+
+        bool deadlock = result.value > StageA.epsilon;
+        bool proven = result.status == Solver.ResultStatus.OPTIMAL;
+        report.Line(deadlock ? "Result: DEADLOCK found (counter-example below)."
+            : proven ? "Result: proven that no chest state deadlocks." : "Result: no deadlock found, NOT proven (time limit).");
+
+        if (!deadlock) {
+            return;
+        }
+
+        report.Line($"Witness, chests at Max: [{Chests(model, result.witness, true)}]");
+        report.Line($"Witness, chests at Min: [{Chests(model, result.witness, false)}]");
+        report.Line("Involved rows (largest |u| first): " + string.Join(", ", result.involvedRows
+            .OrderByDescending(r => Math.Abs(r.u)).Take(15).Select(r => $"{model.rowNames[r.row]} ({r.u:G3}, {model.rowKinds[r.row]})"))
+            + (result.involvedRows.Count > 15 ? $", … ({result.involvedRows.Count} rows)" : ""));
+
+        double[] amounts = model.Amounts(result.witness);
+        using Phase1Lp phase1 = new(model);
+        phase1.SetChestAmounts(amounts);
+        double phi = phase1.Solve(out var phase1Status);
+        using StateLp strict = new(model, withCosts: false, yafcParameters: false);
+        strict.SetChestAmounts(amounts);
+        _ = strict.Solve(out var strictStatus);
+        using StateLp yafc = new(model, withCosts: true, yafcParameters: true);
+        yafc.SetChestAmounts(amounts);
+        _ = yafc.Solve(out var yafcStatus);
+        report.Line($"Verification of the witness: phase-1 LP Φ = {phi:G6} ({phase1Status}); feasibility LP with strict tolerances: {strictStatus}; "
+            + $"normal Yafc LP (relaxed tolerance): {yafcStatus}.");
+        ReportViolations(model, phase1, report);
+
+        StageAResult first = StageA.Run(model, settings.milpTime, stopAtFirstWitness: true);
+        report.Line($"Variant \"stop at the first state with Φ ≥ ε\": status {first.status}, Φ = {first.value:G6}, time {first.time.TotalSeconds:F3} s, "
+            + $"nodes {first.nodes}.");
+
+        if (!double.IsNaN(first.value)) {
+            phase1.SetChestAmounts(model.Amounts(first.witness));
+            report.Line($"  Its witness: phase-1 Φ = {phase1.Solve(out _):G6}; chests at Max: [{Chests(model, first.witness, true)}]");
+            ReportViolations(model, phase1, report);
+        }
+
+        // This sheet deadlocks, so measure the proof on a threshold that no state reaches.
+        double above = 1.5 * result.value;
+        StageAResult proof = StageA.Run(model, settings.milpTime, stopAtFirstWitness: true, threshold: above);
+        report.Line($"Proof that no state reaches Φ ≥ {above:G4} (1.5 × max Φ): status {proof.status} (INFEASIBLE = proven), "
+            + $"time {proof.time.TotalSeconds:F3} s, nodes {proof.nodes}.");
+    }
+
+    /// <summary>
+    /// Reports the links that cannot be balanced in the state of the last phase-1 solve: what a deadlock banner could show.
+    /// </summary>
+    private static void ReportViolations(BenchModel model, Phase1Lp phase1, Report report) {
+        var violations = phase1.Violations();
+        report.Line($"  Unbalanced links in the phase-1 solution ({violations.Count}): " + string.Join(", ", violations
+            .OrderByDescending(v => Math.Abs(v.violation) * model.rowScale[v.row]).Take(10)
+            .Select(v => $"{model.rowNames[v.row]} {(v.violation > 0 ? "surplus" : "shortage")} {Math.Abs(v.violation):G4}/s")));
+    }
+
+    private static int[] RandomSubset(BenchModel model, int size, Random random)
+        => [.. Enumerable.Range(0, model.chests.Length).OrderBy(_ => random.Next()).Take(Math.Min(size, model.chests.Length)).Order()];
+
+    /// <summary>
+    /// Compares both stages with brute force over all corners of a random subset of chests, the other chests fixed (the first subset at Max,
+    /// the others at random states).
+    /// </summary>
+    private static void RunSubsetComparisons(BenchModel model, BenchmarkSettings settings, Report report) {
+        Random random = new(settings.seed);
+
+        for (int s = 0; s < settings.subsets; s++) {
+            int[] subset = RandomSubset(model, settings.subsetSize, random);
+            bool[] baseState = [.. model.chests.Select(_ => s == 0 || random.Next(2) == 1)];
+            bool?[] fixedStates = [.. baseState.Select((x, i) => subset.Contains(i) ? (bool?)null : x)];
+            report.Line($"### Subset {s + 1}: {subset.Length} chests searched [{string.Join(", ", subset.Select(i => model.chests[i].name))}], "
+                + $"others {(s == 0 ? "at Max" : "random")}");
+
+            // Stage A vs brute force over Φ.
+            StageAResult milp = StageA.Run(model, settings.milpTime, fixedStates);
+            using Phase1Lp phase1 = new(model);
+            Stopwatch bruteTime = Stopwatch.StartNew();
+            double bruteMax = double.NegativeInfinity;
+            int infeasible = 0, failed = 0;
+
+            for (long mask = 0; mask < 1L << subset.Length; mask++) {
+                bool[] state = (bool[])baseState.Clone();
+
+                for (int i = 0; i < subset.Length; i++) {
+                    state[subset[i]] = (mask & (1L << i)) != 0;
+                }
+
+                phase1.SetChestAmounts(model.Amounts(state));
+                double phi = phase1.Solve(out _);
+
+                if (double.IsNaN(phi)) {
+                    failed++;
+                    continue;
+                }
+
+                bruteMax = Math.Max(bruteMax, phi);
+                infeasible += phi > StageA.epsilon ? 1 : 0;
+            }
+
+            bruteTime.Stop();
+            bool agree = Math.Abs(milp.value - bruteMax) <= 1e-6 * (1 + Math.Abs(bruteMax));
+            StageAResult first = StageA.Run(model, settings.milpTime, fixedStates, stopAtFirstWitness: true);
+            bool firstAgrees = (first.value > StageA.epsilon) == (infeasible > 0);
+            report.Line($"Stage A: MILP max Φ = {milp.value:G6} ({milp.status}, {milp.time.TotalSeconds:F3} s); brute force max Φ = {bruteMax:G6} "
+                + $"({1L << subset.Length} LPs, {bruteTime.Elapsed.TotalSeconds:F1} s, {infeasible} deadlocked states, {failed} failed LPs). "
+                + (agree ? "AGREE" : "DISAGREE") + $". First-witness variant: {first.status}, {first.time.TotalSeconds:F3} s, "
+                + (firstAgrees ? "AGREES on deadlock yes/no" : "DISAGREES on deadlock yes/no"));
+
+            // Stage B vs brute force over the largest recipes per second.
+            using StageB brute = new(model, subset, baseState, strictCheck: true);
+            brute.RunBruteForce();
+            using StageB search = new(model, subset, baseState, strictCheck: true);
+            search.RunSeeds();
+            double[] seedMax = (double[])search.max.Clone();
+            int seedSolves = search.solveCount;
+            search.RunJacobianSearch(settings.maxSolves);
+            ReportCoverage(model, brute, seedMax, seedSolves, search, report);
+        }
+    }
+
+    private static void ReportCoverage(BenchModel model, StageB brute, double[] seedMax, int seedSolves, StageB search, Report report) {
+        int columns = 0, seedsCorrect = 0, searchCorrect = 0, searchHigher = 0;
+        double worstShortfall = 0;
+        int worstColumn = -1;
+
+        for (int m = 0; m < model.columnCount; m++) {
+            if (double.IsNegativeInfinity(brute.max[m]) || brute.max[m] <= 1e-9) {
+                continue;
+            }
+
+            columns++;
+            seedsCorrect += Matches(seedMax[m], brute.max[m]) ? 1 : 0;
+
+            if (Matches(search.max[m], brute.max[m])) {
+                searchCorrect++;
+            }
+            else {
+                double shortfall = 1 - (search.max[m] / brute.max[m]);
+
+                if (shortfall > worstShortfall) {
+                    worstShortfall = shortfall;
+                    worstColumn = m;
+                }
+            }
+
+            // Different warm starts can return different optimal solutions of the same LP.
+            searchHigher += search.max[m] > brute.max[m] + (1e-6 * (1 + brute.max[m])) ? 1 : 0;
+        }
+
+        report.Line($"Stage B: {columns} columns with a non-zero maximum. Seeds: {seedsCorrect}/{columns} correct ({seedSolves} solves); "
+            + $"seeds + Jacobian: {searchCorrect}/{columns} correct ({search.solveCount} solves, of which {search.perturbationSolves} perturbations; "
+            + $"{search.cornerCount} corners) vs brute force {brute.solveCount} solves.");
+        report.Line($"  Brute force: {brute.infeasibleStates} infeasible and {brute.abnormalStates} abnormal states "
+            + $"(solved by the relaxed LP although deadlocked: {brute.relaxedButDeadlocked}; called infeasible although feasible: {brute.infeasibleButFeasible}; "
+            + $"abnormal although feasible: {brute.abnormalButFeasible}); average LP {brute.solveTime.TotalMilliseconds / Math.Max(1, brute.solveCount):F2} ms. "
+            + (worstColumn >= 0 ? $"Worst miss: {model.columnNames[worstColumn]} {search.max[worstColumn]:G4} instead of {brute.max[worstColumn]:G4} ({worstShortfall:P1} lower). " : "")
+            + (searchHigher > 0 ? $"Search above brute force (alternative LP optima): {searchHigher} columns." : ""));
+    }
+
+    private static void RunStageB(BenchModel model, BenchmarkSettings settings, Report report) {
+        report.Line("### Stage B: worst-case sizing, all chests");
+        int[] all = [.. Enumerable.Range(0, model.chests.Length)];
+        bool[] baseState = new bool[model.chests.Length];
+        using StageB search = new(model, all, baseState, strictCheck: true);
+        Stopwatch time = Stopwatch.StartNew();
+        search.RunSeeds();
+        TimeSpan seedTime = time.Elapsed;
+        double[] seedMax = (double[])search.max.Clone();
+        int seedSolves = search.solveCount;
+        search.RunJacobianSearch(settings.maxSolves);
+        time.Stop();
+
+        int improved = Enumerable.Range(0, model.columnCount).Count(m => !Matches(seedMax[m], search.max[m]));
+        report.Line($"Seeds: {seedSolves} solves in {seedTime.TotalSeconds:F2} s. Seeds + Jacobian: {search.solveCount} solves "
+            + $"({search.perturbationSolves} perturbations, {search.cornerCount} corners) in {time.Elapsed.TotalSeconds:F2} s, "
+            + $"average LP {search.solveTime.TotalMilliseconds / Math.Max(1, search.solveCount):F2} ms"
+            + (search.solveCount >= settings.maxSolves ? " (STOPPED at the solve budget)" : "") + ".");
+        report.Line($"Columns whose maximum the Jacobian search raised above the seeds: {improved}. "
+            + $"Infeasible states met: {search.infeasibleStates}, abnormal: {search.abnormalStates}; solved by the relaxed Yafc LP although "
+            + $"deadlocked: {search.relaxedButDeadlocked}; called infeasible although feasible: {search.infeasibleButFeasible}; abnormal although "
+            + $"feasible: {search.abnormalButFeasible}. (Times include only the Yafc LP, not the strict check.)");
+
+        // Random corners as an independent check of the search.
+        using StageB random = new(model, all, baseState, strictCheck: true);
+        random.RunRandom(settings.randomCorners, new Random(settings.seed));
+        int beaten = Enumerable.Range(0, model.columnCount).Count(m => !Matches(search.max[m], random.max[m]));
+        report.Line($"Random corners: {random.cornerCount} distinct, {random.infeasibleStates} infeasible, {random.abnormalStates} abnormal; "
+            + $"columns where a random corner beats the search: {beaten}.");
+
+        // Worst case vs nominal building counts.
+        report.Line("Largest worst-case / nominal building ratios (buildings = recipes per second × recipe time):");
+
+        foreach (int m in Enumerable.Range(0, model.columnCount)
+            .Where(m => !double.IsNaN(model.nominalRecipesPerSecond[m]) && search.max[m] > 1e-9)
+            .OrderByDescending(m => search.max[m] / Math.Max(1e-12, model.nominalRecipesPerSecond[m]))
+            .Take(10)) {
+
+            double nominal = model.nominalRecipesPerSecond[m] * model.recipeTime[m];
+            double worst = search.max[m] * model.recipeTime[m];
+            report.Line($"  {model.columnNames[m]}: nominal {nominal:G4}, worst case found {worst:G4}"
+                + (nominal > 1e-12 ? $" (×{worst / nominal:G3})" : " (unused in the nominal solution)"));
+        }
+
+        int abovenominal = Enumerable.Range(0, model.columnCount).Count(m => !double.IsNaN(model.nominalRecipesPerSecond[m])
+            && search.max[m] > model.nominalRecipesPerSecond[m] + (1e-6 * (1 + model.nominalRecipesPerSecond[m])));
+        report.Line($"Columns whose worst case is above the nominal solution: {abovenominal} of {model.columnCount}.");
+
+        var unlinked = Enumerable.Range(0, model.goodsNames.Length)
+            .Where(g => !model.linkedGoods[g] && !double.IsInfinity(search.flowRange[g].min))
+            .OrderByDescending(g => Math.Max(Math.Abs(search.flowRange[g].min), Math.Abs(search.flowRange[g].max)))
+            .ToList();
+        report.Line($"Flow ranges of the {unlinked.Count} goods without a link (raw inputs < 0, surplus > 0), the largest 15 "
+            + "(net production − consumption of the page, over the evaluated corners):");
+
+        foreach (int g in unlinked.Take(15)) {
+            report.Line($"  {model.goodsNames[g]}: {search.flowRange[g].min:G4} … {search.flowRange[g].max:G4} "
+                + $"(nominal {model.nominalUnlinkedFlow.FirstOrDefault(f => f.goods == g).amount:G4})");
+        }
+
+        foreach (int g in Enumerable.Range(0, model.goodsNames.Length).Where(g => model.goodsNames[g].Contains("electricity", StringComparison.OrdinalIgnoreCase))) {
+            report.Line($"Electricity ({model.goodsNames[g]}, {(model.linkedGoods[g] ? "linked" : "not linked")}): net {search.flowRange[g].min:G4} … "
+                + $"{search.flowRange[g].max:G4}, total production {search.productionRange[g].min:G4} … {search.productionRange[g].max:G4} (MW).");
+        }
+    }
+}

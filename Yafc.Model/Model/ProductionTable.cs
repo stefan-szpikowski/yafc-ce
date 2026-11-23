@@ -479,7 +479,7 @@ match:
     /// solver. This updates the model (recipe rows and links) with the information that does not depend on the solution, and it must be called
     /// on the model thread.
     /// </summary>
-    private SolverModel BuildSolverModel() {
+    internal SolverModel BuildSolverModel() {
         List<ISolverRow> allRecipes = [];
         List<IProductionLink> allLinks = [];
         Setup(allRecipes, allLinks, []);

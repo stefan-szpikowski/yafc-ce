@@ -8,6 +8,8 @@
 
     <ItemGroup>
       <InternalsVisibleTo Include="Yafc.Model.Tests" />
+      <!-- Temporary, for the range analysis benchmark (not intended for upstream). -->
+      <InternalsVisibleTo Include="RangeAnalysisBenchmark" />
       <PackageReference Include="Google.OrTools" Version="9.15.6755" />
       <ProjectReference Include="..\Yafc.Core\Yafc.Core.csproj" />
       <ProjectReference Include="..\Yafc.I18n\Yafc.I18n.csproj" />

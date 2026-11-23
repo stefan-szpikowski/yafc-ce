@@ -1,0 +1,181 @@
+﻿using System;
+using System.Collections.Generic;
+using Google.OrTools.LinearSolver;
+using Yafc.Model;
+
+namespace Yafc.RangeAnalysisBenchmark;
+
+/// <summary>
+/// One persistent GLOP instance of a page's linear program, in which only the chest rows change between solves (RFC §6.2, step 1).
+/// With <c>withCosts</c> it is the normal Yafc problem (minimum cost). Without it, it only asks whether the state is feasible.
+/// </summary>
+internal sealed class StateLp : IDisposable {
+    private readonly BenchModel model;
+    private readonly Solver solver;
+    private readonly Variable[] vars;
+    private readonly Constraint[] constraints;
+
+    public int solveCount { get; private set; }
+    public TimeSpan solveTime { get; private set; }
+
+    /// <param name="yafcParameters">Use the relaxed parameters of <see cref="DataUtils.CreateSolver"/>, like the normal solve. Otherwise use
+    /// GLOP's default (strict) tolerances.</param>
+    public StateLp(BenchModel model, bool withCosts, bool yafcParameters) {
+        this.model = model;
+        solver = yafcParameters ? DataUtils.CreateSolver() : Solver.CreateSolver("GLOP_LINEAR_PROGRAMMING");
+        vars = new Variable[model.columnCount];
+        constraints = new Constraint[model.rowCount];
+        var objective = solver.Objective();
+        objective.SetMinimization();
+
+        for (int i = 0; i < vars.Length; i++) {
+            vars[i] = solver.MakeNumVar(0, double.PositiveInfinity, model.columnNames[i]);
+
+            if (model.fixedRecipesPerSecond[i] is double fixedRps) {
+                vars[i].SetBounds(fixedRps, fixedRps);
+            }
+
+            if (withCosts) {
+                objective.SetCoefficient(vars[i], model.columnCosts[i]);
+            }
+        }
+
+        for (int i = 0; i < constraints.Length; i++) {
+            constraints[i] = solver.MakeConstraint(model.rowMin[i], model.rowMax[i], model.rowNames[i]);
+        }
+
+        for (int column = 0; column < vars.Length; column++) {
+            foreach (var (row, amount) in model.columnEntries[column]) {
+                constraints[row].SetCoefficient(vars[column], amount);
+            }
+        }
+    }
+
+    public void SetChestAmounts(double[] amounts) {
+        for (int i = 0; i < amounts.Length; i++) {
+            Chest chest = model.chests[i];
+            var (min, max) = BenchModel.Bounds(chest.kind, amounts[i]);
+            constraints[chest.row].SetBounds(min, max);
+        }
+    }
+
+    /// <summary>
+    /// Solves for the current chest amounts. Returns the recipes per second, or <see langword="null"/> if there is no solution.
+    /// </summary>
+    public double[]? Solve(out Solver.ResultStatus status) {
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        status = solver.Solve();
+        solveTime += System.Diagnostics.Stopwatch.GetElapsedTime(start);
+        solveCount++;
+
+        if (status is not (Solver.ResultStatus.OPTIMAL or Solver.ResultStatus.FEASIBLE)) {
+            return null;
+        }
+
+        double[] result = new double[vars.Length];
+
+        for (int i = 0; i < vars.Length; i++) {
+            result[i] = vars[i].SolutionValue();
+        }
+
+        return result;
+    }
+
+    public void Dispose() => solver.Dispose();
+}
+
+/// <summary>
+/// The phase-1 problem of RFC §6.1: Φ(z) = min Σ (s⁺ + s⁻) over the weighted rows, where s⁺ and s⁻ are the violations of each constrained row.
+/// Φ(z) &gt; 0 if and only if the state has no balanced factory. This is the brute-force reference for the deadlock MILP.
+/// </summary>
+internal sealed class Phase1Lp : IDisposable {
+    private readonly BenchModel model;
+    private readonly Solver solver;
+    private readonly Constraint[] constraints;
+    private readonly (Variable positive, Variable negative)?[] slacks;
+
+    public int solveCount { get; private set; }
+
+    public Phase1Lp(BenchModel model) {
+        this.model = model;
+        solver = Solver.CreateSolver("GLOP_LINEAR_PROGRAMMING");
+        var objective = solver.Objective();
+        objective.SetMinimization();
+        double[] scale = model.rowScale;
+        Variable[] vars = new Variable[model.columnCount];
+
+        for (int i = 0; i < vars.Length; i++) {
+            vars[i] = solver.MakeNumVar(0, double.PositiveInfinity, model.columnNames[i]);
+
+            if (model.fixedRecipesPerSecond[i] is double fixedRps) {
+                vars[i].SetBounds(fixedRps, fixedRps);
+            }
+        }
+
+        constraints = new Constraint[model.rowCount];
+        slacks = new (Variable positive, Variable negative)?[model.rowCount];
+
+        for (int i = 0; i < constraints.Length; i++) {
+            constraints[i] = solver.MakeConstraint(model.rowMin[i] * scale[i], model.rowMax[i] * scale[i], model.rowNames[i]);
+
+            if (model.rowKinds[i] != RowKind.Free) {
+                Variable positive = solver.MakeNumVar(0, double.PositiveInfinity, "s+" + i);
+                Variable negative = solver.MakeNumVar(0, double.PositiveInfinity, "s-" + i);
+                constraints[i].SetCoefficient(positive, 1);
+                constraints[i].SetCoefficient(negative, -1);
+                objective.SetCoefficient(positive, 1);
+                objective.SetCoefficient(negative, 1);
+                slacks[i] = (positive, negative);
+            }
+        }
+
+        for (int column = 0; column < vars.Length; column++) {
+            foreach (var (row, amount) in model.columnEntries[column]) {
+                constraints[row].SetCoefficient(vars[column], amount * scale[row]);
+            }
+        }
+    }
+
+    public void SetChestAmounts(double[] amounts) {
+        double[] scale = model.rowScale;
+
+        for (int i = 0; i < amounts.Length; i++) {
+            Chest chest = model.chests[i];
+            var (min, max) = BenchModel.Bounds(chest.kind, amounts[i]);
+            constraints[chest.row].SetBounds(min * scale[chest.row], max * scale[chest.row]);
+        }
+    }
+
+    /// <summary>
+    /// Returns Φ for the current chest amounts, or NaN if GLOP did not find the optimum.
+    /// </summary>
+    public double Solve(out Solver.ResultStatus status) {
+        status = solver.Solve();
+        solveCount++;
+
+        return status == Solver.ResultStatus.OPTIMAL ? solver.Objective().Value() : double.NaN;
+    }
+
+    /// <summary>
+    /// After <see cref="Solve"/>: the rows that the best phase-1 solution violates, in the row's own units (per second). A positive value is
+    /// production that nothing can consume (surplus); a negative value is consumption that nothing can supply (shortage).
+    /// </summary>
+    public List<(int row, double violation)> Violations() {
+        List<(int row, double violation)> result = [];
+
+        for (int i = 0; i < slacks.Length; i++) {
+            if (slacks[i] is var (positive, negative)) {
+                // Ar + s⁺ - s⁻ = b: s⁻ > 0 means Ar exceeds b (surplus), s⁺ > 0 means Ar is below b (shortage).
+                double violation = (negative.SolutionValue() - positive.SolutionValue()) / model.rowScale[i];
+
+                if (Math.Abs(violation) * model.rowScale[i] > 1e-9) {
+                    result.Add((i, violation));
+                }
+            }
+        }
+
+        return result;
+    }
+
+    public void Dispose() => solver.Dispose();
+}
