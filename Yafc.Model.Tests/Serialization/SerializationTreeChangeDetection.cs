@@ -42,6 +42,7 @@ public class SerializationTreeChangeDetection {
             [nameof(ProductionTable.recipes)] = typeof(List<RecipeRow>),
             [nameof(ProductionTable.modules)] = typeof(ModuleFillerParameters),
             [nameof(ProductionTable.selectedSurface)] = typeof(SelectedSurface),
+            [nameof(ProductionTable.rangeAnalysisEnabled)] = typeof(bool),
         },
         [typeof(RecipeRowCustomModule)] = new() {
             [nameof(RecipeRowCustomModule.module)] = typeof(IObjectWithQuality<Module>),
@@ -73,6 +74,7 @@ public class SerializationTreeChangeDetection {
         [typeof(ProductionLink)] = new() {
             [nameof(ProductionLink.goods)] = typeof(IObjectWithQuality<Goods>),
             [nameof(ProductionLink.amount)] = typeof(float),
+            [nameof(ProductionLink.amountMin)] = typeof(float?),
             [nameof(ProductionLink.algorithm)] = typeof(LinkAlgorithm),
         },
         [typeof(Project)] = new() {
@@ -94,6 +96,9 @@ public class SerializationTreeChangeDetection {
             [nameof(ProjectSettings.reactorSizeY)] = typeof(int),
             [nameof(ProjectSettings.PollutionCostModifier)] = typeof(float),
             [nameof(ProjectSettings.spoilingRate)] = typeof(float),
+            [nameof(ProjectSettings.deadlockToleranceItems)] = typeof(float),
+            [nameof(ProjectSettings.deadlockToleranceFluids)] = typeof(float),
+            [nameof(ProjectSettings.deadlockToleranceEnergy)] = typeof(float),
         },
         [typeof(ProjectPreferences)] = new() {
             [nameof(ProjectPreferences.time)] = typeof(int),

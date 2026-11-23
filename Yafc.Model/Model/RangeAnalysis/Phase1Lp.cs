@@ -1,0 +1,175 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Globalization;
+using Google.OrTools.LinearSolver;
+
+namespace Yafc.Model;
+
+/// <summary>
+/// The classification of a chest state by the range analysis.
+/// </summary>
+internal enum StateClass {
+    /// <summary>An explicit solution balances the state within the tolerance.</summary>
+    Balanced,
+    /// <summary>The smallest weighted imbalance of the state is above the tolerance.</summary>
+    Deadlock,
+    /// <summary>The solver did not find the optimum, even after a retry. This is never read as "balanced" nor as "deadlock".</summary>
+    Unknown,
+}
+
+/// <summary>
+/// The result of the phase-1 linear program for one state.
+/// </summary>
+/// <param name="status">The classification of the state.</param>
+/// <param name="imbalance">The smallest weighted imbalance Φ found by the solver (its objective value), or NaN if it did not find the optimum.</param>
+/// <param name="residual">The weighted imbalance of <paramref name="recipesPerSecond"/>, computed directly; at least Φ.</param>
+/// <param name="recipesPerSecond">The solution, within the bounds of the columns, or <see langword="null"/>.</param>
+/// <param name="chestAmounts">The chest amounts of the state.</param>
+internal sealed record StateSolution(StateClass status, double imbalance, double residual, double[]? recipesPerSecond, double[] chestAmounts);
+
+/// <summary>
+/// The phase-1 linear program: Φ = min Σ_ℓ w_ℓ (s⁺_ℓ + s⁻_ℓ) such that each row ℓ of A r + s⁺ - s⁻ is within its bounds and
+/// r ≥ 0, with the columns' limits. Φ is the smallest weighted imbalance of a state; the state deadlocks if Φ is above the tolerance.
+/// </summary>
+/// <remarks>
+/// One instance is reused for many states (warm start): a state only changes the bounds of the chest rows. It can describe the real model or its
+/// homogeneous copy, in which the rows that are not chests have the amount 0 and the columns with a limit are removed.
+/// The rows are multiplied by their weights, so that the item rows keep the weight 1 (GLOP failed with weights 1 / θ in the
+/// benchmark). The default (strict) tolerances of GLOP are used, not the relaxed ones of the normal solve.
+/// </remarks>
+internal sealed class Phase1Lp : IDisposable {
+    private readonly RangeModel model;
+    private readonly bool homogeneousCopy;
+    private readonly bool dualSimplex;
+    private readonly Solver solver;
+    private readonly Variable[] vars;
+    private readonly Constraint?[] constraints;
+
+    /// <param name="homogeneousCopy">Describe the homogeneous copy of the model instead of the model.</param>
+    /// <param name="dualSimplex">Use the dual simplex (the primal simplex returned ABNORMAL for some states in the benchmark). The retry
+    /// of a failed solve uses the other simplex.</param>
+    public Phase1Lp(RangeModel model, bool homogeneousCopy, bool dualSimplex = true) {
+        this.model = model;
+        this.homogeneousCopy = homogeneousCopy;
+        this.dualSimplex = dualSimplex;
+        solver = CreateGlop(dualSimplex, IterationLimit(model));
+        Objective objective = solver.Objective();
+        objective.SetMinimization();
+        vars = new Variable[model.columnCount];
+
+        for (int column = 0; column < vars.Length; column++) {
+            vars[column] = solver.MakeNumVar(0, model.ColumnUpperBound(column, homogeneousCopy), model.columnNames[column]);
+        }
+
+        constraints = new Constraint?[model.rowCount];
+        double[] zeroChests = new double[model.chests.Length];
+
+        for (int row = 0; row < constraints.Length; row++) {
+            if (model.rowKinds[row] == RangeRowKind.Free) {
+                continue;
+            }
+
+            Constraint constraint = solver.MakeConstraint(double.NegativeInfinity, double.PositiveInfinity, model.rowNames[row]);
+            Variable positive = solver.MakeNumVar(0, double.PositiveInfinity, "s+" + row);
+            Variable negative = solver.MakeNumVar(0, double.PositiveInfinity, "s-" + row);
+            constraint.SetCoefficient(positive, 1);
+            constraint.SetCoefficient(negative, -1);
+            objective.SetCoefficient(positive, 1);
+            objective.SetCoefficient(negative, 1);
+            constraints[row] = constraint;
+            SetRowBounds(row, zeroChests);
+        }
+
+        for (int column = 0; column < vars.Length; column++) {
+            foreach (var (row, amount) in model.columnEntries[column]) {
+                constraints[row]!.SetCoefficient(vars[column], amount * model.rowWeights[row]); // null-forgiving: entries are never on free rows.
+            }
+        }
+    }
+
+    /// <summary>
+    /// Creates a GLOP solver with its default (strict) tolerances, which stops after <paramref name="iterationLimit"/> simplex iterations
+    /// (<see cref="IterationLimit"/>).
+    /// </summary>
+    internal static Solver CreateGlop(bool dualSimplex, long iterationLimit) {
+        Solver solver = Solver.CreateSolver("GLOP_LINEAR_PROGRAMMING");
+        string parameters = (dualSimplex ? "use_dual_simplex:true " : "") + "max_number_of_iterations:" + iterationLimit.ToString(CultureInfo.InvariantCulture);
+        _ = solver.SetSolverSpecificParametersAsString(parameters);
+
+        return solver;
+    }
+
+    /// <summary>
+    /// Returns the largest number of simplex iterations of one linear program of the range analysis of <paramref name="model"/>: ten times
+    /// 3 × rows + columns (about the number of rows and columns of its largest linear programs, such as the phase-1 LP), and at least 10 000.
+    /// On the sample sheets the linear programs needed at most about 1 iteration per row and column, also without a warm start, so the limit grows
+    /// with the sheet and only stops a solver that stalls: GLOP once ran for minutes on one phase-1 LP. A stopped solve is handled like a failed
+    /// one: it is retried with the other simplex, or the state is unknown.
+    /// </summary>
+    internal static long IterationLimit(RangeModel model) => Math.Max(10_000, 10L * ((3L * model.rowCount) + model.columnCount));
+
+    private void SetRowBounds(int row, double[] chestAmounts) {
+        var (min, max) = RangeModel.Bounds(model.rowKinds[row], model.RowAmount(row, chestAmounts, homogeneousCopy));
+        double weight = model.rowWeights[row];
+        constraints[row]!.SetBounds(min * weight, max * weight); // null-forgiving: only called for rows that are not free.
+    }
+
+    /// <summary>
+    /// Solves the state with the given chest amounts and classifies it. A result that is not optimal, or whose solution contradicts its
+    /// objective value, is retried once in a fresh instance with the other simplex; if that fails too, the state is
+    /// <see cref="StateClass.Unknown"/>.
+    /// </summary>
+    public StateSolution Evaluate(double[] chestAmounts) {
+        StateSolution solution = SolveOnce(chestAmounts);
+
+        if (solution.status != StateClass.Unknown) {
+            return solution;
+        }
+
+        using Phase1Lp retry = new(model, homogeneousCopy, !dualSimplex);
+
+        return retry.SolveOnce(chestAmounts);
+    }
+
+    private StateSolution SolveOnce(double[] chestAmounts) {
+        foreach (var chest in model.chests) {
+            SetRowBounds(chest.row, chestAmounts);
+        }
+
+        Solver.ResultStatus status = solver.Solve();
+
+        if (status != Solver.ResultStatus.OPTIMAL) {
+            return new StateSolution(StateClass.Unknown, double.NaN, double.NaN, null, chestAmounts);
+        }
+
+        double imbalance = solver.Objective().Value();
+        double[] recipesPerSecond = new double[vars.Length];
+
+        for (int column = 0; column < vars.Length; column++) {
+            // The solution may be outside the bounds by the solver's tolerance; the direct check of the imbalance needs an exact solution.
+            recipesPerSecond[column] = Math.Clamp(vars[column].SolutionValue(), 0, model.ColumnUpperBound(column, homogeneousCopy));
+        }
+
+        double residual = model.WeightedImbalance(recipesPerSecond, chestAmounts, homogeneousCopy);
+        StateClass state = residual <= model.threshold ? StateClass.Balanced : imbalance > model.threshold ? StateClass.Deadlock : StateClass.Unknown;
+
+        return new StateSolution(state, imbalance, residual, recipesPerSecond, chestAmounts);
+    }
+
+    /// <summary>
+    /// Returns the rows that a solution leaves unbalanced, the largest first.
+    /// </summary>
+    public static List<RangeRowImbalance> Imbalances(RangeModel model, StateSolution solution, bool homogeneousCopy = false) {
+        List<RangeRowImbalance> imbalances = [];
+
+        if (solution.recipesPerSecond != null) {
+            _ = model.WeightedImbalance(solution.recipesPerSecond, solution.chestAmounts, homogeneousCopy, imbalances);
+        }
+
+        imbalances.Sort((a, b) => b.weightedAmount.CompareTo(a.weightedAmount));
+
+        return imbalances;
+    }
+
+    public void Dispose() => solver.Dispose();
+}

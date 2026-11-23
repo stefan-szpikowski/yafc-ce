@@ -327,6 +327,21 @@ public class ProjectSettings(Project project) : ModelObject<Project>(project) {
     public int reactorSizeY { get; set; } = 2;
     public float PollutionCostModifier { get; set; } = 0;
     public float spoilingRate { get; set; } = 1;
+    /// <summary>
+    /// The range analysis reports a deadlock when a combination of full output chests leaves more than this much imbalance. This is the
+    /// tolerance for item links, in items per second (default: 1 item per hour). See also <see cref="deadlockToleranceFluids"/> and
+    /// <see cref="deadlockToleranceEnergy"/>.
+    /// </summary>
+    public float deadlockToleranceItems { get; set; } = 1f / 3600;
+    /// <summary>
+    /// The deadlock tolerance for fluid links, in fluid units per second (default: 100 units per hour). See <see cref="deadlockToleranceItems"/>.
+    /// </summary>
+    public float deadlockToleranceFluids { get; set; } = 100f / 3600;
+    /// <summary>
+    /// The deadlock tolerance for electricity and heat links, in MW (default: 100 MJ per hour, under 30 kW: less than a single solar panel
+    /// delivers, while energy flows in megawatts). See <see cref="deadlockToleranceItems"/>.
+    /// </summary>
+    public float deadlockToleranceEnergy { get; set; } = 100f / 3600;
 
     public event Action<bool>? changed;
     protected internal override void ThisChanged(bool visualOnly) => changed?.Invoke(visualOnly);

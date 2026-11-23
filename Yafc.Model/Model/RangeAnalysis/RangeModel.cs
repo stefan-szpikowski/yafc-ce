@@ -1,0 +1,324 @@
+﻿using System;
+using System.Collections.Generic;
+
+namespace Yafc.Model;
+
+/// <summary>
+/// How a row of the range analysis constrains the production minus the consumption of its goods.
+/// </summary>
+internal enum RangeRowKind {
+    /// <summary>The row does not constrain the solution (the link has no producer or no consumer).</summary>
+    Free,
+    /// <summary><see cref="LinkAlgorithm.Match"/>: production minus consumption equals the amount.</summary>
+    Equal,
+    /// <summary><see cref="LinkAlgorithm.AllowOverProduction"/>: production minus consumption is at least the amount.</summary>
+    AtLeast,
+    /// <summary><see cref="LinkAlgorithm.AllowOverConsumption"/>: production minus consumption is at most the amount.</summary>
+    AtMost,
+}
+
+/// <summary>
+/// A desired product of the root table whose amount depends on its output chest: <see cref="min"/> when the chest is full, <see cref="max"/>
+/// when it is requesting.
+/// </summary>
+/// <param name="row">The row of the desired product's link.</param>
+/// <param name="link">The desired product, or <see langword="null"/> in models that are not built from a sheet (tests).</param>
+internal sealed record RangeChest(int row, double min, double max, ProductionLink? link) {
+    public double delta => max - min;
+
+    public double Amount(bool requesting) => requesting ? max : min;
+}
+
+/// <summary>
+/// One link that a solution of the range analysis cannot balance.
+/// </summary>
+/// <param name="row">The row of the link.</param>
+/// <param name="amount">The imbalance in the link's units per second: positive for production that nothing can consume (surplus), negative for
+/// consumption that nothing can supply (shortage).</param>
+/// <param name="weightedAmount">The absolute imbalance, weighted like the deadlock tolerance (in item units per second).</param>
+internal readonly record struct RangeRowImbalance(int row, double amount, double weightedAmount);
+
+/// <summary>
+/// The linear program of one sheet, as the range analysis sees it: the rows of the links with their constant amounts, the columns of
+/// the recipes with their limits, and the chests, whose rows change between the states. Everything is copied, so the analysis can run on a
+/// background thread without touching the sheet.
+/// </summary>
+/// <remarks>
+/// The imbalance of a row is weighted with <see cref="rowWeights"/> (θ_item / θ of the row's link type), and a state deadlocks when
+/// its smallest total weighted imbalance Φ is above <see cref="threshold"/> (θ_item).
+/// </remarks>
+internal sealed class RangeModel {
+    /// <param name="columnNames">The name of each column, for the solver's logs.</param>
+    /// <param name="columnLimits">For each column, <see langword="null"/>, or the largest number of recipe runs per second (a row with fixed
+    /// buildings).</param>
+    /// <param name="rowNames">The name of each row, for the solver's logs.</param>
+    /// <param name="rowKinds">How each row constrains the solution.</param>
+    /// <param name="rowAmounts">The amount of each row that is not a chest.</param>
+    /// <param name="rowWeights">The weight of each row's imbalance.</param>
+    /// <param name="columnEntries">For each column, the non-zero coefficients (row, production minus consumption of one recipe run).</param>
+    /// <param name="chests">The chests. Each chest has its own row, and <see cref="RangeChest.delta"/> is above 0.</param>
+    /// <param name="threshold">The largest weighted imbalance that is not a deadlock, per second.</param>
+    /// <param name="rowLinks">The link of each row, for the messages and the scenario view; <see langword="null"/> in tests.</param>
+    public RangeModel(string[] columnNames, double?[] columnLimits, string[] rowNames, RangeRowKind[] rowKinds, double[] rowAmounts,
+        double[] rowWeights, (int row, double amount)[][] columnEntries, RangeChest[] chests, double threshold,
+        IProductionLink?[]? rowLinks = null) {
+
+        this.columnNames = columnNames;
+        this.columnLimits = columnLimits;
+        this.rowNames = rowNames;
+        this.rowKinds = rowKinds;
+        this.rowAmounts = rowAmounts;
+        this.rowWeights = rowWeights;
+        this.columnEntries = columnEntries;
+        this.chests = chests;
+        this.threshold = threshold;
+        this.rowLinks = rowLinks ?? new IProductionLink?[rowNames.Length];
+        chestOfRow = new int[rowNames.Length];
+        Array.Fill(chestOfRow, -1);
+        isHomogeneous = true;
+
+        for (int i = 0; i < chests.Length; i++) {
+            if (rowKinds[chests[i].row] == RangeRowKind.Free || chests[i].delta <= 0 || chestOfRow[chests[i].row] >= 0) {
+                throw new ArgumentException("Each chest needs its own constrained row and a positive range.", nameof(chests));
+            }
+
+            chestOfRow[chests[i].row] = i;
+            isHomogeneous &= chests[i].min == 0;
+        }
+
+        for (int row = 0; row < rowNames.Length; row++) {
+            isHomogeneous &= rowKinds[row] == RangeRowKind.Free || chestOfRow[row] >= 0 || rowAmounts[row] == 0;
+        }
+
+        foreach (double? limit in columnLimits) {
+            isHomogeneous &= limit == null;
+        }
+    }
+
+    public string[] columnNames { get; }
+    public double?[] columnLimits { get; }
+    public string[] rowNames { get; }
+    public RangeRowKind[] rowKinds { get; }
+    public double[] rowAmounts { get; }
+    public double[] rowWeights { get; }
+    public (int row, double amount)[][] columnEntries { get; }
+    public RangeChest[] chests { get; }
+    public double threshold { get; }
+    /// <summary>The link of each row. The analysis only reads its goods, which never change.</summary>
+    public IProductionLink?[] rowLinks { get; }
+
+    /// <summary>For each row, the index of its chest, or -1.</summary>
+    public int[] chestOfRow { get; }
+
+    /// <summary>
+    /// <see langword="true"/> if every row that is not a chest has the amount 0, no column has a limit, and every chest has the minimum 0.
+    /// Then the imbalance of every state is at most the sum of the imbalances of the states in which one chest requests.
+    /// </summary>
+    public bool isHomogeneous { get; }
+
+    public int columnCount => columnNames.Length;
+    public int rowCount => rowNames.Length;
+
+    /// <summary>
+    /// Returns the bounds of production minus consumption of a row of the given kind and amount.
+    /// </summary>
+    public static (double min, double max) Bounds(RangeRowKind kind, double amount) => kind switch {
+        RangeRowKind.Equal => (amount, amount),
+        RangeRowKind.AtLeast => (amount, double.PositiveInfinity),
+        RangeRowKind.AtMost => (double.NegativeInfinity, amount),
+        _ => (double.NegativeInfinity, double.PositiveInfinity),
+    };
+
+    /// <summary>
+    /// Returns the chest amounts of a state.
+    /// </summary>
+    /// <param name="requesting">For each chest, <see langword="true"/> if it requests (Max), or <see langword="false"/> if it is full (Min).</param>
+    public double[] ChestAmounts(bool[] requesting) {
+        double[] amounts = new double[chests.Length];
+
+        for (int i = 0; i < chests.Length; i++) {
+            amounts[i] = chests[i].Amount(requesting[i]);
+        }
+
+        return amounts;
+    }
+
+    /// <summary>
+    /// Returns the amount of each row in a state of the real model, or of its homogeneous copy (the rows that are not chests have the
+    /// amount 0).
+    /// </summary>
+    public double RowAmount(int row, double[] chestAmounts, bool homogeneousCopy) {
+        int chest = chestOfRow[row];
+
+        if (chest >= 0) {
+            return chestAmounts[chest];
+        }
+
+        return homogeneousCopy ? 0 : rowAmounts[row];
+    }
+
+    /// <summary>
+    /// Returns the upper bound of a column in the real model or in its homogeneous copy (where the columns with a limit are removed).
+    /// </summary>
+    public double ColumnUpperBound(int column, bool homogeneousCopy) => columnLimits[column] switch {
+        null => double.PositiveInfinity,
+        double limit => homogeneousCopy ? 0 : limit,
+    };
+
+    /// <summary>
+    /// Computes the weighted imbalance of an explicit solution directly, without relying on the tolerances of the solver.
+    /// </summary>
+    /// <param name="recipesPerSecond">The solution. It must be within the bounds of the columns.</param>
+    /// <param name="chestAmounts">The chest amounts of the state.</param>
+    /// <param name="homogeneousCopy">Measure against the homogeneous copy instead of the real model.</param>
+    /// <param name="imbalances">If not <see langword="null"/>, receives the rows that are not balanced.</param>
+    public double WeightedImbalance(double[] recipesPerSecond, double[] chestAmounts, bool homogeneousCopy, List<RangeRowImbalance>? imbalances = null) {
+        double[] rowSums = new double[rowCount];
+
+        for (int column = 0; column < columnCount; column++) {
+            double value = recipesPerSecond[column];
+
+            if (value == 0) {
+                continue;
+            }
+
+            foreach (var (row, amount) in columnEntries[column]) {
+                rowSums[row] += amount * value;
+            }
+        }
+
+        double total = 0;
+
+        for (int row = 0; row < rowCount; row++) {
+            if (rowKinds[row] == RangeRowKind.Free) {
+                continue;
+            }
+
+            var (min, max) = Bounds(rowKinds[row], RowAmount(row, chestAmounts, homogeneousCopy));
+            double violation = rowSums[row] > max ? rowSums[row] - max : rowSums[row] < min ? rowSums[row] - min : 0;
+
+            if (violation != 0) {
+                double weighted = Math.Abs(violation) * rowWeights[row];
+                total += weighted;
+                imbalances?.Add(new RangeRowImbalance(row, violation, weighted));
+            }
+        }
+
+        return total;
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> if <paramref name="other"/> describes the same problem, so that an analysis of one is valid for the other.
+    /// </summary>
+    public bool SameAs(RangeModel other) {
+        if (columnCount != other.columnCount || rowCount != other.rowCount || chests.Length != other.chests.Length || threshold != other.threshold) {
+            return false;
+        }
+
+        for (int column = 0; column < columnCount; column++) {
+            var (entries, otherEntries) = (columnEntries[column], other.columnEntries[column]);
+
+            if (columnLimits[column] != other.columnLimits[column] || entries.Length != otherEntries.Length) {
+                return false;
+            }
+
+            for (int i = 0; i < entries.Length; i++) {
+                if (entries[i] != otherEntries[i]) {
+                    return false;
+                }
+            }
+        }
+
+        for (int row = 0; row < rowCount; row++) {
+            if (rowKinds[row] != other.rowKinds[row] || rowWeights[row] != other.rowWeights[row] || !ProductionTable.SameLink(rowLinks[row], other.rowLinks[row])
+                || (chestOfRow[row] < 0 && rowAmounts[row] != other.rowAmounts[row])) {
+
+                return false;
+            }
+        }
+
+        for (int i = 0; i < chests.Length; i++) {
+            if (chests[i] != other.chests[i]) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Creates the range analysis model of a sheet from the linear program of its normal solve.
+    /// </summary>
+    /// <param name="model">The linear program, built in the range analysis mode (with its <see cref="SolverModel.chests"/>).</param>
+    /// <param name="settings">The settings with the deadlock tolerances.</param>
+    public static RangeModel Create(SolverModel model, ProjectSettings settings) {
+        int columns = model.recipes.Count;
+        int rows = model.links.Count;
+        double itemTolerance = Tolerance(settings.deadlockToleranceItems, 1d / 3600);
+        double fluidTolerance = Tolerance(settings.deadlockToleranceFluids, 100d / 3600);
+        double energyTolerance = Tolerance(settings.deadlockToleranceEnergy, 100d / 3600);
+
+        RangeRowKind[] kinds = new RangeRowKind[rows];
+        double[] amounts = new double[rows];
+        double[] weights = new double[rows];
+
+        for (int row = 0; row < rows; row++) {
+            (kinds[row], amounts[row]) = (double.IsInfinity(model.rowMin[row]), double.IsInfinity(model.rowMax[row])) switch {
+                (true, true) => (RangeRowKind.Free, 0),
+                (false, true) => (RangeRowKind.AtLeast, model.rowMin[row]),
+                (true, false) => (RangeRowKind.AtMost, model.rowMax[row]),
+                _ => (RangeRowKind.Equal, model.rowMin[row]),
+            };
+            double tolerance = model.links[row].goods.target switch {
+                Fluid => fluidTolerance,
+                Goods { isPower: true } => energyTolerance,
+                _ => itemTolerance,
+            };
+            weights[row] = itemTolerance / tolerance;
+        }
+
+        List<RangeChest> chests = [];
+
+        foreach (var chest in model.chests) {
+            if (kinds[chest.row] == RangeRowKind.Free) {
+                continue; // Nothing produces the desired product, so its link does not constrain anything.
+            }
+
+            if (chest.max > chest.min) {
+                chests.Add(new RangeChest(chest.row, chest.min, chest.max, chest.link));
+            }
+            else {
+                amounts[chest.row] = chest.max; // A fixed target: a constant row, also while a scenario shows another amount.
+            }
+        }
+
+        List<(int row, double amount)>[] entries = new List<(int row, double amount)>[columns];
+
+        for (int i = 0; i < columns; i++) {
+            entries[i] = [];
+        }
+
+        foreach (var (row, column, amount) in model.coefficients) {
+            if (amount != 0 && kinds[row] != RangeRowKind.Free) {
+                entries[column].Add((row, amount));
+            }
+        }
+
+        (int row, double amount)[][] columnEntries = new (int row, double amount)[columns][];
+
+        for (int i = 0; i < columns; i++) {
+            columnEntries[i] = [.. entries[i]];
+        }
+
+        double?[] limits = new double?[columns];
+
+        for (int i = 0; i < columns; i++) {
+            limits[i] = model.fixedRecipesPerSecond[i];
+        }
+
+        return new RangeModel([.. model.columnNames], limits, [.. model.rowNames], kinds, amounts, weights, columnEntries, [.. chests], itemTolerance,
+            [.. model.links]);
+    }
+
+    private static double Tolerance(float value, double defaultValue) => float.IsFinite(value) && value > 0 ? value : defaultValue;
+}

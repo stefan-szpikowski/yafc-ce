@@ -26,6 +26,13 @@ internal sealed class SolverModel(List<ISolverRow> recipes, List<IProductionLink
     /// </summary>
     internal readonly record struct Coefficient(int row, int column, float amount);
 
+    /// <summary>
+    /// A desired product of the root table in the range analysis mode: its chest is full at <paramref name="min"/>, and requests
+    /// <paramref name="max"/>.
+    /// </summary>
+    /// <param name="row">The row of the desired product's link.</param>
+    internal readonly record struct Chest(int row, double min, double max, ProductionLink link);
+
     internal sealed class Solution(Solver.ResultStatus status, bool diagnosticsRan) {
         /// <summary>
         /// The status reported by the last solver run. If <see cref="diagnosticsRan"/> is <see langword="true"/>, this is the status of the
@@ -78,9 +85,19 @@ internal sealed class SolverModel(List<ISolverRow> recipes, List<IProductionLink
     /// </summary>
     public double[] columnCosts { get; } = new double[recipes.Count];
     /// <summary>
-    /// If not <see langword="null"/>, the column is fixed to this number of recipe runs per second.
+    /// If not <see langword="null"/>, the column is fixed to this number of recipe runs per second, or limited to it if
+    /// <see cref="fixedRecipesAreLimits"/> is <see langword="true"/>.
     /// </summary>
     public double?[] fixedRecipesPerSecond { get; } = new double?[recipes.Count];
+    /// <summary>
+    /// If <see langword="true"/>, the columns with <see cref="fixedRecipesPerSecond"/> may run between 0 and that value, instead of exactly at it.
+    /// This is the case in the range analysis mode (see <see cref="ProductionTable.rangeAnalysisEnabled"/>).
+    /// </summary>
+    public bool fixedRecipesAreLimits { get; set; }
+    /// <summary>
+    /// In the range analysis mode, the desired products of the root table, with the amounts of their chests. Empty otherwise.
+    /// </summary>
+    public List<Chest> chests { get; } = [];
     /// <summary>
     /// The name of each row, for the solver's logs.
     /// </summary>
@@ -93,6 +110,13 @@ internal sealed class SolverModel(List<ISolverRow> recipes, List<IProductionLink
     /// The upper bound of each row. Rows that should not constrain the solution have infinite bounds.
     /// </summary>
     public double[] rowMax { get; } = new double[links.Count];
+    /// <summary>
+    /// For each row, an imbalance that the solve allows in addition to <see cref="rowMin"/> and <see cref="rowMax"/>: a positive value raises the
+    /// upper bound (a surplus), a negative value lowers the lower bound (a shortage). In a deadlocked scenario of the range analysis, these are
+    /// the imbalances that the analysis reports, so the sheet shows the same imbalance as the banner. They are not part of the problem that the
+    /// range analysis analyses.
+    /// </summary>
+    public double[] rowAllowedImbalance { get; } = new double[links.Count];
     /// <summary>
     /// The entries of the constraint matrix, with one entry for each row and column, in the order in which <see cref="AddCoefficient"/> first
     /// received the row and column. An entry can be 0, if the amounts for its row and column cancel each other.
@@ -129,7 +153,7 @@ internal sealed class SolverModel(List<ISolverRow> recipes, List<IProductionLink
             var variable = solver.MakeNumVar(0f, double.PositiveInfinity, columnNames[i]);
 
             if (fixedRecipesPerSecond[i] is double fixedRps) {
-                variable.SetBounds(fixedRps, fixedRps);
+                variable.SetBounds(fixedRecipesAreLimits ? 0 : fixedRps, fixedRps);
             }
 
             vars[i] = variable;
@@ -138,7 +162,8 @@ internal sealed class SolverModel(List<ISolverRow> recipes, List<IProductionLink
         Constraint[] constraints = new Constraint[links.Count];
 
         for (int i = 0; i < constraints.Length; i++) {
-            constraints[i] = solver.MakeConstraint(rowMin[i], rowMax[i], rowNames[i]);
+            double allowed = rowAllowedImbalance[i];
+            constraints[i] = solver.MakeConstraint(rowMin[i] + Math.Min(allowed, 0), rowMax[i] + Math.Max(allowed, 0), rowNames[i]);
         }
 
         foreach (var (row, column, amount) in coefficients) {
