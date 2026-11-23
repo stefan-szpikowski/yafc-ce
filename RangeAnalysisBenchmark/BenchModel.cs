@@ -63,14 +63,27 @@ internal sealed class BenchModel {
     public int rowCount => rowNames.Length;
     public bool IsFixed(int column) => fixedRecipesPerSecond[column] != null;
 
+    /// <summary>
+    /// If <see langword="true"/>, the rows are weighted by 1 / (largest absolute coefficient of the row). Otherwise all weights are 1, so Φ is
+    /// measured in the units of the links (per second), and the deadlock threshold can be given per hour.
+    /// </summary>
+    public bool scaleRows { get; init; }
+
+    /// <summary>For a model made by <see cref="Restrict"/>, the index of each chest in the original model.</summary>
+    public int[]? originalChests { get; init; }
+
     private double[]? rowScaleCache;
 
     /// <summary>
-    /// The weight of each row, 1 / (largest absolute coefficient of the row), so that the violations of fluid and item rows are comparable.
+    /// The weight of each row in Φ (see <see cref="scaleRows"/>).
     /// </summary>
     public double[] rowScale => rowScaleCache ??= ComputeRowScale();
 
     private double[] ComputeRowScale() {
+        if (!scaleRows) {
+            return Enumerable.Repeat(1d, rowCount).ToArray();
+        }
+
         double[] largest = new double[rowCount];
 
         foreach (var entries in columnEntries) {
@@ -106,10 +119,44 @@ internal sealed class BenchModel {
     }
 
     /// <summary>
+    /// A model with only the <paramref name="columns"/> and the rows in <paramref name="rows"/>. The other rows are removed, which is the same
+    /// as making them free. Chests on removed rows are removed.
+    /// </summary>
+    public BenchModel Restrict(string name, IReadOnlyCollection<int> columns, ISet<int> rows) {
+        int[] rowList = [.. rows.Order()];
+        Dictionary<int, int> rowIndex = rowList.Select((row, i) => (row, i)).ToDictionary(x => x.row, x => x.i);
+        int[] columnList = [.. columns.Order()];
+        int[] chestList = [.. Enumerable.Range(0, chests.Length).Where(i => rows.Contains(chests[i].row))];
+
+        return new BenchModel {
+            pageName = name,
+            columnNames = [.. columnList.Select(c => columnNames[c])],
+            columnCosts = [.. columnList.Select(c => columnCosts[c])],
+            fixedRecipesPerSecond = [.. columnList.Select(c => fixedRecipesPerSecond[c])],
+            recipeTime = [.. columnList.Select(c => recipeTime[c])],
+            rowNames = [.. rowList.Select(r => rowNames[r])],
+            rowMin = [.. rowList.Select(r => rowMin[r])],
+            rowMax = [.. rowList.Select(r => rowMax[r])],
+            rowKinds = [.. rowList.Select(r => rowKinds[r])],
+            columnEntries = [.. columnList.Select(c => columnEntries[c].Where(e => rowIndex.ContainsKey(e.row)).Select(e => (rowIndex[e.row], e.amount)).ToArray())],
+            chests = [.. chestList.Select(i => chests[i] with { row = rowIndex[chests[i].row] })],
+            excludedChests = [],
+            goodsNames = goodsNames,
+            linkedGoods = linkedGoods,
+            columnFlows = [.. columnList.Select(c => columnFlows[c])],
+            nominalRecipesPerSecond = [.. columnList.Select(c => nominalRecipesPerSecond[c])],
+            nominalUnlinkedFlow = [],
+            nestedLinksWithAmount = 0,
+            scaleRows = scaleRows,
+            originalChests = [.. chestList.Select(i => originalChests?[i] ?? i)],
+        };
+    }
+
+    /// <summary>
     /// Copies the data of the page. The page must have been solved, and <paramref name="model"/> must be built after that solve, so that the
     /// links and recipe parameters are up to date.
     /// </summary>
-    public static BenchModel Create(ProjectPage page, ProductionTable table, SolverModel model) {
+    public static BenchModel Create(ProjectPage page, ProductionTable table, SolverModel model, bool scaleRows) {
         int columns = model.recipes.Count;
         int rows = model.links.Count;
 
@@ -237,6 +284,7 @@ internal sealed class BenchModel {
             nominalRecipesPerSecond = [.. model.recipes.Select(r => r.RecipeRow?.recipesPerSecond ?? double.NaN)],
             nominalUnlinkedFlow = [.. unlinkedFlow],
             nestedLinksWithAmount = nestedLinks,
+            scaleRows = scaleRows,
         };
     }
 }

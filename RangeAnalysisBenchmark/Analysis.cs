@@ -13,10 +13,91 @@ internal static class Analysis {
     public static void Run(BenchModel model, BenchmarkSettings settings, Report report) {
         ReportStatistics(model, report);
         CheckReproduction(model, report);
+        var groups = RunDecomposition(model, settings, report);
+
+        if (settings.only == "decomposition") {
+            return;
+        }
+
         RunStageA(model, settings, report);
-        RunSubsetComparisons(model, settings, report);
+        RunSubsetComparisons(model, groups, settings, report);
         RunProofScaling(model, settings, report);
         RunStageB(model, settings, report);
+    }
+
+    /// <summary>
+    /// Reports the naive and the fine split into independent groups (see <see cref="Decomposition"/>), and runs Stage A on each fine group.
+    /// Returns the fine groups as separate models.
+    /// </summary>
+    private static List<BenchModel> RunDecomposition(BenchModel model, BenchmarkSettings settings, Report report) {
+        report.Line("### Independent groups of chests");
+        Stopwatch time = Stopwatch.StartNew();
+        List<Group> naive = Decomposition.Groups(model, new HashSet<int>());
+        List<int> decoupling = Decomposition.DecouplingRows(model);
+        HashSet<int> removed = [.. decoupling];
+        List<Group> fine = Decomposition.Groups(model, removed);
+        time.Stop();
+
+        static string Sizes(List<Group> groups) => string.Join(", ", groups.Select(g => g.chests.Length));
+        int inGroups = fine.Sum(g => g.chests.Length);
+        report.Line($"Computed in {time.Elapsed.TotalMilliseconds:F1} ms.");
+        report.Line($"Naive split (any shared link connects): {naive.Count} groups, chests per group: [{Sizes(naive)}].");
+        report.Line($"Decoupling links: {decoupling.Count} of {model.rowKinds.Count(k => k != RowKind.Free)} constrained links: "
+            + $"[{string.Join(", ", decoupling.Select(r => model.rowNames[r]))}].");
+        var reasons = Decomposition.Reasons(model, removed);
+        report.Line("Why the other links couple: " + string.Join("; ", reasons.GroupBy(r => r.Value).OrderByDescending(g => g.Count())
+            .Select(g => $"{g.Key}: {g.Count()} (e.g. {string.Join(", ", g.Take(5).Select(r => model.rowNames[r.Key]))})")));
+
+        // Which by-products couple the most links: for each link, the other linked products of its producers.
+        Dictionary<int, int> byProducts = [];
+
+        foreach (var (row, _) in reasons.Where(r => r.Value.StartsWith("a producer has", StringComparison.Ordinal))) {
+            HashSet<int> others = [.. Enumerable.Range(0, model.columnCount)
+                .Where(c => model.columnEntries[c].Any(e => e.row == row && e.amount > 0))
+                .SelectMany(c => model.columnEntries[c].Where(e => e.amount > 0 && e.row != row && model.rowKinds[e.row] != RowKind.Free).Select(e => e.row))];
+
+            foreach (int other in others) {
+                byProducts[other] = byProducts.GetValueOrDefault(other) + 1;
+            }
+        }
+
+        report.Line("By-products that couple the most links: " + string.Join(", ", byProducts.OrderByDescending(x => x.Value).Take(10)
+            .Select(x => $"{model.rowNames[x.Key]} ({x.Value})")));
+
+        foreach (var (row, reason) in reasons.Where(r => model.rowNames[r.Key].StartsWith("electricity", StringComparison.Ordinal))) {
+            report.Line($"  {model.rowNames[row]}: {reason}.");
+        }
+        report.Line($"Fine split (without the decoupling links): {fine.Count} groups, chests per group: [{Sizes(fine)}]; "
+            + $"{model.chests.Length - inGroups} chests can never take part in a deadlock: "
+            + $"[{string.Join(", ", Enumerable.Range(0, model.chests.Length).Where(i => !fine.Any(g => g.chests.Contains(i))).Select(i => model.chests[i].name))}].");
+
+        List<BenchModel> models = [];
+        TimeSpan firstTotal = TimeSpan.Zero, proofTotal = TimeSpan.Zero;
+        bool allProven = true;
+        int deadlockedGroups = 0;
+
+        for (int g = 0; g < fine.Count && settings.only != "decomposition"; g++) {
+            Group group = fine[g];
+            BenchModel groupModel = model.Restrict($"group {g + 1}", group.columns, group.rows);
+            models.Add(groupModel);
+            StageAResult first = StageA.Run(groupModel, settings.milpTime, stopAtFirstWitness: true);
+            StageAResult proof = StageA.Run(groupModel, settings.milpTime, absoluteGap: StageA.threshold);
+            bool proven = !double.IsNaN(proof.value) && proof.bound - proof.value <= StageA.threshold * 1.001;
+            bool deadlock = proof.value > StageA.threshold || first.value > StageA.threshold;
+            firstTotal += first.time;
+            proofTotal += proof.time;
+            allProven &= proven;
+            deadlockedGroups += deadlock ? 1 : 0;
+            report.Line($"  Group {g + 1}: {group.chests.Length} chests, {group.columns.Length} recipes, {group.rows.Count} links. "
+                + $"First witness: {first.status} in {first.time.TotalSeconds:F3} s. Max Φ: {proof.value:G4} (bound {proof.bound:G4}, {proof.status}) "
+                + $"in {proof.time.TotalSeconds:F3} s → {(deadlock ? "DEADLOCK" : proven ? "proven: no deadlock" : "not proven")}. "
+                + $"Chests: [{string.Join(", ", group.chests.Select(i => model.chests[i].name))}]");
+        }
+
+        report.Line($"Groups total: first witness {firstTotal.TotalSeconds:F3} s, max Φ / proof {proofTotal.TotalSeconds:F3} s; "
+            + $"{deadlockedGroups} groups deadlock; all groups decided: {allProven}.");
+
+        return models;
     }
 
     /// <summary>
@@ -30,9 +111,9 @@ internal static class Analysis {
         for (int size = 10; size < model.chests.Length + 10; size += 10) {
             int[] subset = RandomSubset(model, size, random);
             bool?[] fixedStates = [.. Enumerable.Range(0, model.chests.Length).Select(i => subset.Contains(i) ? (bool?)null : true)];
-            StageAResult result = StageA.Run(model, settings.milpTime, fixedStates, absoluteGap: StageA.epsilon);
-            bool proven = !double.IsNaN(result.value) && result.bound - result.value <= StageA.epsilon * 1.001;
-            string outcome = result.value > StageA.epsilon ? (proven ? "deadlock, max Φ proven" : "deadlock found, max not proven")
+            StageAResult result = StageA.Run(model, settings.milpTime, fixedStates, absoluteGap: StageA.threshold);
+            bool proven = !double.IsNaN(result.value) && result.bound - result.value <= StageA.threshold * 1.001;
+            string outcome = result.value > StageA.threshold ? (proven ? "deadlock, max Φ proven" : "deadlock found, max not proven")
                 : proven ? "PROVEN: no deadlock" : "no deadlock found, NOT proven";
             report.Line($"  {subset.Length} chests: {outcome}; status {result.status}, Φ = {result.value:G4}, bound = {result.bound:G4}, "
                 + $"time {result.time.TotalSeconds:F3} s, nodes {result.nodes}.");
@@ -128,7 +209,7 @@ internal static class Analysis {
             return;
         }
 
-        bool deadlock = result.value > StageA.epsilon;
+        bool deadlock = result.value > StageA.threshold;
         bool proven = result.status == Solver.ResultStatus.OPTIMAL;
         report.Line(deadlock ? "Result: DEADLOCK found (counter-example below)."
             : proven ? "Result: proven that no chest state deadlocks." : "Result: no deadlock found, NOT proven (time limit).");
@@ -169,7 +250,7 @@ internal static class Analysis {
 
         // This sheet deadlocks, so measure the proof on a threshold that no state reaches.
         double above = 1.5 * result.value;
-        StageAResult proof = StageA.Run(model, settings.milpTime, stopAtFirstWitness: true, threshold: above);
+        StageAResult proof = StageA.Run(model, settings.milpTime, stopAtFirstWitness: true, minimumPhi: above);
         report.Line($"Proof that no state reaches Φ ≥ {above:G4} (1.5 × max Φ): status {proof.status} (INFEASIBLE = proven), "
             + $"time {proof.time.TotalSeconds:F3} s, nodes {proof.nodes}.");
     }
@@ -191,7 +272,7 @@ internal static class Analysis {
     /// Compares both stages with brute force over all corners of a random subset of chests, the other chests fixed (the first subset at Max,
     /// the others at random states).
     /// </summary>
-    private static void RunSubsetComparisons(BenchModel model, BenchmarkSettings settings, Report report) {
+    private static void RunSubsetComparisons(BenchModel model, List<BenchModel> groups, BenchmarkSettings settings, Report report) {
         Random random = new(settings.seed);
 
         for (int s = 0; s < settings.subsets; s++) {
@@ -204,9 +285,10 @@ internal static class Analysis {
             // Stage A vs brute force over Φ.
             StageAResult milp = StageA.Run(model, settings.milpTime, fixedStates);
             using Phase1Lp phase1 = new(model);
+            Phase1Lp[] groupPhase1 = [.. groups.Select(g => new Phase1Lp(g))];
             Stopwatch bruteTime = Stopwatch.StartNew();
-            double bruteMax = double.NegativeInfinity;
-            int infeasible = 0, failed = 0;
+            double bruteMax = double.NegativeInfinity, worstGroupDifference = 0;
+            int infeasible = 0, failed = 0, groupMismatches = 0;
 
             for (long mask = 0; mask < 1L << subset.Length; mask++) {
                 bool[] state = (bool[])baseState.Clone();
@@ -224,13 +306,32 @@ internal static class Analysis {
                 }
 
                 bruteMax = Math.Max(bruteMax, phi);
-                infeasible += phi > StageA.epsilon ? 1 : 0;
+                infeasible += phi > StageA.threshold ? 1 : 0;
+
+                // The decomposition claims Φ = the sum of the groups' Φ.
+                double sum = 0;
+
+                for (int g = 0; g < groups.Count; g++) {
+                    groupPhase1[g].SetChestAmounts(groups[g].Amounts([.. groups[g].originalChests!.Select(i => state[i])]));
+                    sum += groupPhase1[g].Solve(out _);
+                }
+
+                double difference = Math.Abs(sum - phi);
+                worstGroupDifference = Math.Max(worstGroupDifference, difference);
+                groupMismatches += difference > 1e-7 * (1 + phi) ? 1 : 0;
             }
 
             bruteTime.Stop();
+
+            foreach (var lp in groupPhase1) {
+                lp.Dispose();
+            }
+
+            report.Line($"Decomposition check: Φ of the whole sheet vs the sum over the {groups.Count} groups: {groupMismatches} of {1L << subset.Length} "
+                + $"states differ (largest difference {worstGroupDifference:G3}).");
             bool agree = Math.Abs(milp.value - bruteMax) <= 1e-6 * (1 + Math.Abs(bruteMax));
             StageAResult first = StageA.Run(model, settings.milpTime, fixedStates, stopAtFirstWitness: true);
-            bool firstAgrees = (first.value > StageA.epsilon) == (infeasible > 0);
+            bool firstAgrees = (first.value > StageA.threshold) == (infeasible > 0);
             report.Line($"Stage A: MILP max Φ = {milp.value:G6} ({milp.status}, {milp.time.TotalSeconds:F3} s); brute force max Φ = {bruteMax:G6} "
                 + $"({1L << subset.Length} LPs, {bruteTime.Elapsed.TotalSeconds:F1} s, {infeasible} deadlocked states, {failed} failed LPs). "
                 + (agree ? "AGREE" : "DISAGREE") + $". First-witness variant: {first.status}, {first.time.TotalSeconds:F3} s, "
@@ -293,19 +394,28 @@ internal static class Analysis {
         bool[] baseState = new bool[model.chests.Length];
         using StageB search = new(model, all, baseState, strictCheck: true);
         Stopwatch time = Stopwatch.StartNew();
-        search.RunSeeds();
+        search.RunSimpleStates(2);
         TimeSpan seedTime = time.Elapsed;
         double[] seedMax = (double[])search.max.Clone();
         int seedSolves = search.solveCount;
+        int simpleDeadlocks = search.deadlockCount;
         search.RunJacobianSearch(settings.maxSolves);
         time.Stop();
 
         int improved = Enumerable.Range(0, model.columnCount).Count(m => !Matches(seedMax[m], search.max[m]));
-        report.Line($"Seeds: {seedSolves} solves in {seedTime.TotalSeconds:F2} s. Seeds + Jacobian: {search.solveCount} solves "
+        report.Line($"Simple states (at most 2 chests differ from all Max / all Min): {seedSolves} states in {seedTime.TotalSeconds:F2} s "
+            + $"(with the strict check), {simpleDeadlocks} of them deadlock.");
+
+        if (search.firstDeadlock is var (foundAt, foundAfter, foundState, foundPhi)) {
+            report.Line($"Stage B's first deadlock: after {foundAt.TotalSeconds:F3} s and {foundAfter} LP solves, Φ = {foundPhi:G4}, "
+                + $"chests at Max: [{Chests(model, foundState, true)}]. Deadlocks met by Stage B in total: {search.deadlockCount}.");
+        }
+
+        report.Line($"Simple states + Jacobian: {search.solveCount} solves "
             + $"({search.perturbationSolves} perturbations, {search.cornerCount} corners) in {time.Elapsed.TotalSeconds:F2} s, "
             + $"average LP {search.solveTime.TotalMilliseconds / Math.Max(1, search.solveCount):F2} ms"
             + (search.solveCount >= settings.maxSolves ? " (STOPPED at the solve budget)" : "") + ".");
-        report.Line($"Columns whose maximum the Jacobian search raised above the seeds: {improved}. "
+        report.Line($"Columns whose maximum the Jacobian search raised above the simple states: {improved}. "
             + $"Infeasible states met: {search.infeasibleStates}, abnormal: {search.abnormalStates}; solved by the relaxed Yafc LP although "
             + $"deadlocked: {search.relaxedButDeadlocked}; called infeasible although feasible: {search.infeasibleButFeasible}; abnormal although "
             + $"feasible: {search.abnormalButFeasible}. (Times include only the Yafc LP, not the strict check.)");

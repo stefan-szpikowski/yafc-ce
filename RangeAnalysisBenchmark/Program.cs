@@ -13,6 +13,7 @@ namespace Yafc.RangeAnalysisBenchmark;
 /// Temporary benchmark of the range analysis (RFC stages A and B) on the pages of a real project. Not intended for upstream.
 /// Usage: RangeAnalysisBenchmark --data &lt;factorio data&gt; --mods &lt;mods folder&gt; --project &lt;file.yafc&gt; --out &lt;report.md&gt;
 ///   [--page &lt;name substring&gt;] [--milp-seconds 120] [--max-solves 20000] [--subset-size 10] [--subsets 3] [--random 500] [--seed 1]
+///   [--threshold-per-hour 1] [--scaled-rows 0] [--only decomposition]
 /// </summary>
 public static class Program {
     public static async Task<int> Main(string[] args) {
@@ -40,8 +41,12 @@ public static class Program {
             subsets = (int)Number(options, "subsets", 3),
             randomCorners = (int)Number(options, "random", 500),
             seed = (int)Number(options, "seed", 1),
+            thresholdPerHour = Number(options, "threshold-per-hour", 1),
+            scaleRows = Number(options, "scaled-rows", 0) != 0,
+            only = options.GetValueOrDefault("only"),
         };
 
+        StageA.threshold = settings.thresholdPerHour / 3600;
         YafcLib.RegisterDefaultAnalysis();
         using Report report = new(output);
         report.Line("# Range analysis benchmark");
@@ -76,7 +81,7 @@ public static class Program {
             string? solveError = await page.ExternalSolve();
             report.Line($"Normal Yafc solve: {solveError ?? "OK"}");
             SolverModel solverModel = table.BuildSolverModel();
-            BenchModel model = BenchModel.Create(page, table, solverModel);
+            BenchModel model = BenchModel.Create(page, table, solverModel, settings.scaleRows);
 
             if (model.chests.Length == 0) {
                 report.Line("No desired products that can be chests; skipped.");
@@ -112,4 +117,9 @@ internal sealed record BenchmarkSettings {
     public int subsets { get; init; }
     public int randomCorners { get; init; }
     public int seed { get; init; }
+    /// <summary>The deadlock threshold: the smallest unbalanced flow, per hour, that counts as a deadlock.</summary>
+    public double thresholdPerHour { get; init; }
+    public bool scaleRows { get; init; }
+    /// <summary>If "decomposition", only report the sheet and its independent groups.</summary>
+    public string? only { get; init; }
 }

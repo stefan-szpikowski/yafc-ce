@@ -10,8 +10,12 @@ Build and run (Linux; `LD_LIBRARY_PATH` is needed so that `liblua52.so` is found
 dotnet build RangeAnalysisBenchmark/RangeAnalysisBenchmark.csproj -c Release
 cd RangeAnalysisBenchmark/bin/Release/net10.0
 LD_LIBRARY_PATH=$PWD ./RangeAnalysisBenchmark --data <factorio>/data --mods <factorio>/mods --project <file.yafc> --out report.md \
-    [--page <name substring>] [--milp-seconds 120] [--max-solves 20000] [--subset-size 10] [--subsets 3] [--random 500] [--seed 1]
+    [--page <name substring>] [--milp-seconds 120] [--max-solves 20000] [--subset-size 10] [--subsets 3] [--random 500] [--seed 1] \
+    [--threshold-per-hour 1] [--scaled-rows 0] [--only decomposition]
 ```
+
+A state deadlocks when its smallest total unbalanced flow (Φ, in the units of the links) is above `--threshold-per-hour` / 3600 per
+second. With `--scaled-rows 1` the rows are weighted by 1 / (largest coefficient) instead (round 1 used that, with a threshold of 1e-6).
 
 Only the mods enabled in `mods/mod-list.json` are loaded. Pass a copy of the project file.
 
@@ -20,9 +24,10 @@ What the report contains, for each page with desired products in the root table 
 * Sheet statistics, and a check that the benchmark's copy of the LP gives the same solution as the normal solve.
 * Stage A on all chests: max Φ with the witness, checked by a phase-1 LP, a strict LP and the normal Yafc LP; the unbalanced links of
   the witness; the "first witness" variant; a proof attempt above the maximum.
+* The split of the chests into independent groups (see `Decomposition.cs`), why links couple, and Stage A on each group.
 * Brute force over 2^10 corners of random chest subsets, for Stage A (max Φ) and Stage B (largest recipes per second per column).
 * Stage A time against the number of chests (10, 20, 30, …).
-* Stage B on all chests: seeds, Jacobian search, random corners as a check, worst case against nominal buildings, flow ranges,
+* Stage B on all chests: all simple states (at most 2 chests differ from all Max / all Min), the deadlocks Stage B meets, Jacobian search, random corners as a check, worst case against nominal buildings, flow ranges,
   electricity production.
 
 Changes outside this folder: `InternalsVisibleTo` in `Yafc.Model.csproj`, and `ProductionTable.BuildSolverModel` is internal.

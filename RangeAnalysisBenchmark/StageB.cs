@@ -36,6 +36,11 @@ internal sealed class StageB : IDisposable {
     /// <summary>ABNORMAL states that are feasible with strict tolerances.</summary>
     public int abnormalButFeasible { get; private set; }
     public int perturbationSolves { get; private set; }
+    /// <summary>The number of evaluated states that deadlock (strict Φ above <see cref="StageA.threshold"/>). Stage B reports them like Stage A.</summary>
+    public int deadlockCount { get; private set; }
+    /// <summary>The first deadlocked state: when it was found (time since the start, number of LP solves), the state and its Φ.</summary>
+    public (TimeSpan time, int solves, bool[] state, double phi)? firstDeadlock { get; private set; }
+    private readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
     public int cornerCount => evaluated.Count;
     public int solveCount => lp.solveCount;
     public TimeSpan solveTime => lp.solveTime;
@@ -76,7 +81,16 @@ internal sealed class StageB : IDisposable {
 
         if (strict != null) {
             strict.SetChestAmounts(amounts);
-            deadlocked = strict.Solve(out _) > StageA.epsilon;
+            double phi = strict.Solve(out _);
+            deadlocked = phi > StageA.threshold;
+
+            if (deadlocked == true) {
+                deadlockCount++;
+
+                if (deadlockCount == 1) {
+                    firstDeadlock = (clock.Elapsed, lp.solveCount, (bool[])state.Clone(), phi);
+                }
+            }
         }
 
         if (result != null && deadlocked == true) {
@@ -162,6 +176,30 @@ internal sealed class StageB : IDisposable {
         for (int i = 0; i < searched.Length; i++) {
             _ = Evaluate(State(j => j == i));
             _ = Evaluate(State(j => j != i));
+        }
+    }
+
+    /// <summary>
+    /// The complete check of the simple states: every state that differs from "all at Max" or from "all at Min" in at most
+    /// <paramref name="changes"/> chests. It contains <see cref="RunSeeds"/>.
+    /// </summary>
+    public void RunSimpleStates(int changes) {
+        foreach (bool full in new[] { true, false }) {
+            EvaluateFlips(full, changes, 0, []);
+        }
+    }
+
+    private void EvaluateFlips(bool full, int changesLeft, int first, List<int> flipped) {
+        _ = Evaluate(State(i => flipped.Contains(i) ? !full : full));
+
+        if (changesLeft == 0) {
+            return;
+        }
+
+        for (int i = first; i < searched.Length; i++) {
+            flipped.Add(i);
+            EvaluateFlips(full, changesLeft - 1, i + 1, flipped);
+            flipped.RemoveAt(flipped.Count - 1);
         }
     }
 

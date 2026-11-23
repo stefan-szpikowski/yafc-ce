@@ -23,17 +23,20 @@ internal sealed record StageAResult(Solver.ResultStatus status, double value, do
 /// Rows are weighted with <see cref="BenchModel.rowScale"/>, the same weights that <see cref="Phase1Lp"/> uses.
 /// </summary>
 internal static class StageA {
-    public const double epsilon = 1e-6;
+    /// <summary>
+    /// A state deadlocks if Φ exceeds this value (in the units of the links per second when the rows are not scaled). Default: 1 per hour.
+    /// </summary>
+    public static double threshold { get; set; } = 1d / 3600;
 
     /// <param name="fixedStates">If not <see langword="null"/>, the chests with a non-null entry are fixed to that state, and only the others
     /// are searched. Used for the brute-force comparison on subsets.</param>
     /// <param name="stopAtFirstWitness">Instead of maximising Φ, require Φ ≥ ε and stop at the first such state. A deadlock needs only one
     /// witness; INFEASIBLE then proves that no state deadlocks.</param>
-    /// <param name="threshold">The Φ required by <paramref name="stopAtFirstWitness"/>; <see cref="epsilon"/> by default.</param>
+    /// <param name="minimumPhi">The Φ required by <paramref name="stopAtFirstWitness"/>; <see cref="threshold"/> by default.</param>
     /// <param name="absoluteGap">If set, stop maximising when the bound is within this distance of the incumbent. With ε, the search stops as
     /// soon as it is proven that no state has Φ &gt; incumbent + ε (for a sheet without deadlocks: Φ ≤ ε for all states).</param>
     public static StageAResult Run(BenchModel model, TimeSpan timeLimit, bool?[]? fixedStates = null, bool stopAtFirstWitness = false,
-        double threshold = epsilon, double? absoluteGap = null) {
+        double? minimumPhi = null, double? absoluteGap = null) {
 
         using Solver solver = Solver.CreateSolver("SCIP") ?? throw new InvalidOperationException("SCIP is not available.");
         solver.SetTimeLimit((long)timeLimit.TotalMilliseconds);
@@ -131,13 +134,13 @@ internal static class StageA {
         }
 
         if (stopAtFirstWitness) {
-            Constraint minimumPhi = solver.MakeConstraint(threshold, double.PositiveInfinity, "phi");
+            Constraint phiConstraint = solver.MakeConstraint(minimumPhi ?? threshold, double.PositiveInfinity, "phi");
 
             foreach (Variable variable in solver.variables()) {
                 double coefficient = objective.GetCoefficient(variable);
 
                 if (coefficient != 0) {
-                    minimumPhi.SetCoefficient(variable, coefficient);
+                    phiConstraint.SetCoefficient(variable, coefficient);
                 }
             }
 
