@@ -13,6 +13,13 @@ internal static class Analysis {
     public static void Run(BenchModel model, BenchmarkSettings settings, Report report) {
         ReportStatistics(model, report);
         CheckReproduction(model, report);
+
+        if (settings.only == "round3") {
+            RunWeightExperiment(model, settings, report);
+            CompareStageBChecks(model, settings, report);
+            return;
+        }
+
         var groups = RunDecomposition(model, settings, report);
 
         if (settings.only == "decomposition") {
@@ -23,6 +30,76 @@ internal static class Analysis {
         RunSubsetComparisons(model, groups, settings, report);
         RunProofScaling(model, settings, report);
         RunStageB(model, settings, report);
+    }
+
+    /// <summary>
+    /// Stage A with weighted rows (faster proofs in round 1) but a sound proof for the threshold in the units of the links: with weights w,
+    /// the smallest unweighted imbalance is at most Φ_w / min(w), so Φ_w ≤ threshold · min(w) for all states proves that no state deadlocks.
+    /// Witnesses are judged by their unweighted Φ.
+    /// </summary>
+    private static void RunWeightExperiment(BenchModel model, BenchmarkSettings settings, Report report) {
+        BenchModel weighted = model.Restrict(model.pageName, [.. Enumerable.Range(0, model.columnCount)], new HashSet<int>(Enumerable.Range(0, model.rowCount)),
+            scaleRows: true);
+        double minimumWeight = Enumerable.Range(0, weighted.rowCount).Where(r => weighted.rowKinds[r] != RowKind.Free).Min(r => weighted.rowScale[r]);
+        double weightedThreshold = StageA.threshold * minimumWeight;
+        report.Line($"### Stage A with weighted rows: proof threshold Φ_w ≤ {weightedThreshold:G3} (= 1/h × smallest weight {minimumWeight:G3})");
+        using Phase1Lp unweighted = new(model);
+        Random random = new(settings.seed + 100);
+
+        for (int size = 10; size < model.chests.Length + 10; size += 10) {
+            int[] subset = RandomSubset(model, size, random);
+
+            if (size > 20 && subset.Length < model.chests.Length) {
+                continue; // Same subsets as the scaling test; only 10, 20 and all chests are measured.
+            }
+
+            bool?[] fixedStates = [.. Enumerable.Range(0, model.chests.Length).Select(i => subset.Contains(i) ? (bool?)null : true)];
+            StageAResult first = StageA.Run(weighted, settings.milpTime, fixedStates, stopAtFirstWitness: true, minimumPhi: weightedThreshold);
+            string firstText = $"first witness {first.status} in {first.time.TotalSeconds:F3} s";
+
+            if (!double.IsNaN(first.value)) {
+                unweighted.SetChestAmounts(model.Amounts(first.witness));
+                double phi = unweighted.Solve(out _);
+                firstText += $" (unweighted Φ = {phi * 3600:G4}/h, {(phi > StageA.threshold ? "a deadlock" : "below the threshold")})";
+            }
+
+            StageAResult max = StageA.Run(weighted, settings.milpTime, fixedStates, absoluteGap: weightedThreshold);
+            bool proven = max.bound <= weightedThreshold;
+            report.Line($"  {subset.Length} chests: {firstText}; max Φ_w {max.value:G4}, bound {max.bound:G4}, {max.status}, "
+                + $"{max.time.TotalSeconds:F3} s, nodes {max.nodes} → {(proven ? "PROVEN: no deadlock above 1/h" : "not proven")}.");
+        }
+    }
+
+    /// <summary>
+    /// Runs the same Stage B search (simple states, then Jacobian) with each <see cref="CheckMode"/>, and compares time and results.
+    /// </summary>
+    private static void CompareStageBChecks(BenchModel model, BenchmarkSettings settings, Report report) {
+        report.Line("### Stage B: deadlock checks compared (simple states + Jacobian, all chests)");
+        int[] all = [.. Enumerable.Range(0, model.chests.Length)];
+        Dictionary<CheckMode, double[]> maxima = [];
+
+        foreach (CheckMode mode in new[] { CheckMode.None, CheckMode.StrictLp, CheckMode.Residual }) {
+            using StageB search = new(model, all, new bool[model.chests.Length], mode);
+            Stopwatch time = Stopwatch.StartNew();
+            search.RunSimpleStates(2);
+            TimeSpan simpleTime = time.Elapsed;
+            int simpleStates = search.cornerCount;
+            search.RunJacobianSearch(settings.maxSolves);
+            time.Stop();
+            maxima[mode] = search.max;
+            report.Line($"  {mode}: simple states {simpleStates} in {simpleTime.TotalSeconds:F2} s; total {search.cornerCount} states in {time.Elapsed.TotalSeconds:F2} s "
+                + $"({search.evaluationTime.TotalMilliseconds / Math.Max(1, search.cornerCount):F2} ms per state); LP solves {search.totalSolves} "
+                + $"({(double)search.totalSolves / Math.Max(1, search.cornerCount + search.perturbationSolves):F2} per solve point, {search.perturbationSolves} perturbations); "
+                + $"deadlocks {search.deadlockCount}; not sized {search.infeasibleStates + search.abnormalStates - search.deadlockCount}; "
+                + $"sized below the threshold {search.subThresholdSized}; residual above the threshold after a normal solve {search.residualFallbacks}; "
+                + $"normal LP solved a deadlocked state {search.relaxedButDeadlocked}.");
+        }
+
+        foreach (var (a, b) in new[] { (CheckMode.StrictLp, CheckMode.Residual), (CheckMode.None, CheckMode.Residual) }) {
+            int higher = Enumerable.Range(0, model.columnCount).Count(m => !Matches(maxima[a][m], maxima[b][m]));
+            int lower = Enumerable.Range(0, model.columnCount).Count(m => !Matches(maxima[b][m], maxima[a][m]));
+            report.Line($"  Worst-case recipes per second, {b} vs {a}: higher in {higher} columns, lower in {lower} columns.");
+        }
     }
 
     /// <summary>
@@ -338,9 +415,9 @@ internal static class Analysis {
                 + (firstAgrees ? "AGREES on deadlock yes/no" : "DISAGREES on deadlock yes/no"));
 
             // Stage B vs brute force over the largest recipes per second.
-            using StageB brute = new(model, subset, baseState, strictCheck: true);
+            using StageB brute = new(model, subset, baseState, CheckMode.StrictLp);
             brute.RunBruteForce();
-            using StageB search = new(model, subset, baseState, strictCheck: true);
+            using StageB search = new(model, subset, baseState, CheckMode.StrictLp);
             search.RunSeeds();
             double[] seedMax = (double[])search.max.Clone();
             int seedSolves = search.solveCount;
@@ -392,7 +469,7 @@ internal static class Analysis {
         report.Line("### Stage B: worst-case sizing, all chests");
         int[] all = [.. Enumerable.Range(0, model.chests.Length)];
         bool[] baseState = new bool[model.chests.Length];
-        using StageB search = new(model, all, baseState, strictCheck: true);
+        using StageB search = new(model, all, baseState, CheckMode.StrictLp);
         Stopwatch time = Stopwatch.StartNew();
         search.RunSimpleStates(2);
         TimeSpan seedTime = time.Elapsed;
@@ -421,7 +498,7 @@ internal static class Analysis {
             + $"feasible: {search.abnormalButFeasible}. (Times include only the Yafc LP, not the strict check.)");
 
         // Random corners as an independent check of the search.
-        using StageB random = new(model, all, baseState, strictCheck: true);
+        using StageB random = new(model, all, baseState, CheckMode.StrictLp);
         random.RunRandom(settings.randomCorners, new Random(settings.seed));
         int beaten = Enumerable.Range(0, model.columnCount).Count(m => !Matches(search.max[m], random.max[m]));
         report.Line($"Random corners: {random.cornerCount} distinct, {random.infeasibleStates} infeasible, {random.abnormalStates} abnormal; "

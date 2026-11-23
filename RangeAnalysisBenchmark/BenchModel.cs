@@ -122,7 +122,7 @@ internal sealed class BenchModel {
     /// A model with only the <paramref name="columns"/> and the rows in <paramref name="rows"/>. The other rows are removed, which is the same
     /// as making them free. Chests on removed rows are removed.
     /// </summary>
-    public BenchModel Restrict(string name, IReadOnlyCollection<int> columns, ISet<int> rows) {
+    public BenchModel Restrict(string name, IReadOnlyCollection<int> columns, ISet<int> rows, bool? scaleRows = null) {
         int[] rowList = [.. rows.Order()];
         Dictionary<int, int> rowIndex = rowList.Select((row, i) => (row, i)).ToDictionary(x => x.row, x => x.i);
         int[] columnList = [.. columns.Order()];
@@ -147,7 +147,7 @@ internal sealed class BenchModel {
             nominalRecipesPerSecond = [.. columnList.Select(c => nominalRecipesPerSecond[c])],
             nominalUnlinkedFlow = [],
             nestedLinksWithAmount = 0,
-            scaleRows = scaleRows,
+            scaleRows = scaleRows ?? this.scaleRows,
             originalChests = [.. chestList.Select(i => originalChests?[i] ?? i)],
         };
     }

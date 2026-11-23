@@ -6,6 +6,19 @@ using Google.OrTools.LinearSolver;
 namespace Yafc.RangeAnalysisBenchmark;
 
 /// <summary>
+/// How Stage B checks each state for a deadlock (an imbalance above <see cref="StageA.threshold"/>).
+/// </summary>
+internal enum CheckMode {
+    /// <summary>Trust the normal Yafc LP.</summary>
+    None,
+    /// <summary>Solve the phase-1 LP for every state (round 2).</summary>
+    StrictLp,
+    /// <summary>Check the imbalance of the normal LP's solution directly; only if the normal LP fails or its imbalance is above the
+    /// threshold, solve the phase-1 LP, and size the states below the threshold with <see cref="SlackLp"/>.</summary>
+    Residual,
+}
+
+/// <summary>
 /// Stage B of RFC §6.2: an anytime search for the largest recipes per second of every column over the chest states, using the normal Yafc
 /// problem (minimum cost, Yafc's solver parameters) as the source of truth. Only corner states are recorded (each chest at Min or Max).
 /// </summary>
@@ -16,6 +29,17 @@ internal sealed class StageB : IDisposable {
     private readonly bool[] baseState;
     private readonly Dictionary<string, double[]?> evaluated = [];
     private readonly Phase1Lp? strict;
+    private readonly SlackLp? slack;
+    private readonly CheckMode mode;
+
+    /// <summary>The time spent in <see cref="Evaluate"/>, all LPs and checks included.</summary>
+    public TimeSpan evaluationTime { get; private set; }
+    /// <summary>All LP solves: the normal LP, the phase-1 LP and the LP with slack.</summary>
+    public int totalSolves => lp.solveCount + (strict?.solveCount ?? 0) + (slack?.solveCount ?? 0);
+    /// <summary><see cref="CheckMode.Residual"/>: states the normal LP solved, but with an imbalance above the threshold.</summary>
+    public int residualFallbacks { get; private set; }
+    /// <summary><see cref="CheckMode.Residual"/>: states with an imbalance below the threshold that were sized with the LP with slack.</summary>
+    public int subThresholdSized { get; private set; }
 
     /// <summary>The largest recipes per second found for each column.</summary>
     public double[] max { get; }
@@ -46,19 +70,67 @@ internal sealed class StageB : IDisposable {
     public TimeSpan solveTime => lp.solveTime;
 
     /// <param name="searched">The chests the search may change. The others keep their state from <paramref name="baseState"/>.</param>
-    /// <param name="strictCheck">Check every corner with the phase-1 LP, and treat the deadlocked ones as infeasible even if the relaxed Yafc
-    /// LP solved them (Stage A reports them; RFC §5.4 excludes them from sizing).</param>
-    public StageB(BenchModel model, int[] searched, bool[] baseState, bool strictCheck) {
+    /// <param name="mode">How the states are checked for deadlocks (see <see cref="CheckMode"/>).</param>
+    public StageB(BenchModel model, int[] searched, bool[] baseState, CheckMode mode) {
         this.model = model;
         this.searched = searched;
         this.baseState = baseState;
+        this.mode = mode;
         lp = new StateLp(model, withCosts: true, yafcParameters: true);
-        strict = strictCheck ? new Phase1Lp(model) : null;
+        strict = mode != CheckMode.None ? new Phase1Lp(model) : null;
+        slack = mode == CheckMode.Residual ? new SlackLp(model) : null;
         max = Enumerable.Repeat(double.NegativeInfinity, model.columnCount).ToArray();
         min = Enumerable.Repeat(double.PositiveInfinity, model.columnCount).ToArray();
         maxState = new bool[]?[model.columnCount];
         flowRange = Enumerable.Repeat((double.PositiveInfinity, double.NegativeInfinity), model.goodsNames.Length).ToArray();
         productionRange = Enumerable.Repeat((double.PositiveInfinity, double.NegativeInfinity), model.goodsNames.Length).ToArray();
+    }
+
+    private double strictPhi;
+
+    private bool IsDeadlocked(double[] amounts, bool[] state) {
+        strict!.SetChestAmounts(amounts);
+        strictPhi = strict.Solve(out _);
+        bool deadlocked = strictPhi > StageA.threshold;
+
+        if (deadlocked) {
+            deadlockCount++;
+
+            if (deadlockCount == 1) {
+                firstDeadlock = (clock.Elapsed, lp.solveCount, (bool[])state.Clone(), strictPhi);
+            }
+        }
+
+        return deadlocked;
+    }
+
+    /// <summary>
+    /// The total violation of the constrained rows by <paramref name="recipesPerSecond"/>, in the units of the links (no LP).
+    /// </summary>
+    private double Residual(double[] recipesPerSecond, double[] amounts) {
+        double[] rowValue = new double[model.rowCount];
+
+        for (int column = 0; column < recipesPerSecond.Length; column++) {
+            foreach (var (row, amount) in model.columnEntries[column]) {
+                rowValue[row] += amount * recipesPerSecond[column];
+            }
+        }
+
+        double[] low = (double[])model.rowMin.Clone(), high = (double[])model.rowMax.Clone();
+
+        for (int i = 0; i < amounts.Length; i++) {
+            (low[model.chests[i].row], high[model.chests[i].row]) = BenchModel.Bounds(model.chests[i].kind, amounts[i]);
+        }
+
+        double total = 0;
+
+        for (int row = 0; row < model.rowCount; row++) {
+            if (model.rowKinds[row] != RowKind.Free) {
+                total += Math.Max(0, low[row] - rowValue[row]) + Math.Max(0, rowValue[row] - high[row]);
+            }
+        }
+
+        return total;
     }
 
     private static string Key(bool[] state) => new([.. state.Select(x => x ? '1' : '0')]);
@@ -74,21 +146,29 @@ internal sealed class StageB : IDisposable {
             return cached;
         }
 
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
         double[] amounts = model.Amounts(state);
         lp.SetChestAmounts(amounts);
         double[]? result = lp.Solve(out var status);
         bool? deadlocked = null;
 
-        if (strict != null) {
-            strict.SetChestAmounts(amounts);
-            double phi = strict.Solve(out _);
-            deadlocked = phi > StageA.threshold;
+        if (mode == CheckMode.StrictLp) {
+            deadlocked = IsDeadlocked(amounts, state);
+        }
+        else if (mode == CheckMode.Residual) {
+            // A solution of the normal LP whose own imbalance is at most the threshold needs no other check.
+            if (result != null && Residual(result, amounts) <= StageA.threshold) {
+                deadlocked = false;
+            }
+            else {
+                residualFallbacks += result != null ? 1 : 0;
+                deadlocked = IsDeadlocked(amounts, state);
 
-            if (deadlocked == true) {
-                deadlockCount++;
-
-                if (deadlockCount == 1) {
-                    firstDeadlock = (clock.Elapsed, lp.solveCount, (bool[])state.Clone(), phi);
+                if (deadlocked == false) {
+                    // Below the threshold: size the state with the smallest possible imbalance.
+                    slack!.SetChestAmounts(amounts);
+                    result = slack.Solve(strictPhi * (1 + 1e-6) + 1e-12, out _);
+                    subThresholdSized += result != null ? 1 : 0;
                 }
             }
         }
@@ -99,6 +179,7 @@ internal sealed class StageB : IDisposable {
         }
 
         evaluated[key] = result;
+        evaluationTime += System.Diagnostics.Stopwatch.GetElapsedTime(start);
 
         if (result == null) {
             if (status == Solver.ResultStatus.ABNORMAL) {
@@ -305,5 +386,6 @@ internal sealed class StageB : IDisposable {
     public void Dispose() {
         lp.Dispose();
         strict?.Dispose();
+        slack?.Dispose();
     }
 }

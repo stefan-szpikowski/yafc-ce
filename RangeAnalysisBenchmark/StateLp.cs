@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 using Google.OrTools.LinearSolver;
 using Yafc.Model;
 
@@ -79,6 +80,85 @@ internal sealed class StateLp : IDisposable {
         }
 
         return result;
+    }
+
+    public void Dispose() => solver.Dispose();
+}
+
+/// <summary>
+/// The normal Yafc problem (minimum cost, Yafc's parameters) where the constrained rows may be unbalanced by at most a given total, in the
+/// units of the links. Used to size the states whose smallest imbalance is above 0 but below the deadlock threshold.
+/// </summary>
+internal sealed class SlackLp : IDisposable {
+    private readonly BenchModel model;
+    private readonly Solver solver;
+    private readonly Variable[] vars;
+    private readonly Constraint[] constraints;
+    private readonly Constraint budget;
+
+    public int solveCount { get; private set; }
+
+    public SlackLp(BenchModel model) {
+        this.model = model;
+        solver = DataUtils.CreateSolver();
+        var objective = solver.Objective();
+        objective.SetMinimization();
+        vars = new Variable[model.columnCount];
+
+        for (int i = 0; i < vars.Length; i++) {
+            vars[i] = solver.MakeNumVar(0, double.PositiveInfinity, model.columnNames[i]);
+
+            if (model.fixedRecipesPerSecond[i] is double fixedRps) {
+                vars[i].SetBounds(fixedRps, fixedRps);
+            }
+
+            objective.SetCoefficient(vars[i], model.columnCosts[i]);
+        }
+
+        constraints = new Constraint[model.rowCount];
+        budget = solver.MakeConstraint(0, 0, "imbalance");
+
+        for (int i = 0; i < constraints.Length; i++) {
+            constraints[i] = solver.MakeConstraint(model.rowMin[i], model.rowMax[i], model.rowNames[i]);
+
+            if (model.rowKinds[i] != RowKind.Free) {
+                Variable positive = solver.MakeNumVar(0, double.PositiveInfinity, "s+" + i);
+                Variable negative = solver.MakeNumVar(0, double.PositiveInfinity, "s-" + i);
+                constraints[i].SetCoefficient(positive, 1);
+                constraints[i].SetCoefficient(negative, -1);
+                budget.SetCoefficient(positive, 1);
+                budget.SetCoefficient(negative, 1);
+            }
+        }
+
+        for (int column = 0; column < vars.Length; column++) {
+            foreach (var (row, amount) in model.columnEntries[column]) {
+                constraints[row].SetCoefficient(vars[column], amount);
+            }
+        }
+    }
+
+    public void SetChestAmounts(double[] amounts) {
+        for (int i = 0; i < amounts.Length; i++) {
+            Chest chest = model.chests[i];
+            var (min, max) = BenchModel.Bounds(chest.kind, amounts[i]);
+            constraints[chest.row].SetBounds(min, max);
+        }
+    }
+
+    /// <summary>
+    /// Solves with a total imbalance of at most <paramref name="maximumImbalance"/>. Returns the recipes per second, or <see langword="null"/>.
+    /// </summary>
+    public double[]? Solve(double maximumImbalance, out Solver.ResultStatus status) {
+        budget.SetBounds(0, maximumImbalance);
+        status = solver.Solve();
+        solveCount++;
+
+        if (status is not (Solver.ResultStatus.OPTIMAL or Solver.ResultStatus.FEASIBLE)) {
+            return null;
+        }
+
+        return [.. vars.Select(v => v.SolutionValue())];
     }
 
     public void Dispose() => solver.Dispose();
