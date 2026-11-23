@@ -35,8 +35,12 @@ internal static class StageA {
     /// <param name="minimumPhi">The Φ required by <paramref name="stopAtFirstWitness"/>; <see cref="threshold"/> by default.</param>
     /// <param name="absoluteGap">If set, stop maximising when the bound is within this distance of the incumbent. With ε, the search stops as
     /// soon as it is proven that no state has Φ &gt; incumbent + ε (for a sheet without deadlocks: Φ ≤ ε for all states).</param>
+    /// <param name="chestBounds">Round 6: if not <see langword="null"/>, tighter valid bounds of u for each chest row (from
+    /// <see cref="Round6.DualBounds"/>), used in the linearisation of p = u z instead of the box bounds.</param>
+    /// <param name="caps">Round 6: if not <see langword="null"/>, an upper bound of the recipes per second of every column (the capacities to
+    /// verify); adds v_m ≥ 0 with (Aᵀu)_m - v_m ≤ 0 and -cap_m v_m in the objective.</param>
     public static StageAResult Run(BenchModel model, TimeSpan timeLimit, bool?[]? fixedStates = null, bool stopAtFirstWitness = false,
-        double? minimumPhi = null, double? absoluteGap = null) {
+        double? minimumPhi = null, double? absoluteGap = null, (double low, double high)[]? chestBounds = null, double[]? caps = null) {
 
         using Solver solver = Solver.CreateSolver("SCIP") ?? throw new InvalidOperationException("SCIP is not available.");
         solver.SetTimeLimit((long)timeLimit.TotalMilliseconds);
@@ -96,6 +100,12 @@ internal static class StageA {
                     constraint.SetCoefficient(variable, amount * scale[row]);
                 }
             }
+
+            if (constraint != null && caps != null) {
+                Variable v = solver.MakeNumVar(0, double.PositiveInfinity, "v" + column);
+                constraint.SetCoefficient(v, -1);
+                objective.SetCoefficient(v, -caps[column]);
+            }
         }
 
         // Chests: u * (Min + z (Max - Min)) = u Min + (Max - Min) p, with p = u z.
@@ -105,6 +115,11 @@ internal static class StageA {
             Chest chest = model.chests[i];
             Variable chestU = u[chest.row]!; // null-forgiving: chests are never free rows.
             double weight = scale[chest.row];
+
+            if (chestBounds != null) {
+                chestU.SetBounds(Math.Max(chestU.Lb(), chestBounds[i].low), Math.Min(chestU.Ub(), chestBounds[i].high));
+            }
+
             double low = chestU.Lb(), high = chestU.Ub();
             z[i] = solver.MakeBoolVar("z" + i);
 

@@ -11,7 +11,7 @@ dotnet build RangeAnalysisBenchmark/RangeAnalysisBenchmark.csproj -c Release
 cd RangeAnalysisBenchmark/bin/Release/net10.0
 LD_LIBRARY_PATH=$PWD ./RangeAnalysisBenchmark --data <factorio>/data --mods <factorio>/mods --project <file.yafc> --out report.md \
     [--page <name substring>] [--milp-seconds 120] [--max-solves 20000] [--subset-size 10] [--subsets 3] [--random 500] [--seed 1] \
-    [--threshold-per-hour 1] [--scaled-rows 0] [--only decomposition|round3|round4|round4b|thresholds|thresholds-b] [--configs 0,5]
+    [--threshold-per-hour 1] [--scaled-rows 0] [--only decomposition|round3|round4|round4b|thresholds|thresholds-b|round6] [--configs 0,5]
 ```
 
 A state deadlocks when its smallest total unbalanced flow (Φ, in the units of the links) is above `--threshold-per-hour` / 3600 per
@@ -22,6 +22,12 @@ type is above 1": each row is weighted with 1 / θ and the threshold is 1. It ch
 the Stage B classification for equal thresholds and for fluid thresholds of 100, 10000 and 0.01 times the item threshold, with the
 weights applied "normalised" (1 / θ, threshold 1) or "relative" (θ_item / θ, threshold θ_item). `--only thresholds-b` runs only Stage B;
 `--configs` selects configurations by index (see `RunThresholdExperiment`).
+
+`--only round6` (review of the design) runs, for equal thresholds and for the default ones (fluids 100/h; `--configs 0,1`): the bounds
+of the dual variables u of the chest rows (2 LPs per chest) and the cheap upper bound of max Φ from them, the Stage A MILP with these
+bounds against the box bounds on the chest subsets of round 5, witness minimisation, a variant of the sheet without deadlocks (the
+links of each witness may be over-produced / over-consumed) with the full proof on it, and on that variant a capacity check (the Stage A
+MILP with the Stage B maxima as caps) and the additive capacities (sum of the single-chest solutions). See `Round6.cs`.
 
 Only the mods enabled in `mods/mod-list.json` are loaded. Pass a copy of the project file.
 

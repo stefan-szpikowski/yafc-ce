@@ -14,6 +14,11 @@ internal static class Analysis {
         ReportStatistics(model, report);
         CheckReproduction(model, report);
 
+        if (settings.only == "round6") {
+            Round6.Run(model, settings, report);
+            return;
+        }
+
         if (settings.only is "thresholds" or "thresholds-b") {
             RunThresholdExperiment(model, settings, report);
             return;
@@ -609,14 +614,14 @@ internal static class Analysis {
     /// <summary>
     /// Reports the links that cannot be balanced in the state of the last phase-1 solve: what a deadlock banner could show.
     /// </summary>
-    private static void ReportViolations(BenchModel model, Phase1Lp phase1, Report report) {
+    internal static void ReportViolations(BenchModel model, Phase1Lp phase1, Report report) {
         var violations = phase1.Violations();
         report.Line($"  Unbalanced links in the phase-1 solution ({violations.Count}): " + string.Join(", ", violations
             .OrderByDescending(v => Math.Abs(v.violation) * model.rowScale[v.row]).Take(10)
             .Select(v => $"{model.rowNames[v.row]} {(v.violation > 0 ? "surplus" : "shortage")} {Math.Abs(v.violation):G4}/s")));
     }
 
-    private static int[] RandomSubset(BenchModel model, int size, Random random)
+    internal static int[] RandomSubset(BenchModel model, int size, Random random)
         => [.. Enumerable.Range(0, model.chests.Length).OrderBy(_ => random.Next()).Take(Math.Min(size, model.chests.Length)).Order()];
 
     /// <summary>

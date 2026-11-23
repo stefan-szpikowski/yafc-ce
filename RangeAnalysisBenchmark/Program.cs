@@ -122,7 +122,7 @@ internal sealed record BenchmarkSettings {
     /// <summary>The deadlock threshold: the smallest unbalanced flow, per hour, that counts as a deadlock.</summary>
     public double thresholdPerHour { get; init; }
     public bool scaleRows { get; init; }
-    /// <summary>If "decomposition", only report the sheet and its independent groups. "thresholds" runs round 5, "thresholds-b" only its Stage B.</summary>
+    /// <summary>If "decomposition", only report the sheet and its independent groups. "thresholds" runs round 5, "thresholds-b" only its Stage B, "round6" the review checks of <see cref="Round6"/>.</summary>
     public string? only { get; init; }
     /// <summary>Round 5: the indices of the threshold configurations to run (all if <see langword="null"/>).</summary>
     public int[]? configurations { get; init; }
