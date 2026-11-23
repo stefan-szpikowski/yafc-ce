@@ -20,6 +20,16 @@ internal enum RowKind {
 }
 
 /// <summary>
+/// The kind of goods of a link, which selects its deadlock threshold.
+/// </summary>
+internal enum LinkType {
+    Item,
+    Fluid,
+    /// <summary>Electricity and heat (in MW).</summary>
+    Energy,
+}
+
+/// <summary>
 /// A ranged desired product of the root table. Its state <c>z</c> selects the amount <c>min + z * (max - min)</c>.
 /// </summary>
 internal sealed record Chest(int row, string name, double min, double max, RowKind kind) {
@@ -42,6 +52,7 @@ internal sealed class BenchModel {
     public required double[] rowMin { get; init; }
     public required double[] rowMax { get; init; }
     public required RowKind[] rowKinds { get; init; }
+    public required LinkType[] rowTypes { get; init; }
     /// <summary>For each column, the summed non-zero coefficients (row, amount), in the same float arithmetic as <see cref="SolverModel.Solve"/>.</summary>
     public required (int row, double amount)[][] columnEntries { get; init; }
     public required Chest[] chests { get; init; }
@@ -69,17 +80,27 @@ internal sealed class BenchModel {
     /// </summary>
     public bool scaleRows { get; init; }
 
+    /// <summary>
+    /// If not <see langword="null"/>, the weight of each row in Φ, instead of the weights selected by <see cref="scaleRows"/>.
+    /// Used for the per-type thresholds: the weight 1 / θ of the row's <see cref="LinkType"/>, with the threshold 1.
+    /// </summary>
+    public double[]? rowWeights { get; init; }
+
     /// <summary>For a model made by <see cref="Restrict"/>, the index of each chest in the original model.</summary>
     public int[]? originalChests { get; init; }
 
     private double[]? rowScaleCache;
 
     /// <summary>
-    /// The weight of each row in Φ (see <see cref="scaleRows"/>).
+    /// The weight of each row in Φ (see <see cref="scaleRows"/> and <see cref="rowWeights"/>).
     /// </summary>
     public double[] rowScale => rowScaleCache ??= ComputeRowScale();
 
     private double[] ComputeRowScale() {
+        if (rowWeights != null) {
+            return rowWeights;
+        }
+
         if (!scaleRows) {
             return Enumerable.Repeat(1d, rowCount).ToArray();
         }
@@ -122,7 +143,7 @@ internal sealed class BenchModel {
     /// A model with only the <paramref name="columns"/> and the rows in <paramref name="rows"/>. The other rows are removed, which is the same
     /// as making them free. Chests on removed rows are removed.
     /// </summary>
-    public BenchModel Restrict(string name, IReadOnlyCollection<int> columns, ISet<int> rows, bool? scaleRows = null) {
+    public BenchModel Restrict(string name, IReadOnlyCollection<int> columns, ISet<int> rows, bool? scaleRows = null, double[]? rowWeights = null) {
         int[] rowList = [.. rows.Order()];
         Dictionary<int, int> rowIndex = rowList.Select((row, i) => (row, i)).ToDictionary(x => x.row, x => x.i);
         int[] columnList = [.. columns.Order()];
@@ -138,6 +159,7 @@ internal sealed class BenchModel {
             rowMin = [.. rowList.Select(r => rowMin[r])],
             rowMax = [.. rowList.Select(r => rowMax[r])],
             rowKinds = [.. rowList.Select(r => rowKinds[r])],
+            rowTypes = [.. rowList.Select(r => rowTypes[r])],
             columnEntries = [.. columnList.Select(c => columnEntries[c].Where(e => rowIndex.ContainsKey(e.row)).Select(e => (rowIndex[e.row], e.amount)).ToArray())],
             chests = [.. chestList.Select(i => chests[i] with { row = rowIndex[chests[i].row] })],
             excludedChests = [],
@@ -148,6 +170,7 @@ internal sealed class BenchModel {
             nominalUnlinkedFlow = [],
             nestedLinksWithAmount = 0,
             scaleRows = scaleRows ?? this.scaleRows,
+            rowWeights = rowWeights != null ? [.. rowList.Select(r => rowWeights[r])] : null,
             originalChests = [.. chestList.Select(i => originalChests?[i] ?? i)],
         };
     }
@@ -275,6 +298,11 @@ internal sealed class BenchModel {
             rowMin = [.. model.rowMin],
             rowMax = [.. model.rowMax],
             rowKinds = kinds,
+            rowTypes = [.. model.links.Select(l => l.goods.target switch {
+                Fluid => LinkType.Fluid,
+                Goods { isPower: true } => LinkType.Energy,
+                _ => LinkType.Item,
+            })],
             columnEntries = [.. entries.Select(e => e.ToArray())],
             chests = [.. chests],
             excludedChests = [.. excluded],

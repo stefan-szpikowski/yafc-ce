@@ -44,6 +44,8 @@ public static class Program {
             thresholdPerHour = Number(options, "threshold-per-hour", 1),
             scaleRows = Number(options, "scaled-rows", 0) != 0,
             only = options.GetValueOrDefault("only"),
+            configurations = options.TryGetValue("configs", out string? configs)
+                ? [.. configs.Split(',').Select(c => int.Parse(c, CultureInfo.InvariantCulture))] : null,
         };
 
         StageA.threshold = settings.thresholdPerHour / 3600;
@@ -120,6 +122,8 @@ internal sealed record BenchmarkSettings {
     /// <summary>The deadlock threshold: the smallest unbalanced flow, per hour, that counts as a deadlock.</summary>
     public double thresholdPerHour { get; init; }
     public bool scaleRows { get; init; }
-    /// <summary>If "decomposition", only report the sheet and its independent groups.</summary>
+    /// <summary>If "decomposition", only report the sheet and its independent groups. "thresholds" runs round 5, "thresholds-b" only its Stage B.</summary>
     public string? only { get; init; }
+    /// <summary>Round 5: the indices of the threshold configurations to run (all if <see langword="null"/>).</summary>
+    public int[]? configurations { get; init; }
 }

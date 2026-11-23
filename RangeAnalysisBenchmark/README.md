@@ -11,11 +11,17 @@ dotnet build RangeAnalysisBenchmark/RangeAnalysisBenchmark.csproj -c Release
 cd RangeAnalysisBenchmark/bin/Release/net10.0
 LD_LIBRARY_PATH=$PWD ./RangeAnalysisBenchmark --data <factorio>/data --mods <factorio>/mods --project <file.yafc> --out report.md \
     [--page <name substring>] [--milp-seconds 120] [--max-solves 20000] [--subset-size 10] [--subsets 3] [--random 500] [--seed 1] \
-    [--threshold-per-hour 1] [--scaled-rows 0] [--only decomposition|round3|round4|round4b]
+    [--threshold-per-hour 1] [--scaled-rows 0] [--only decomposition|round3|round4|round4b|thresholds|thresholds-b] [--configs 0,5]
 ```
 
 A state deadlocks when its smallest total unbalanced flow (Φ, in the units of the links) is above `--threshold-per-hour` / 3600 per
 second. With `--scaled-rows 1` the rows are weighted by 1 / (largest coefficient) instead (round 1 used that, with a threshold of 1e-6).
+
+`--only thresholds` (round 5) compares per-type thresholds for items, fluids and energy, combined as "Σ (s⁺ + s⁻) / θ of the link's
+type is above 1": each row is weighted with 1 / θ and the threshold is 1. It checks the witnesses, the MILP against brute force, the proof time and
+the Stage B classification for equal thresholds and for fluid thresholds of 100, 10000 and 0.01 times the item threshold, with the
+weights applied "normalised" (1 / θ, threshold 1) or "relative" (θ_item / θ, threshold θ_item). `--only thresholds-b` runs only Stage B;
+`--configs` selects configurations by index (see `RunThresholdExperiment`).
 
 Only the mods enabled in `mods/mod-list.json` are loaded. Pass a copy of the project file.
 

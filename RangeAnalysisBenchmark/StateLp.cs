@@ -149,12 +149,14 @@ internal sealed class SlackLp : IDisposable {
                 Variable negative = solver.MakeNumVar(0, double.PositiveInfinity, "s-" + i);
                 constraints[i].SetCoefficient(positive, 1);
                 constraints[i].SetCoefficient(negative, -1);
-                budget.SetCoefficient(positive, 1);
-                budget.SetCoefficient(negative, 1);
+                // The rows are not scaled here; the budget weights the slacks like Φ.
+                double weight = model.rowScale[i];
+                budget.SetCoefficient(positive, weight);
+                budget.SetCoefficient(negative, weight);
 
                 if (penalty is double cost) {
-                    objective.SetCoefficient(positive, cost);
-                    objective.SetCoefficient(negative, cost);
+                    objective.SetCoefficient(positive, cost * weight);
+                    objective.SetCoefficient(negative, cost * weight);
                 }
             }
         }

@@ -14,6 +14,11 @@ internal static class Analysis {
         ReportStatistics(model, report);
         CheckReproduction(model, report);
 
+        if (settings.only is "thresholds" or "thresholds-b") {
+            RunThresholdExperiment(model, settings, report);
+            return;
+        }
+
         if (settings.only is "round3" or "round4" or "round4b") {
             if (settings.only == "round3") {
                 RunWeightExperiment(model, settings, report);
@@ -70,6 +75,173 @@ internal static class Analysis {
             bool proven = max.bound <= weightedThreshold;
             report.Line($"  {subset.Length} chests: {firstText}; max Φ_w {max.value:G4}, bound {max.bound:G4}, {max.status}, "
                 + $"{max.time.TotalSeconds:F3} s, nodes {max.nodes} → {(proven ? "PROVEN: no deadlock above 1/h" : "not proven")}.");
+        }
+    }
+
+    /// <summary>
+    /// Round 5: per-type thresholds (items, fluids, energy) combined as Σ_ℓ (s⁺ + s⁻) / θ_ℓ &gt; 1. Checks whether SCIP and GLOP stay correct
+    /// when the rows are weighted with 1 / θ of their type: the baseline (unweighted, threshold 1/h), the same thresholds normalised
+    /// (weights 3600, threshold 1; mathematically identical), and fluid thresholds 100×, 10000× and 0.01× the item threshold.
+    /// Every witness is checked with the phase-1 LP (GLOP), the MILP with brute force on a subset, and the Stage B classification with the
+    /// phase-1 LP.
+    /// </summary>
+    private static void RunThresholdExperiment(BenchModel model, BenchmarkSettings settings, Report report) {
+        report.Line("### Round 5: per-type thresholds");
+        report.Line($"Constrained rows by type: {string.Join(", ", Enumerable.Range(0, model.rowCount).Where(r => model.rowKinds[r] != RowKind.Free)
+            .GroupBy(r => model.rowTypes[r]).Select(g => $"{g.Key} {g.Count()}"))}; chests by type: "
+            + string.Join(", ", model.chests.GroupBy(c => model.rowTypes[c.row]).Select(g => $"{g.Key} {g.Count()}")) + ".");
+
+        // Normalised: weights 1 / θ (per second), threshold 1. Relative: weights θ_item / θ, threshold θ_item, so the item rows keep the
+        // weight 1 and equal thresholds are exactly the baseline. Both give the same Φ up to the factor 1 / θ_item.
+        (string name, double? item, double fluid, double energy, bool normalised)[] configurations = [
+            ("baseline: unweighted, threshold 1/h", null, 1, 1, false),
+            ("normalised: items 1/h, fluids 1/h, energy 1 MJ/h", 1, 1, 1, true),
+            ("normalised, fluids 100/h (ratio 100)", 1, 100, 1, true),
+            ("normalised, fluids 10000/h (ratio 10000)", 1, 10000, 1, true),
+            ("normalised, fluids 0.01/h (ratio 0.01)", 1, 0.01, 1, true),
+            ("relative, fluids 100/h (ratio 100)", 1, 100, 1, false),
+            ("relative, fluids 10000/h (ratio 10000)", 1, 10000, 1, false),
+            ("relative, fluids 0.01/h (ratio 0.01)", 1, 0.01, 1, false),
+        ];
+
+        HashSet<int> allRows = [.. Enumerable.Range(0, model.rowCount)];
+        int[] allColumns = [.. Enumerable.Range(0, model.columnCount)];
+
+        for (int configuration = 0; configuration < configurations.Length; configuration++) {
+            if (settings.configurations != null && !settings.configurations.Contains(configuration)) {
+                continue;
+            }
+
+            var (name, item, fluid, energy, normalised) = configurations[configuration];
+            BenchModel weighted;
+
+            if (item is double itemPerHour) {
+                double reference = normalised ? 3600 : itemPerHour;
+                double[] weights = [.. model.rowTypes.Select(t => reference / t switch {
+                    LinkType.Fluid => fluid,
+                    LinkType.Energy => energy,
+                    _ => itemPerHour,
+                })];
+                weighted = model.Restrict(model.pageName, allColumns, allRows, rowWeights: weights);
+                StageA.threshold = normalised ? 1 : itemPerHour / 3600;
+            }
+            else {
+                weighted = model;
+                StageA.threshold = settings.thresholdPerHour / 3600;
+            }
+
+            double threshold = StageA.threshold;
+            report.Line($"#### {name} (deadlock: Φ > {threshold:G4})");
+
+            if (settings.only == "thresholds") {
+                RunThresholdStageA(weighted, threshold, settings, report);
+            }
+
+            // 5. Stage B with the chosen check (residual + phase 1 + limited LP, dual simplex), checked with the phase-1 LP (primal and dual).
+            Glop.extraParameters = "use_dual_simplex:true";
+            using StageB search = new(weighted, [.. Enumerable.Range(0, weighted.chests.Length)], new bool[weighted.chests.Length], CheckMode.Residual);
+            Stopwatch time = Stopwatch.StartNew();
+            search.RunSimpleStates(2);
+            TimeSpan simpleTime = time.Elapsed;
+            search.RunJacobianSearch(settings.maxSolves);
+            time.Stop();
+            Glop.extraParameters = "";
+            static string Average(TimeSpan total, int count) => count == 0 ? "-" : $"{total.TotalMilliseconds / count:F2} ms";
+            report.Line($"Stage B: simple states in {simpleTime.TotalSeconds:F2} s; total {search.cornerCount} states + {search.perturbationSolves} "
+                + $"perturbations in {time.Elapsed.TotalSeconds:F2} s; LP solves: normal {search.solveCount} (avg {Average(search.solveTime, search.solveCount)}), "
+                + $"phase-1 {search.strictSolves} (avg {Average(search.strictTime, search.strictSolves)}), limited {search.slackSolves} "
+                + $"(avg {Average(search.slackTime, search.slackSolves)}); normal solution above the threshold {search.residualFallbacks}; "
+                + $"deadlocks {search.deadlockCount}; sized below the threshold {search.subThresholdSized}; "
+                + $"not sized {search.infeasibleStates + search.abnormalStates - search.deadlockCount}.");
+            VerifyClassificationBothSimplex(weighted, search, threshold, report);
+        }
+
+        StageA.threshold = settings.thresholdPerHour / 3600;
+    }
+
+    /// <summary>
+    /// Round 5, steps 1 to 4 for one configuration: the first witness and the largest Φ on all chests (checked with the phase-1 LP), the
+    /// MILP against brute force on a subset, and the proof time on 10 and 20 chests.
+    /// </summary>
+    private static void RunThresholdStageA(BenchModel weighted, double threshold, BenchmarkSettings settings, Report report) {
+        TimeSpan maxTime = TimeSpan.FromSeconds(Math.Min(60, settings.milpTime.TotalSeconds));
+        using Phase1Lp phase1 = new(weighted);
+
+        // 1. First witness on all chests, checked with GLOP.
+        StageAResult first = StageA.Run(weighted, settings.milpTime, stopAtFirstWitness: true);
+        string firstText = $"First witness, all chests: {first.status}, {first.time.TotalSeconds:F3} s, nodes {first.nodes}";
+
+        if (!double.IsNaN(first.value)) {
+            phase1.SetChestAmounts(weighted.Amounts(first.witness));
+            double phi = phase1.Solve(out var status);
+            firstText += $"; MILP Φ {first.value:G5}, phase-1 LP Φ {phi:G5} ({status}) → "
+                + (phi > threshold ? "GENUINE deadlock" : "SPURIOUS (below the threshold)");
+            report.Line(firstText + ".");
+            ReportViolations(weighted, phase1, report);
+        }
+        else {
+            report.Line(firstText + ".");
+        }
+
+        // 2. Largest Φ on all chests, within a time limit.
+        StageAResult max = StageA.Run(weighted, maxTime);
+        string maxText = $"Max Φ, all chests ({maxTime.TotalSeconds:F0} s limit): {max.status}, Φ {max.value:G5}, bound {max.bound:G5}, "
+            + $"{max.time.TotalSeconds:F3} s, nodes {max.nodes}";
+
+        if (!double.IsNaN(max.value)) {
+            phase1.SetChestAmounts(weighted.Amounts(max.witness));
+            double phi = phase1.Solve(out _);
+            maxText += $"; phase-1 LP Φ of its witness {phi:G5} (relative difference {Math.Abs(phi - max.value) / Math.Max(1e-12, Math.Abs(phi)):G3})";
+        }
+
+        report.Line(maxText + ".");
+
+        // 3. MILP vs brute force on a subset of 10 chests, the others at Max (the same subset for every configuration).
+        int[] subset = RandomSubset(weighted, settings.subsetSize, new Random(settings.seed));
+        bool[] baseState = [.. weighted.chests.Select(_ => true)];
+        bool?[] fixedStates = [.. baseState.Select((x, i) => subset.Contains(i) ? (bool?)null : x)];
+        StageAResult milp = StageA.Run(weighted, settings.milpTime, fixedStates);
+        StageAResult subsetFirst = StageA.Run(weighted, settings.milpTime, fixedStates, stopAtFirstWitness: true);
+        double bruteMax = double.NegativeInfinity;
+        int deadlocked = 0, failed = 0;
+
+        for (long mask = 0; mask < 1L << subset.Length; mask++) {
+            bool[] state = (bool[])baseState.Clone();
+
+            for (int i = 0; i < subset.Length; i++) {
+                state[subset[i]] = (mask & (1L << i)) != 0;
+            }
+
+            phase1.SetChestAmounts(weighted.Amounts(state));
+            double phi = phase1.Solve(out _);
+
+            if (double.IsNaN(phi)) {
+                failed++;
+                continue;
+            }
+
+            bruteMax = Math.Max(bruteMax, phi);
+            deadlocked += phi > threshold ? 1 : 0;
+        }
+
+        bool agree = Math.Abs(milp.value - bruteMax) <= 1e-6 * (1 + Math.Abs(bruteMax));
+        bool firstAgrees = (subsetFirst.value > threshold) == (deadlocked > 0);
+        report.Line($"Subset of {subset.Length} chests: MILP max Φ {milp.value:G6} ({milp.status}, {milp.time.TotalSeconds:F3} s), brute force max Φ "
+            + $"{bruteMax:G6} ({deadlocked} deadlocked states, {failed} failed LPs) → {(agree ? "AGREE" : "DISAGREE")}; first witness "
+            + $"{subsetFirst.status} → {(firstAgrees ? "AGREES" : "DISAGREES")} on deadlock yes/no.");
+
+        // 4. Proof time on 10 and 20 chests (the subsets of RunProofScaling), the others at Max.
+        Random random = new(settings.seed + 100);
+
+        for (int size = 10; size <= 20; size += 10) {
+            int[] proofSubset = RandomSubset(weighted, size, random);
+            bool?[] proofStates = [.. Enumerable.Range(0, weighted.chests.Length).Select(i => proofSubset.Contains(i) ? (bool?)null : true)];
+            StageAResult proof = StageA.Run(weighted, settings.milpTime, proofStates, absoluteGap: threshold);
+            bool proven = !double.IsNaN(proof.value) && proof.bound - proof.value <= threshold * 1.001;
+            string outcome = proof.value > threshold ? (proven ? "deadlock, max Φ proven" : "deadlock found, max not proven")
+                : proven ? "PROVEN: no deadlock" : "no deadlock found, NOT proven";
+            report.Line($"Proof, {proofSubset.Length} chests: {outcome}; {proof.status}, Φ {proof.value:G4}, bound {proof.bound:G4}, "
+                + $"{proof.time.TotalSeconds:F3} s, nodes {proof.nodes}.");
         }
     }
 
@@ -137,6 +309,47 @@ internal static class Analysis {
     }
 
     /// <summary>
+    /// Checks every classification of <paramref name="search"/> against the phase-1 LP solved with GLOP's primal and with its dual simplex,
+    /// and lists the states where the classification differs from either.
+    /// </summary>
+    private static void VerifyClassificationBothSimplex(BenchModel model, StageB search, double threshold, Report report) {
+        using Phase1Lp primal = new(model);
+        Glop.extraParameters = "use_dual_simplex:true";
+        using Phase1Lp dual = new(model);
+        Glop.extraParameters = "";
+        int falsePrimal = 0, missedPrimal = 0, falseDual = 0, missedDual = 0, simplexDisagree = 0;
+        List<string> examples = [];
+
+        foreach (var (key, imbalance) in search.checkedImbalance) {
+            double[] amounts = model.Amounts([.. key.Select(c => c == '1')]);
+            primal.SetChestAmounts(amounts);
+            dual.SetChestAmounts(amounts);
+            double phiPrimal = primal.Solve(out var primalStatus);
+            double phiDual = dual.Solve(out var dualStatus);
+            bool deadlocked = imbalance > threshold;
+            bool wrongPrimal = deadlocked != phiPrimal > threshold, wrongDual = deadlocked != phiDual > threshold;
+            falsePrimal += wrongPrimal && deadlocked ? 1 : 0;
+            missedPrimal += wrongPrimal && !deadlocked ? 1 : 0;
+            falseDual += wrongDual && deadlocked ? 1 : 0;
+            missedDual += wrongDual && !deadlocked ? 1 : 0;
+            bool disagree = (phiPrimal > threshold) != (phiDual > threshold);
+            simplexDisagree += disagree ? 1 : 0;
+
+            if ((wrongPrimal || wrongDual || disagree) && examples.Count < 6) {
+                examples.Add($"Stage B {imbalance:G6}, primal {phiPrimal:G6} ({primalStatus}), dual {phiDual:G6} ({dualStatus})");
+            }
+        }
+
+        report.Line($"    Check of {search.checkedImbalance.Count} classifications: against the primal phase-1 LP false deadlocks {falsePrimal}, missed "
+            + $"{missedPrimal}; against the dual phase-1 LP false deadlocks {falseDual}, missed {missedDual}; primal and dual disagree in "
+            + $"{simplexDisagree} states.");
+
+        foreach (string example in examples) {
+            report.Line("      " + example);
+        }
+    }
+
+    /// <summary>
     /// Checks every classification of <paramref name="search"/> against the exact phase-1 LP.
     /// </summary>
     private static void VerifyClassification(BenchModel model, StageB search, Report report) {
@@ -152,14 +365,15 @@ internal static class Analysis {
             wrongDeadlock += !deadlocked && imbalance > StageA.threshold ? 1 : 0;
             missedDeadlock += deadlocked && imbalance <= StageA.threshold ? 1 : 0;
 
-            if (imbalance > phi + 1e-7) {
+            // 1e-7 per second, in the units of Φ (weights 3600 with the normalised thresholds of round 5).
+            if (imbalance > phi + (1e-7 * Math.Max(1, StageA.threshold * 3600))) {
                 notSmallest++;
                 worstExcess = Math.Max(worstExcess, imbalance - phi);
             }
         }
 
         report.Line($"    Check of {search.checkedImbalance.Count} classifications against the exact phase-1 LP: false deadlocks {wrongDeadlock}, "
-            + $"missed deadlocks {missedDeadlock}; imbalance above the smallest possible in {notSmallest} states (largest excess {worstExcess * 3600:G3}/h).");
+            + $"missed deadlocks {missedDeadlock}; imbalance above the smallest possible in {notSmallest} states (largest excess {(StageA.threshold < 1 ? $"{worstExcess * 3600:G3}/h" : $"{worstExcess:G3} in units of the threshold")}).");
     }
 
     /// <summary>

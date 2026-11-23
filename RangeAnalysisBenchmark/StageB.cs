@@ -154,7 +154,8 @@ internal sealed class StageB : IDisposable {
     }
 
     /// <summary>
-    /// The total violation of the constrained rows by <paramref name="recipesPerSecond"/>, in the units of the links (no LP).
+    /// The total violation of the constrained rows by <paramref name="recipesPerSecond"/>, weighted like Φ with <see cref="BenchModel.rowScale"/>
+    /// (in the units of the links when the rows are not weighted; no LP).
     /// </summary>
     private double Residual(double[] recipesPerSecond, double[] amounts) {
         double[] rowValue = new double[model.rowCount];
@@ -172,10 +173,11 @@ internal sealed class StageB : IDisposable {
         }
 
         double total = 0;
+        double[] scale = model.rowScale;
 
         for (int row = 0; row < model.rowCount; row++) {
             if (model.rowKinds[row] != RowKind.Free) {
-                total += Math.Max(0, low[row] - rowValue[row]) + Math.Max(0, rowValue[row] - high[row]);
+                total += (Math.Max(0, low[row] - rowValue[row]) + Math.Max(0, rowValue[row] - high[row])) * scale[row];
             }
         }
 
