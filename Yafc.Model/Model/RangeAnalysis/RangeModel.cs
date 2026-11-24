@@ -141,6 +141,8 @@ internal sealed class RangeModel {
         }
 
         columnCosts = new double[columnNames.Length];
+        rowCosts = new double[rowNames.Length];
+        Array.Fill(rowCosts, 1);
         List<SolverModel.Coefficient> coefficients = [];
 
         for (int column = 0; column < columnEntries.Length; column++) {
@@ -154,6 +156,12 @@ internal sealed class RangeModel {
 
     /// <summary>The cost of each column per recipe run per second: the objective of the normal solve, which Stage B uses.</summary>
     public double[] columnCosts { get; init; }
+
+    /// <summary>
+    /// The cost of one unit of each row's goods. Among the descriptions of a deadlock with the smallest imbalance, the banner shows the cheapest
+    /// one, like the infeasibility diagnostics of the normal solve.
+    /// </summary>
+    public double[] rowCosts { get; init; }
 
     /// <summary>
     /// The entries of the constraint matrix, one for each row and column, in the order of <see cref="SolverModel.coefficients"/>, also on the
@@ -372,7 +380,8 @@ internal sealed class RangeModel {
             }
         }
 
-        if (!columnCosts.SequenceEqual(other.columnCosts) || !solverCoefficients.SequenceEqual(other.solverCoefficients)) {
+        if (!columnCosts.SequenceEqual(other.columnCosts) || !rowCosts.SequenceEqual(other.rowCosts)
+            || !solverCoefficients.SequenceEqual(other.solverCoefficients)) {
 
             return false;
         }
@@ -440,12 +449,20 @@ internal sealed class RangeModel {
             limits[i] = model.fixedRecipesPerSecond[i];
         }
 
+        double[] rowCosts = new double[rows];
+
+        for (int row = 0; row < rows; row++) {
+            float cost = MathF.Abs(model.links[row].goods.target.Cost());
+            rowCosts[row] = float.IsFinite(cost) ? cost : 1;
+        }
+
         RangeChest[] chestArray = [.. chests];
 
         return new RangeModel([.. model.columnNames], limits, [.. model.rowNames], kinds, amounts, weights, columnEntries, chestArray, itemTolerance,
             [.. model.links]) {
 
             columnCosts = [.. model.columnCosts],
+            rowCosts = rowCosts,
             solverCoefficients = [.. model.coefficients],
             flowLayout = root == null ? null : RangeFlowLayout.Create(root, model, chestArray),
         };

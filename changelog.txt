@@ -34,6 +34,7 @@ Date:
         - Add Ctrl+C, Ctrl+X and Ctrl+V to copy, cut and paste the recipe or nested table under the mouse.
         - Show the wait cursor while cost analysis reruns without a progress window, such as after changing milestones.
         - Add an optional "Output chest mode" to production sheets. Each desired product becomes an output chest that can be full (it gets its minimum, 0 by default) or requesting, and YAFC checks the combinations of full chests for unbalanced scenarios, in which part of the factory stops or slows down: a by-product that nothing consumes, or an ingredient that nothing makes. YAFC tells a stall, in which a desired product gets nothing, from a slowdown, in which every product gets less, and gives the share that every product gets at an equal split. Such a scenario is described in a banner, and the sheet can show it as a scenario, with the links that cannot be balanced. In this mode, rows with a fixed building count may run below it.
+        - Update the banner of the "Output chest mode" to describe an unbalanced scenario by the cheapest goods that carry the imbalance, instead of any of them.
     Fixes:
         - Support prototype-stage JSON and string exports in mods. YAFC suppresses script-output file writes while continuing to load the mod.
         - Cost analysis: mining recipes in Factorio 2.0 were always penalized as if the resource was extremely rare. Mined resources are now considerably cheaper.
