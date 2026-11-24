@@ -246,12 +246,18 @@ public sealed class RangeAnalysis {
     /// player picked is evaluated. Called on the model thread after the sheet was built for the normal solve.
     /// </summary>
     internal void Update(RangeModel newModel, ProductionTable table, ProjectPage page) {
-        if (model != null && model.SameAs(newModel)) {
-            if (table.scenario is { analysed: false } shown && shown != evaluating) {
-                EvaluateShown(model, shown, table, page);
+        if (model != null) {
+            string? difference = model.Difference(newModel);
+
+            if (difference == null) {
+                if (table.scenario is { analysed: false } shown && shown != evaluating) {
+                    EvaluateShown(model, shown, table, page);
+                }
+
+                return;
             }
 
-            return;
+            logger.Information("The range analysis starts again, because the problem changed: {Difference}", difference);
         }
 
         Cancel();
