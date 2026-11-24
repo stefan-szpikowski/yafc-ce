@@ -479,33 +479,44 @@ public sealed class RecipeRow : ModelObject<ProductionTable>, IGroupedElement<Pr
     public HashSet<FactorioObject> variants { get; } = [];
     [SkipSerialization] public ProductionTable linkRoot => subgroup ?? owner;
 
-    public RecipeRowIngredient FuelInformation => new(fuel, fuelUsagePerSecond, links.fuel, (fuel?.target as Fluid)?.variants?.ToArray());
-    public IEnumerable<RecipeRowIngredient> Ingredients {
-        get {
-            if (recipe is null) {
-                return [];
+    public RecipeRowIngredient FuelInformation => FuelInformationAt(recipesPerSecond);
+
+    /// <summary>
+    /// Returns the <see cref="FuelInformation"/> of this row when it runs <paramref name="recipesPerSecond"/> recipes per second.
+    /// </summary>
+    public RecipeRowIngredient FuelInformationAt(double recipesPerSecond)
+        => new(fuel, (float)(parameters.fuelUsagePerSecondPerRecipe * recipesPerSecond), links.fuel, (fuel?.target as Fluid)?.variants?.ToArray());
+
+    public IEnumerable<RecipeRowIngredient> Ingredients => IngredientsAt(recipesPerSecond);
+
+    /// <summary>
+    /// Returns the <see cref="Ingredients"/> of this row when it runs <paramref name="recipesPerSecond"/> recipes per second, for example at the
+    /// largest number that the range analysis found.
+    /// </summary>
+    public IEnumerable<RecipeRowIngredient> IngredientsAt(double recipesPerSecond) {
+        if (recipe is null) {
+            return [];
+        }
+        else if (hierarchyEnabled) {
+            var result = BuildIngredients((float)recipesPerSecond).Select(RecipeRowIngredient.FromSolver);
+            if (fixedIngredient == Database.itemInput || showTotalIO) {
+                result = result.Append(new(Database.itemInput, result.Where(i => i.Goods.Is<Item>()).Sum(i => i.Amount), null, null));
             }
-            else if (hierarchyEnabled) {
-                var result = BuildIngredients(false).Select(RecipeRowIngredient.FromSolver);
-                if (fixedIngredient == Database.itemInput || showTotalIO) {
-                    result = result.Append(new(Database.itemInput, result.Where(i => i.Goods.Is<Item>()).Sum(i => i.Amount), null, null));
-                }
-                return result;
-            }
-            else {
-                return Enumerable.Repeat(new RecipeRowIngredient(null, 0, null, null), recipe.target.ingredients.Length);
-            }
+            return result;
+        }
+        else {
+            return Enumerable.Repeat(new RecipeRowIngredient(null, 0, null, null), recipe.target.ingredients.Length);
         }
     }
 
-    internal IEnumerable<SolverIngredient> IngredientsForSolver => BuildIngredients(true);
+    // The solver needs the ingredients for one recipe, to produce recipesPerSecond.
+    internal IEnumerable<SolverIngredient> IngredientsForSolver => BuildIngredients(1);
 
-    private IEnumerable<SolverIngredient> BuildIngredients(bool forSolver) {
+    private IEnumerable<SolverIngredient> BuildIngredients(float factor) {
         if (recipe is null) {
             yield break;
         }
 
-        float factor = forSolver ? 1 : (float)recipesPerSecond; // The solver needs the ingredients for one recipe, to produce recipesPerSecond.
         for (int i = 0; i < recipe.target.ingredients.Length; i++) {
             Ingredient ingredient = recipe.target.ingredients[i];
             IObjectWithQuality<Goods> option = (ingredient.variants == null ? ingredient.goods : GetVariant(ingredient.variants)).With(recipe.quality);
@@ -513,32 +524,36 @@ public sealed class RecipeRow : ModelObject<ProductionTable>, IGroupedElement<Pr
         }
     }
 
-    public IEnumerable<RecipeRowProduct> Products {
-        get {
-            if (recipe is null) {
-                return [];
+    public IEnumerable<RecipeRowProduct> Products => ProductsAt(recipesPerSecond);
+
+    /// <summary>
+    /// Returns the <see cref="Products"/> of this row when it runs <paramref name="recipesPerSecond"/> recipes per second, for example at the
+    /// largest number that the range analysis found.
+    /// </summary>
+    public IEnumerable<RecipeRowProduct> ProductsAt(double recipesPerSecond) {
+        if (recipe is null) {
+            return [];
+        }
+        else if (hierarchyEnabled) {
+            var result = BuildProducts((float)recipesPerSecond).Select(RecipeRowProduct.FromSolver);
+            if (fixedProduct == Database.itemOutput || showTotalIO) {
+                result = result.Append(new(Database.itemOutput, result.Where(p => p.Goods.Is<Item>()).Sum(p => p.Amount), null, null));
             }
-            else if (hierarchyEnabled) {
-                var result = BuildProducts(false).Select(RecipeRowProduct.FromSolver);
-                if (fixedProduct == Database.itemOutput || showTotalIO) {
-                    result = result.Append(new(Database.itemOutput, result.Where(p => p.Goods.Is<Item>()).Sum(p => p.Amount), null, null));
-                }
-                return result;
-            }
-            else {
-                return Enumerable.Repeat(new RecipeRowProduct(null, 0, null, null), recipe.target.products.Length);
-            }
+            return result;
+        }
+        else {
+            return Enumerable.Repeat(new RecipeRowProduct(null, 0, null, null), recipe.target.products.Length);
         }
     }
 
-    internal IEnumerable<SolverProduct> ProductsForSolver => BuildProducts(true);
+    // The solver needs the products for one recipe, to produce recipesPerSecond.
+    internal IEnumerable<SolverProduct> ProductsForSolver => BuildProducts(1);
 
-    private IEnumerable<SolverProduct> BuildProducts(bool forSolver) {
+    private IEnumerable<SolverProduct> BuildProducts(float factor) {
         if (recipe is null) {
             yield break;
         }
 
-        float factor = forSolver ? 1 : (float)recipesPerSecond; // The solver needs the products for one recipe, to produce recipesPerSecond.
         IObjectWithQuality<Item>? spentFuel = null;
         if (entity?.target.hasBurntInventory ?? true) {
             // Only generate spent fuels if there's an inventory slot to put them in. If the entity is not set, assume there's a slot.
@@ -621,7 +636,12 @@ public sealed class RecipeRow : ModelObject<ProductionTable>, IGroupedElement<Pr
 
     [MemberNotNullWhen(true, nameof(subgroup))]
     public bool isOverviewMode => subgroup != null && !subgroup.expanded;
-    public float buildingCount => (float)(recipesPerSecond * parameters.recipeTime);
+    public float buildingCount => BuildingCountAt(recipesPerSecond);
+
+    /// <summary>
+    /// Returns the <see cref="buildingCount"/> of this row when it runs <paramref name="recipesPerSecond"/> recipes per second.
+    /// </summary>
+    public float BuildingCountAt(double recipesPerSecond) => (float)(recipesPerSecond * parameters.recipeTime);
     public bool visible { get; internal set; } = true;
 
     public RecipeRow(ProductionTable owner, IObjectWithQuality<RecipeOrTechnology>? recipe = null) : base(owner) {
