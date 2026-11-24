@@ -21,23 +21,57 @@ internal static class NearDeadlock {
         double[] full = weighted.nominalRecipesPerSecond;
         double Buildings(double[] r) => Enumerable.Range(0, weighted.columnCount).Sum(m => Math.Max(0, r[m]) * weighted.recipeTime[m]);
 
-        // Stage B with the states below the threshold sized at the threshold instead of at their imbalance Φ (PR 3).
-        StageB.limitToThreshold = true;
-
-        using (StageB atThreshold = new(weighted, [.. Enumerable.Range(0, chests)], new bool[chests], CheckMode.Residual)) {
-            atThreshold.RunSimpleStates(2);
-            atThreshold.RunJacobianSearch(settings.maxSolves);
-            report.Line($"Stage B with the states below the threshold sized at imbalance ≤ θ: Σ worst case "
-                + $"{Buildings([.. atThreshold.max.Select(x => double.IsInfinity(x) ? 0 : x)]):F1} buildings, {atThreshold.cornerCount} states, "
-                + $"sized below the threshold {atThreshold.subThresholdSized}, deadlocks {atThreshold.deadlockCount}.");
-        }
-
-        StageB.limitToThreshold = false;
-
-        // The rest analyses the search of PR 3 (imbalance ≤ Φ).
+        // Stage B as in PR 3 (imbalance ≤ Φ), then with the other ways to size the states below the threshold.
+        StageB.subThresholdSizing = SubThresholdSizing.Phi;
+        System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
         using StageB search = new(weighted, [.. Enumerable.Range(0, chests)], new bool[chests], CheckMode.Residual);
         search.RunSimpleStates(2);
         search.RunJacobianSearch(settings.maxSolves);
+        double[] reference = [.. search.max.Select(x => double.IsInfinity(x) ? 0 : x)];
+        report.Line($"Stage B, {SubThresholdSizing.Phi}: Σ worst case {Buildings(reference):F1} buildings, {search.cornerCount} states, "
+            + $"sized below the threshold {search.subThresholdSized}, deadlocks {search.deadlockCount}, {clock.Elapsed.TotalSeconds:F1} s.");
+
+        // SubThresholdSizing.Threshold is not run: it lets the chests get less than their amount (1/h in a state of the sample sheet).
+        foreach (SubThresholdSizing sizing in new[] { SubThresholdSizing.ThresholdNoChestShortage }) {
+            StageB.subThresholdSizing = sizing;
+            clock.Restart();
+            using StageB other = new(weighted, [.. Enumerable.Range(0, chests)], new bool[chests], CheckMode.Residual);
+            other.RunSimpleStates(2);
+            other.RunJacobianSearch(settings.maxSolves);
+            double[] found = [.. other.max.Select(x => double.IsInfinity(x) ? 0 : x)];
+            int lower = Enumerable.Range(0, found.Length).Count(m => found[m] < (reference[m] * (1 - 1e-4)) - 1e-9);
+            int higher = Enumerable.Range(0, found.Length).Count(m => found[m] > (reference[m] * (1 + 1e-4)) + 1e-9);
+            report.Line($"Stage B, {sizing}: Σ worst case {Buildings(found):F1} buildings, {other.cornerCount} states, sized below the threshold "
+                + $"{other.subThresholdSized} (no chest shortage {other.exactChestSized}, of them with strict tolerances {other.exactChestStrict}, fell back to Φ {other.exactChestFallbacks}), deadlocks "
+                + $"{other.deadlockCount}, {clock.Elapsed.TotalSeconds:F1} s; columns below / above {SubThresholdSizing.Phi}: {lower} / {higher}.");
+
+            foreach (int m in Enumerable.Range(0, found.Length).Where(m => found[m] < (reference[m] * (1 - 1e-4)) - 1e-9)
+                .OrderByDescending(m => (reference[m] - found[m]) * weighted.recipeTime[m]).Take(5)) {
+                report.Line($"    {weighted.columnNames[m]}: {reference[m] * weighted.recipeTime[m]:G4} -> {found[m] * weighted.recipeTime[m]:G4} buildings "
+                    + $"(nominal {full[m] * weighted.recipeTime[m]:G4})");
+            }
+
+            // A lower maximum is only an improvement if the state that gave the PR 3 maximum needs less now; otherwise the search missed it.
+            int[] lowerColumns = [.. Enumerable.Range(0, found.Length).Where(m => found[m] < (reference[m] * (1 - 1e-4)) - 1e-9)];
+
+            foreach (int m in lowerColumns) {
+                _ = other.Evaluate(search.maxState[m]!);
+            }
+
+            double[] merged = [.. other.max.Select(x => double.IsInfinity(x) ? 0 : x)];
+            int missed = lowerColumns.Count(m => merged[m] >= (reference[m] * (1 - 1e-4)) - 1e-9);
+            int stillLower = Enumerable.Range(0, merged.Length).Count(m => merged[m] < (reference[m] * (1 - 1e-4)) - 1e-9);
+            report.Line($"  After evaluating the {lowerColumns.Length} PR 3 witness states of the lower columns: Σ {Buildings(merged):F1}; "
+                + $"{missed} columns were only missed by the search, {stillLower} are really lower:");
+
+            foreach (int m in Enumerable.Range(0, merged.Length).Where(m => merged[m] < (reference[m] * (1 - 1e-4)) - 1e-9)
+                .OrderByDescending(m => (reference[m] - merged[m]) * weighted.recipeTime[m]).Take(8)) {
+                report.Line($"    {weighted.columnNames[m]}: {reference[m] * weighted.recipeTime[m]:G4} -> {merged[m] * weighted.recipeTime[m]:G4} buildings "
+                    + $"(nominal {full[m] * weighted.recipeTime[m]:G4}; PR 3 witness imbalance {search.maxImbalance[m] * 3600:G4}/h)");
+            }
+        }
+
+        StageB.subThresholdSizing = SubThresholdSizing.Phi;
 
         // How much of the excess comes from states that are sized with a non-zero imbalance (0 < Φ ≤ θ)?
         int[] columns = [.. Enumerable.Range(0, weighted.columnCount).Where(m => search.maxState[m] != null)];
@@ -54,6 +88,7 @@ internal static class NearDeadlock {
         using StateLp normal = new(weighted, withCosts: true, yafcParameters: true);
         using Phase1Lp phase1 = new(weighted);
         using SlackLp limited = new(weighted);
+        using SlackLp exact = new(weighted, noChestShortage: true);
         BenchModel variant = Round6.MakeDeadlockFree(weighted, settings, report) ?? weighted;
         using StateLp voided = new(variant, withCosts: true, yafcParameters: true);
         int robot = Array.FindIndex(weighted.chests, c => c.name.Contains("py-construction-robot-mk01"));
@@ -68,6 +103,22 @@ internal static class NearDeadlock {
             double[]? atPhi = limited.Solve((phi * (1 + 1e-6)) + 1e-12, out _);
             double[]? atThreshold = limited.Solve(threshold, out _);
             double[]? atTwice = limited.Solve(2 * threshold, out _);
+            exact.SetChestAmounts(amounts);
+            double[]? atThresholdExact = exact.Solve(threshold, out _);
+
+            if (atThreshold != null) {
+                double[] rows = new double[weighted.rowCount];
+
+                for (int column = 0; column < atThreshold.Length; column++) {
+                    foreach (var (r, amount) in weighted.columnEntries[column]) {
+                        rows[r] += amount * atThreshold[column];
+                    }
+                }
+
+                double shortfall = Enumerable.Range(0, chests).Sum(i => Math.Abs(rows[weighted.chests[i].row] - amounts[i]));
+                report.Line($"  ≤ θ plan: chests off their amount by {shortfall * 3600:G4}/h in total; ≤ θ without a chest shortage: "
+                    + $"{(atThresholdExact == null ? "no solution" : $"{Buildings(atThresholdExact):F1} buildings")}.");
+            }
             voided.SetChestAmounts(amounts);
             double[]? withSurplus = voided.Solve(out _);
             report.Line($"State: {state.Count(x => !x)} full chests (robot chest {(robot >= 0 && !state[robot] ? "full" : "requesting")}); Φ = {phi * 3600:G4}/h; "

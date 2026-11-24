@@ -121,9 +121,13 @@ internal sealed class SlackLp : IDisposable {
     public int solveCount { get; private set; }
     public TimeSpan solveTime { get; private set; }
 
-    public SlackLp(BenchModel model, double? penalty = null) {
+    /// <param name="noChestShortage">A chest never gets less than its amount (it may get more, within the limit); the other links may be
+    /// unbalanced either way.</param>
+    /// <param name="yafcParameters">Use the relaxed tolerance of the normal solve (otherwise GLOP's strict defaults).</param>
+    public SlackLp(BenchModel model, double? penalty = null, bool noChestShortage = false, bool yafcParameters = true) {
+        HashSet<int> chestRows = noChestShortage ? [.. model.chests.Select(c => c.row)] : [];
         this.model = model;
-        solver = Glop.Create(yafcParameters: true);
+        solver = Glop.Create(yafcParameters);
         var objective = solver.Objective();
         objective.SetMinimization();
         vars = new Variable[model.columnCount];
@@ -145,7 +149,8 @@ internal sealed class SlackLp : IDisposable {
             constraints[i] = solver.MakeConstraint(model.rowMin[i], model.rowMax[i], model.rowNames[i]);
 
             if (model.rowKinds[i] != RowKind.Free) {
-                Variable positive = solver.MakeNumVar(0, double.PositiveInfinity, "s+" + i);
+                // s+ covers a shortage of the row (its sum below the bounds); with noChestShortage a chest never gets less than its amount.
+                Variable positive = solver.MakeNumVar(0, chestRows.Contains(i) ? 0 : double.PositiveInfinity, "s+" + i);
                 Variable negative = solver.MakeNumVar(0, double.PositiveInfinity, "s-" + i);
                 constraints[i].SetCoefficient(positive, 1);
                 constraints[i].SetCoefficient(negative, -1);

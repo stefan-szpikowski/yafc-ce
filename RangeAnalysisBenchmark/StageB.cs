@@ -23,6 +23,19 @@ internal enum CheckMode {
 }
 
 /// <summary>
+/// How Stage B sizes a state with a small imbalance (0 &lt; Φ ≤ threshold).
+/// </summary>
+internal enum SubThresholdSizing {
+    /// <summary>The cheapest plan with the imbalance at most Φ (PR 3).</summary>
+    Phi,
+    /// <summary>The cheapest plan with the imbalance at most the threshold; the chests may get less than their amount.</summary>
+    Threshold,
+    /// <summary>The cheapest plan with the imbalance at most the threshold, in which no chest gets less than its amount (a chest may get more,
+    /// within the threshold); if there is none, <see cref="Phi"/>. (Measured first with every chest exactly at its amount: 62% fell back.)</summary>
+    ThresholdNoChestShortage,
+}
+
+/// <summary>
 /// Stage B of RFC §6.2: an anytime search for the largest recipes per second of every column over the chest states, using the normal Yafc
 /// problem (minimum cost, Yafc's solver parameters) as the source of truth. Only corner states are recorded (each chest at Min or Max).
 /// </summary>
@@ -209,8 +222,7 @@ internal sealed class StageB : IDisposable {
                 return null;
             }
 
-            slack!.SetChestAmounts(amounts);
-            return slack.Solve(SizingLimit(phi), out _);
+            return SizeBelowThreshold(amounts, phi);
         }
 
         penalty!.SetChestAmounts(amounts);
@@ -218,13 +230,45 @@ internal sealed class StageB : IDisposable {
         return result != null && Residual(result, amounts) <= StageA.threshold ? result : null;
     }
 
-    /// <summary>
-    /// If <see langword="true"/>, a state with 0 &lt; Φ ≤ threshold is sized with the cheapest plan whose imbalance is at most the threshold
-    /// (like a normal solution that passes the residual check), instead of the cheapest plan with the smallest imbalance Φ.
-    /// </summary>
-    public static bool limitToThreshold { get; set; }
+    /// <summary>How a state with 0 &lt; Φ ≤ threshold is sized.</summary>
+    public static SubThresholdSizing subThresholdSizing { get; set; }
 
-    private static double SizingLimit(double phi) => limitToThreshold ? StageA.threshold : (phi * (1 + 1e-6)) + 1e-12;
+    /// <summary>Statistics of <see cref="SubThresholdSizing.ThresholdNoChestShortage"/>: states sized without a chest shortage, and states that fell back to Φ.</summary>
+    public int exactChestSized { get; private set; }
+    public int exactChestFallbacks { get; private set; }
+    /// <summary>The part of <see cref="exactChestSized"/> that needed the strict tolerances.</summary>
+    public int exactChestStrict { get; private set; }
+
+    private SlackLp? exactChests;
+    private SlackLp? strictExactChests;
+
+    /// <summary>The share of the threshold that the exact-chest LP may use, so that its solution passes the residual check.</summary>
+    public static double thresholdShare { get; set; } = 0.999;
+
+    private double[]? SizeBelowThreshold(double[] amounts, double phi) {
+        if (subThresholdSizing == SubThresholdSizing.ThresholdNoChestShortage) {
+            // Like the limited LP of PR 3: first with the relaxed tolerance, then with strict tolerances, each checked by its residual.
+            exactChests ??= new SlackLp(model, noChestShortage: true);
+            strictExactChests ??= new SlackLp(model, noChestShortage: true, yafcParameters: false);
+
+            foreach (SlackLp lp in new[] { exactChests, strictExactChests }) {
+                lp.SetChestAmounts(amounts);
+
+                if (lp.Solve(Math.Max(thresholdShare * StageA.threshold, (phi * (1 + 1e-6)) + 1e-12), out _) is double[] exact
+                    && Residual(exact, amounts) <= StageA.threshold) {
+
+                    exactChestSized++;
+                    exactChestStrict += lp == strictExactChests ? 1 : 0;
+                    return exact;
+                }
+            }
+
+            exactChestFallbacks++;
+        }
+
+        slack!.SetChestAmounts(amounts);
+        return slack.Solve(subThresholdSizing == SubThresholdSizing.Threshold ? StageA.threshold : (phi * (1 + 1e-6)) + 1e-12, out _);
+    }
 
     /// <summary>If <see langword="true"/>, the Jacobian perturbations use the same fallback as the states (see <see cref="SolvePoint"/>).</summary>
     public static bool perturbWithFallback { get; set; } = true;
@@ -312,8 +356,7 @@ internal sealed class StageB : IDisposable {
 
                 if (deadlocked == false) {
                     // Below the threshold: size the state with the smallest possible imbalance (or with any imbalance up to the threshold).
-                    slack!.SetChestAmounts(amounts);
-                    result = slack.Solve(SizingLimit(strictPhi), out _);
+                    result = SizeBelowThreshold(amounts, strictPhi);
                     subThresholdSized += result != null ? 1 : 0;
                 }
             }
@@ -564,6 +607,8 @@ internal sealed class StageB : IDisposable {
 
     public void Dispose() {
         lp.Dispose();
+        exactChests?.Dispose();
+        strictExactChests?.Dispose();
         strict?.Dispose();
         slack?.Dispose();
         penalty?.Dispose();
