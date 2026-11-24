@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Numerics;
 using SDL2;
@@ -420,6 +421,10 @@ goodsHaveNoProduction:;
                     click = gui.BuildFactorioObjectWithAmount(recipe.entity, recipe.buildingCount, ButtonDisplayStyle.ProductionTableUnscaled);
                 }
 
+                if (view.RowMaximum(recipe) is (RangeSizing sizing, RangeMaximum maximum)) {
+                    view.BuildRangeMaximum(gui, recipe, sizing, recipe.buildingCount, recipe.BuildingCountAt(maximum.value), maximum, UnitOfMeasure.None, false);
+                }
+
                 if (recipe.builtBuildings != null) {
                     DisplayAmount amount = recipe.builtBuildings.Value;
 
@@ -467,7 +472,16 @@ goodsHaveNoProduction:;
             gui.AllocateSpacing(0.5f);
             if (recipe.fuel != Database.voidEnergy || recipe.entity == null || recipe.entity.target.energy.type != EntityEnergyType.Void) {
                 var (fuel, fuelAmount, fuelLink, _) = recipe.FuelInformation;
-                view.BuildGoodsIcon(gui, fuel, fuelLink, fuelAmount, ProductDropdownType.Fuel, recipe, recipe.linkRoot, HintLocations.OnProducingRecipes);
+                var rowMaximum = view.RowMaximum(recipe);
+
+                using (var group = gui.EnterGroup(default, RectAllocator.Stretch, spacing: 0f)) {
+                    group.SetWidth(3f);
+                    view.BuildGoodsIcon(gui, fuel, fuelLink, fuelAmount, ProductDropdownType.Fuel, recipe, recipe.linkRoot, HintLocations.OnProducingRecipes);
+
+                    if (rowMaximum is (_, var maximum)) {
+                        view.BuildRowGoodsMaximum(gui, recipe, rowMaximum, fuel, fuelAmount, recipe.FuelInformationAt(maximum.value).Amount);
+                    }
+                }
             }
             else {
                 if (recipe.recipe == Database.electricityGeneration && recipe.entity.target.factorioType is "solar-panel" or "lightning-attractor") {
@@ -476,12 +490,35 @@ goodsHaveNoProduction:;
             }
         }
 
-        private static void BuildAccumulatorView(ImGui gui, RecipeRow recipe) {
+        private void BuildAccumulatorView(ImGui gui, RecipeRow recipe) {
             var accumulator = recipe.GetVariant(Database.allAccumulators);
             Quality accumulatorQuality = recipe.GetVariant(Database.qualities.all.OrderBy(q => q.level).ToArray());
+            float requiredAccumulators = RequiredAccumulators(recipe, recipe.buildingCount, accumulator, accumulatorQuality);
+            IObjectWithQuality<Entity> accumulatorWithQuality = accumulator.With(accumulatorQuality);
+
+            using (var group = gui.EnterGroup(default, RectAllocator.Stretch, spacing: 0f)) {
+                group.SetWidth(3f);
+
+                if (gui.BuildFactorioObjectWithAmount(accumulatorWithQuality, requiredAccumulators, ButtonDisplayStyle.ProductionTableUnscaled) == Click.Left) {
+                    ShowAccumulatorDropdown(gui, recipe, accumulator, accumulatorQuality);
+                }
+
+                // The accumulators of the row depend only on its building count, so the worst case is the count at its worst building count.
+                if (view.RowMaximum(recipe) is (RangeSizing sizing, RangeMaximum maximum)) {
+                    float worst = RequiredAccumulators(recipe, recipe.BuildingCountAt(maximum.value), accumulator, accumulatorQuality);
+                    view.BuildRangeMaximum(gui, recipe, sizing, requiredAccumulators, worst, maximum, UnitOfMeasure.None, false,
+                        LSs.RangeAnalysisMaximumAccumulatorsHint);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Returns the number of accumulators that a row of solar panels or lightning attractors needs with the given number of buildings.
+        /// </summary>
+        private static float RequiredAccumulators(RecipeRow recipe, float buildingCount, EntityAccumulator accumulator, Quality accumulatorQuality) {
             float requiredAccumulators = 0;
             if (recipe.entity?.target.factorioType == "solar-panel") {
-                float requiredMj = recipe.entity?.GetCraftingSpeed() * recipe.buildingCount * (70 / 0.7f) ?? 0; // 70 seconds of charge time to last through the night
+                float requiredMj = recipe.entity?.GetCraftingSpeed() * buildingCount * (70 / 0.7f) ?? 0; // 70 seconds of charge time to last through the night
                 requiredAccumulators = requiredMj / accumulator.AccumulatorCapacity(accumulatorQuality);
             }
             else if (recipe.entity is IObjectWithQuality<EntityAttractor> attractor) {
@@ -492,7 +529,7 @@ goodsHaveNoProduction:;
                 const int stormTotalTicks = stormRiseTicks + stormPlateauTicks + stormFallTicks;
 
                 // Don't try to model the storm with less than 1 attractor (6 lightning strikes for a normal rod)
-                float stormMjPerTick = attractor.StormPotentialPerTick() * (recipe.buildingCount < 1 ? 1 : recipe.buildingCount);
+                float stormMjPerTick = attractor.StormPotentialPerTick() * (buildingCount < 1 ? 1 : buildingCount);
                 // TODO(multi-planet): Use the appropriate LightningPrototype::energy instead of hardcoding the 1000 of Fulgoran lightning.
                 // Tick numbers will be wrong if the first and last strike don't happen in the rise and fall periods. This is okay because
                 // a single normal rod has the first strike at 23 seconds, and the _second_ at 32.
@@ -502,7 +539,7 @@ goodsHaveNoProduction:;
                 float lastStrikeTick = stormTotalTicks - (MathF.Sqrt(1 + 8 * lostStormEnergy * stormFallTicks / stormMjPerTick) + 1) / 2;
                 int strikeCount = (int)(totalStormEnergy / 1000);
 
-                float requiredPower = attractor.GetCraftingSpeed() * recipe.buildingCount;
+                float requiredPower = attractor.GetCraftingSpeed() * buildingCount;
 
                 // Two different conditions need to be tested here. The first test is for capacity when discharging: the accumulators must have
                 // a capacity of requiredPower * timeBetween(lastStrikeDischarged, firstStrike + 1 day)
@@ -527,10 +564,7 @@ goodsHaveNoProduction:;
                     requiredChargeMw / accumulator.Power(accumulatorQuality));
             }
 
-            IObjectWithQuality<Entity> accumulatorWithQuality = accumulator.With(accumulatorQuality);
-            if (gui.BuildFactorioObjectWithAmount(accumulatorWithQuality, requiredAccumulators, ButtonDisplayStyle.ProductionTableUnscaled) == Click.Left) {
-                ShowAccumulatorDropdown(gui, recipe, accumulator, accumulatorQuality);
-            }
+            return requiredAccumulators;
         }
 
         private static void ShowAccumulatorDropdown(ImGui gui, RecipeRow recipe, Entity currentAccumulator, Quality accumulatorQuality) {
@@ -743,9 +777,16 @@ goodsHaveNoProduction:;
                 view.BuildTableIngredients(gui, recipe.subgroup, recipe.owner, ref grid);
             }
             else if (recipe.recipe != null) {
+                var rowMaximum = view.RowMaximum(recipe);
+                using var maxima = rowMaximum is (_, var maximum) ? recipe.IngredientsAt(maximum.value).GetEnumerator() : null;
+
                 foreach (var (goods, amount, link, variants) in recipe.Ingredients) {
                     grid.Next();
                     view.BuildGoodsIcon(gui, goods, link, amount, ProductDropdownType.Ingredient, recipe, recipe.linkRoot, HintLocations.OnProducingRecipes, variants);
+
+                    if (maxima?.MoveNext() == true) {
+                        view.BuildRowGoodsMaximum(gui, recipe, rowMaximum, goods, amount, maxima.Current.Amount);
+                    }
                 }
             }
             grid.Dispose();
@@ -759,6 +800,9 @@ goodsHaveNoProduction:;
                 view.BuildTableProducts(gui, recipe.subgroup, recipe.owner, ref grid, false);
             }
             else if (recipe.recipe != null) {
+                var rowMaximum = view.RowMaximum(recipe);
+                using var maxima = rowMaximum is (_, var maximum) ? recipe.ProductsAt(maximum.value).GetEnumerator() : null;
+
                 foreach (var (goods, amount, link, percentSpoiled) in recipe.Products) {
                     grid.Next();
                     // Spoilage only makes sense for perishable products; non-spoilable items have no freshness to report.
@@ -783,6 +827,10 @@ goodsHaveNoProduction:;
                             HintLocations = HintLocations.OnConsumingRecipes,
                             ExtraSpoilInformation = gui => gui.BuildText(LSs.ProductionTableOutputFixedSpoilage.L(DataUtils.FormatAmount(percentSpoiled.Value, UnitOfMeasure.Percent)))
                         });
+                    }
+
+                    if (maxima?.MoveNext() == true) {
+                        view.BuildRowGoodsMaximum(gui, recipe, rowMaximum, goods, amount, maxima.Current.Amount);
                     }
                 }
             }
@@ -1434,6 +1482,114 @@ goodsHaveNoProduction:;
         }
     }
 
+    /// <summary>
+    /// Gets the sizing of the range analysis that the sheet shows, or <see langword="null"/>. While a new analysis runs after an edit and
+    /// has no sizing yet, this is the sizing of the previous analysis, marked as running.
+    /// </summary>
+    private RangeSizing? rangeSizing => model.rangeAnalysisEnabled ? model.rangeAnalysis?.latestSizing : null;
+
+    /// <summary>
+    /// Returns the sizing and the largest recipes per second of a recipe row in the range analysis mode, or <see langword="null"/>.
+    /// </summary>
+    private (RangeSizing sizing, RangeMaximum maximum)? RowMaximum(RecipeRow recipe)
+        => rangeSizing is RangeSizing sizing && sizing.RecipesPerSecond(recipe) is RangeMaximum maximum ? (sizing, maximum) : null;
+
+    /// <summary>
+    /// Builds the worst case under the amount of an ingredient, product or fuel of a recipe row (<see cref="BuildRangeMaximum"/>).
+    /// </summary>
+    /// <param name="shown">The amount that the sheet shows.</param>
+    /// <param name="maximum">The amount at the largest recipes per second of the row.</param>
+    private void BuildRowGoodsMaximum(ImGui gui, RecipeRow recipe, (RangeSizing sizing, RangeMaximum maximum)? rowMaximum, IObjectWithQuality<Goods>? goods, float shown,
+        float maximum) {
+
+        if (goods != null && rowMaximum is var (sizing, source)) {
+            BuildRangeMaximum(gui, recipe, sizing, shown, maximum, source, goods.target.flowUnitOfMeasure, false);
+        }
+    }
+
+    /// <summary>
+    /// Builds the line "^max" under an amount in the range analysis mode: the worst case found over the analysed chest states. The
+    /// nominal view shows at least the shown amount, because the nominal state is one of the analysed states. A worst case above the shown
+    /// amount is darker than one that equals it. The tooltip describes the value, and a click shows the state that needs it.
+    /// </summary>
+    /// <remarks>The marker is "^", because the default font (Roboto) has no arrows.</remarks>
+    /// <param name="owner">The recipe row or the table that shows the amount. When the player clicks the worst case, it stays at the same place
+    /// on the screen while the sheet switches to the state (<see cref="MaximumAnchor"/>).</param>
+    /// <param name="sizing">The sizing that gives the value.</param>
+    /// <param name="shown">The amount that the sheet shows.</param>
+    /// <param name="maximum">The worst case.</param>
+    /// <param name="source">The maximum of the analysis, with the state that produced it.</param>
+    /// <param name="unit">The unit of the amounts.</param>
+    /// <param name="isTotal"><see langword="true"/> if the amount is a total over rows, such as the flow of a table.</param>
+    /// <param name="hint">If not <see langword="null"/>, a line of the tooltip that says how the worst case is computed.</param>
+    private void BuildRangeMaximum(ImGui gui, object owner, RangeSizing sizing, float shown, float maximum, RangeMaximum source, UnitOfMeasure unit,
+        bool isTotal, string? hint = null) {
+
+        float value = model.scenario == null ? MathF.Max(maximum, shown) : maximum;
+        bool running = !sizing.isFinished || model.rangeAnalysis?.result.sizing != sizing;
+        string amount = DataUtils.FormatAmount(value, unit);
+        // A worst case that equals the shown amount is faint (light grey); a larger one is dark grey, so it stands out.
+        SchemeColor color = amount == DataUtils.FormatAmount(shown, unit) ? SchemeColor.GreyAlt : SchemeColor.BackgroundIconAlt;
+        gui.BuildText("^" + amount + (running ? "…" : ""), TextBlockDisplayStyle.Centered with { Color = color });
+        int occurrence = maximumOccurrences.GetValueOrDefault(owner);
+        maximumOccurrences[owner] = occurrence + 1;
+
+        if (gui.isBuilding && maximumAnchor != null && maximumAnchor.owner == owner && maximumAnchor.occurrence == occurrence) {
+            maximumAnchor.contentY = gui.lastRect.Y;
+        }
+
+        ButtonEvent evt = gui.BuildButton(gui.lastRect, SchemeColor.None, SchemeColor.Grey);
+
+        if (evt == ButtonEvent.MouseOver) {
+            string tooltip = LSs.RangeAnalysisMaximumHint.L(amount, sizing.stateCount);
+
+            if (running) {
+                tooltip += "\n" + LSs.RangeAnalysisMaximumRunning;
+            }
+
+            if (isTotal) {
+                tooltip += "\n" + LSs.RangeAnalysisMaximumTotalHint;
+            }
+
+            if (hint != null) {
+                tooltip += "\n" + hint;
+            }
+
+            gui.ShowTooltip(gui.lastRect, tooltip + "\n" + LSs.RangeAnalysisMaximumClick, 20f);
+        }
+        else if (evt == ButtonEvent.Click) {
+            maximumAnchor = new MaximumAnchor(owner, occurrence, headerHeight + gui.lastRect.Y - scrollY);
+            model.ShowScenario(sizing.CreateScenario(source));
+        }
+    }
+
+    /// <summary>
+    /// A worst case that the player clicked. The sheet switches to the state of the worst case, and its rows and the banner above it change
+    /// their heights; the view scrolls so that the clicked worst case stays at the same place on the screen. The anchor is dropped when the
+    /// player scrolls, or after <see cref="MaximumAnchorTime"/>.
+    /// </summary>
+    /// <param name="owner">The recipe row or table that shows the worst case.</param>
+    /// <param name="occurrence">Which of the worst cases of <paramref name="owner"/> it is, in the order in which they are built.</param>
+    /// <param name="screenY">Its position on the screen, from the top of the view (with the header).</param>
+    private sealed class MaximumAnchor(object owner, int occurrence, float screenY) {
+        public object owner { get; } = owner;
+        public int occurrence { get; } = occurrence;
+        public float screenY { get; } = screenY;
+        public Stopwatch time { get; } = Stopwatch.StartNew();
+        /// <summary>The position of the worst case in the content, found by the latest build, or <see langword="null"/>.</summary>
+        public float? contentY { get; set; }
+        /// <summary>The scroll position that the anchor set last, to notice when the player scrolls.</summary>
+        public float? appliedScroll { get; set; }
+    }
+
+    /// <summary>How long a <see cref="MaximumAnchor"/> keeps the view in place: the solve of the state and the next results of the analysis.</summary>
+    private static readonly TimeSpan MaximumAnchorTime = TimeSpan.FromSeconds(3);
+
+    private MaximumAnchor? maximumAnchor;
+
+    /// <summary>How many worst cases each recipe row or table has built so far in the current pass of <see cref="BuildContent"/>.</summary>
+    private readonly Dictionary<object, int> maximumOccurrences = [];
+
     public override void Rebuild(bool visualOnly = false) {
         flatHierarchyBuilder.SetData(model);
         base.Rebuild(visualOnly);
@@ -1454,10 +1610,12 @@ goodsHaveNoProduction:;
 
     /// <summary>
     /// Moves the view by as much as the <see cref="scrollAnchor"/> row moved, so a scroll by the player since the previous build is kept. At
-    /// the top of the sheet the view stays at the top.
+    /// the top of the sheet the view stays at the top. A clicked worst case (<see cref="maximumAnchor"/>) has priority; it keeps its place in
+    /// <see cref="PositionContent"/>.
     /// </summary>
     protected override Vector2 AdjustScroll(Vector2 scroll) {
-        if (scroll.Y > 0 && scrollAnchor is (RecipeRow row, float top, float oldHeaderHeight) && flatHierarchyBuilder.FindRowPosition(row) is (float newTop, _)) {
+        if (scroll.Y > 0 && maximumAnchor?.contentY == null && scrollAnchor is (RecipeRow row, float top, float oldHeaderHeight)
+            && flatHierarchyBuilder.FindRowPosition(row) is (float newTop, _)) {
             scroll.Y += newTop - top + headerHeight - oldHeaderHeight;
         }
 
@@ -1466,9 +1624,20 @@ goodsHaveNoProduction:;
 
     /// <summary>
     /// Chooses the <see cref="scrollAnchor"/> row: the <see cref="clickedRow"/> while it is in view, otherwise the row at the top of the view.
-    /// While a row is dragged, nothing is anchored, because the dragged row moves under the mouse.
+    /// While a row is dragged, nothing is anchored, because the dragged row moves under the mouse. First, a clicked worst case
+    /// (<see cref="maximumAnchor"/>) moves the view so that it stays at the same place on the screen.
     /// </summary>
     protected override void PositionContent(ImGui gui, Rect viewport) {
+        if (maximumAnchor != null) {
+            if (maximumAnchor.time.Elapsed > MaximumAnchorTime || (maximumAnchor.appliedScroll is float applied && applied != scrollY)) {
+                maximumAnchor = null; // The time is over, or the player scrolled.
+            }
+            else if (maximumAnchor.contentY is float contentY) {
+                scrollY = contentY + headerHeight - maximumAnchor.screenY;
+                maximumAnchor.appliedScroll = scrollY;
+            }
+        }
+
         scrollAnchor = null;
 
         if (!bodyContent.isDragging) {
@@ -1651,24 +1820,48 @@ goodsHaveNoProduction:;
             firstProduct = ~firstProduct;
         }
 
-        for (int i = firstProduct; i < flow.Length; i++) {
+        RangeSizing? sizing = rangeSizing;
+        int first = firstProduct;
+
+        // In the range analysis mode, also the goods that the shown state does not produce, if another state does.
+        while (sizing != null && first > 0 && flow[first - 1].amount >= -ZeroFlow) {
+            first--;
+        }
+
+        for (int i = first; i < flow.Length; i++) {
             float amt = flow[i].amount;
 
             if (isForSummary && flow[i].link is IProductionLink link) {
                 amt -= table.ShownAmount(link);
             }
 
-            if (amt <= 0f) {
+            RangeMaximum? maximum = sizing?.TableProduction(table, flow[i].goods, isForSummary);
+
+            if ((i < firstProduct || amt <= 0f) && !(maximum?.value > MinimumShownMaximum)) {
                 continue;
             }
 
+            amt = MathF.Max(amt, 0);
             initializeDrawArea?.Invoke(gui);
             initializeDrawArea = null;
 
             grid.Next();
             BuildGoodsIcon(gui, flow[i].goods, flow[i].link, amt, ProductDropdownType.Product, null, context, HintLocations.OnConsumingRecipes);
+
+            if (sizing != null && maximum is RangeMaximum max) {
+                BuildRangeMaximum(gui, table, sizing, amt, (float)max.value, max, flow[i].goods.target.flowUnitOfMeasure, true);
+            }
         }
     }
+
+    /// <summary>A flow of a table whose absolute value is at most this, per second, is not used in the shown state.</summary>
+    private const float ZeroFlow = 1e-9f;
+
+    /// <summary>
+    /// The smallest worst case, per second, for which a goods that the shown state does not use is listed in the flows of a table (below it, the
+    /// worst case is numerical noise).
+    /// </summary>
+    private const double MinimumShownMaximum = 1e-6;
 
     private static void FillRecipeList(ProductionTable table, List<RecipeRow> list) {
         foreach (var recipe in table.recipes) {
@@ -1764,14 +1957,39 @@ goodsHaveNoProduction:;
         }
     }
 
+    /// <summary>
+    /// Returns <see langword="true"/> if <see cref="BuildTableIngredients"/> lists something: a goods that the table consumes, or, in the range
+    /// analysis mode, a goods that it consumes in another state.
+    /// </summary>
+    private bool HasTableIngredients(ProductionTable table) {
+        RangeSizing? sizing = rangeSizing;
+
+        return table.flow.Any(f => f.amount < 0
+            || (sizing != null && f.amount <= ZeroFlow && sizing.TableConsumption(table, f.goods)?.value > MinimumShownMaximum));
+    }
+
     private void BuildTableIngredients(ImGui gui, ProductionTable table, ProductionTable context, ref ImGuiUtils.InlineGridBuilder grid) {
+        RangeSizing? sizing = rangeSizing;
+
         foreach (var flow in table.flow) {
-            if (flow.amount >= 0f) {
+            RangeMaximum? maximum = sizing?.TableConsumption(table, flow.goods);
+
+            // In the range analysis mode, also the goods that the shown state does not consume, if another state does.
+            if (flow.amount >= 0f && (sizing == null || flow.amount > ZeroFlow)) {
                 break;
             }
 
+            if (flow.amount >= 0f && !(maximum?.value > MinimumShownMaximum)) {
+                continue;
+            }
+
+            float shown = MathF.Max(-flow.amount, 0);
             grid.Next();
-            BuildGoodsIcon(gui, flow.goods, flow.link, -flow.amount, ProductDropdownType.Ingredient, null, context, HintLocations.OnProducingRecipes);
+            BuildGoodsIcon(gui, flow.goods, flow.link, shown, ProductDropdownType.Ingredient, null, context, HintLocations.OnProducingRecipes);
+
+            if (sizing != null && maximum is RangeMaximum max) {
+                BuildRangeMaximum(gui, table, sizing, shown, (float)max.value, max, flow.goods.target.flowUnitOfMeasure, true);
+            }
         }
     }
 
@@ -1888,9 +2106,10 @@ goodsHaveNoProduction:;
                 new BannerRow(LSs.RangeAnalysisScenarioBalanced, ChestsDetails(shown), back));
         }
         else {
-            // No unbalanced scenario (yet): the status of the analysis, which the button of the mode also shows.
+            // No unbalanced scenario (yet): the status of the analysis and of the search for the worst cases, which the button of the mode also
+            // shows.
             var (status, hint, _) = DescribeRangeAnalysis(analysis?.result);
-            BuildRangeAnalysisBanner(gui, StatusColor(analysis?.result), true, false, null, new BannerRow(status, hint, []));
+            BuildRangeAnalysisBanner(gui, StatusColor(analysis?.result), true, false, null, new BannerRow(status + RangeSizingStatus(" · "), hint, []));
         }
     }
 
@@ -2019,7 +2238,8 @@ goodsHaveNoProduction:;
             color = SchemeColor.GreenIcon; // The green background is too dark for an icon in the dark mode.
         }
 
-        string tooltip = LSs.RangeAnalysis + ": " + status + (hint == null ? "" : "\n" + hint) + "\n\n" + LSs.RangeAnalysisHint + "\n\n"
+        string sizing = RangeSizingStatus("\n");
+        string tooltip = LSs.RangeAnalysis + ": " + status + (hint == null ? "" : "\n" + hint) + sizing + "\n\n" + LSs.RangeAnalysisHint + "\n\n"
             + (enabled ? LSs.RangeAnalysisClickToSwitchOff : LSs.RangeAnalysisClickToSwitchOn);
 
         // The same size and position as the menu buttons of the other column headers (TextDataColumn.BuildHeader).
@@ -2039,6 +2259,14 @@ goodsHaveNoProduction:;
             model.rangeAnalysisEnabled = !enabled;
         }
     }
+
+    /// <summary>
+    /// Returns the status of the search for the worst cases ("… chest states analysed, still searching"), after <paramref name="separator"/>, or
+    /// an empty text before its first results.
+    /// </summary>
+    private string RangeSizingStatus(string separator) => rangeSizing is not RangeSizing current ? ""
+        : separator + (current.isFinished && model.rangeAnalysis?.result.sizing == current ? LSs.RangeAnalysisSizingFinished : LSs.RangeAnalysisSizing)
+            .L(current.stateCount);
 
     private static (string text, string? hint, SchemeColor color) DescribeRangeAnalysis(RangeAnalysisResult? result) {
         switch (result?.status) {
@@ -2193,6 +2421,12 @@ goodsHaveNoProduction:;
             clickedRow = flatHierarchyBuilder.FindRowAt(gui.mousePosition.Y);
         }
 
+        maximumOccurrences.Clear();
+
+        if (gui.isBuilding && maximumAnchor != null) {
+            maximumAnchor.contentY = null;
+        }
+
         BuildSummary(gui, model);
         gui.AllocateSpacing();
         flatHierarchyBuilder.Build(gui);
@@ -2245,7 +2479,7 @@ goodsHaveNoProduction:;
             gui.DrawRectangle(gui.lastRect, SchemeColor.Background, RectangleBorder.Thin);
         }
 
-        if (table.flow.Length > 0 && table.flow[0].amount < 0) {
+        if (HasTableIngredients(table)) {
             using (gui.EnterGroup(pad)) {
                 gui.BuildText(isRoot ? LSs.ProductionTableSummaryIngredients : LSs.ProductionTableImportIngredients);
                 var grid = gui.EnterInlineGrid(3f, 1f, elementsPerRow);
@@ -2258,7 +2492,8 @@ goodsHaveNoProduction:;
             }
         }
 
-        if (table.flow.Length > 0 && table.flow[^1].amount > 0) {
+        // In the range analysis mode the summary can list goods that the shown state does not produce; the group is only drawn if it has some.
+        if (table.flow.Length > 0 && (table.flow[^1].amount > 0 || rangeSizing != null)) {
             ImGui.Context? context = null;
             ImGuiUtils.InlineGridBuilder grid = default;
             void initializeGrid(ImGui gui) {

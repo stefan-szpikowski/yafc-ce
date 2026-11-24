@@ -612,6 +612,12 @@ match:
         flow = [.. flowArr.Where(shouldBeReported)];
 
         bool shouldBeReported(ProductionTableFlow flow) {
+            // In the range analysis mode, a goods that the shown state does not use stays in the flow, because the sheet lists it when another
+            // state uses it (with its worst case). The check below would remove it when the rows outside this table that use it are idle too.
+            if (rootTable.rangeAnalysisEnabled && MathF.Abs(flow.amount) <= 1e-9f) {
+                return true;
+            }
+
             // Check low-throughput (< 1/hr) goods to see if they have production or consumption outside this table.
 
             if (MathF.Abs(flow.amount) > 1 / 3600f || !FindLink(flow.goods, out IProductionLink? l) || l is not ProductionLink link
