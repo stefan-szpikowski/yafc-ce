@@ -84,26 +84,29 @@ internal sealed class RangeFlowLayout {
     }
 
     /// <summary>
-    /// Returns <see langword="true"/> if <paramref name="other"/> describes the same flows of the same rows.
+    /// Returns a short description of the first difference from <paramref name="other"/>, for the log, or <see langword="null"/> if it describes
+    /// the same flows of the same rows.
     /// </summary>
-    public bool SameAs(RangeFlowLayout other) {
-        if (entries.Length != other.entries.Length || columnFlows.Length != other.columnFlows.Length) {
-            return false;
+    public string? Difference(RangeFlowLayout other) {
+        if (!entries.SequenceEqual(other.entries)) {
+            return "flow entries";
         }
 
-        for (int i = 0; i < entries.Length; i++) {
-            if (entries[i] != other.entries[i] || entryLinkAmounts[i] != other.entryLinkAmounts[i]) {
-                return false;
-            }
+        if (!entryLinkAmounts.SequenceEqual(other.entryLinkAmounts)) {
+            return "link amounts of the flows";
+        }
+
+        if (!columnRows.SequenceEqual(other.columnRows)) {
+            return "rows";
         }
 
         for (int column = 0; column < columnFlows.Length; column++) {
-            if (columnRows[column] != other.columnRows[column] || !columnFlows[column].SequenceEqual(other.columnFlows[column])) {
-                return false;
+            if (!columnFlows[column].SequenceEqual(other.columnFlows[column])) {
+                return "flows of " + (columnRows[column]?.recipe?.QualityName() ?? column.ToString());
             }
         }
 
-        return true;
+        return null;
     }
 
     /// <summary>
