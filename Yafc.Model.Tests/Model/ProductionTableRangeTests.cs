@@ -300,6 +300,21 @@ public class ProductionTableRangeTests {
     }
 
     [Fact]
+    public async Task ShowingTheStateOfAMaximum_DoesNotRestartTheAnalysis() {
+        Sheet sheet = CreateSheet();
+        sheet.waste.algorithm = LinkAlgorithm.AllowOverProduction;
+        RangeAnalysisResult result = await SolveAndAnalyse(sheet);
+        Task analysis = sheet.table.rangeAnalysis!.task;
+        RecipeRow makeBAlt = sheet.table.recipes.Single(r => r.recipe.target.name == "make-b-alt");
+
+        sheet.table.ShowScenario(result.sizing!.CreateScenario(result.sizing.RecipesPerSecond(makeBAlt)!.Value));
+        _ = await sheet.table.Solve(sheet.page);
+
+        Assert.Same(analysis, sheet.table.rangeAnalysis.task);
+        Assert.Same(result.sizing, sheet.table.rangeAnalysis.latestSizing);
+    }
+
+    [Fact]
     public async Task DeadlockOfStageB_StopsTheProofOfStageA() {
         // Chests a and b each make 0.6 θ of waste, which only c consumes (1.2 θ). Alone, each chest is balanced within the tolerance, so Stage A
         // needs its full proof; Stage B meets the deadlock "c full" in its simple states.

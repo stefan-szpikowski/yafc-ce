@@ -294,48 +294,58 @@ internal sealed class RangeModel {
     }
 
     /// <summary>
-    /// Returns <see langword="true"/> if <paramref name="other"/> describes the same problem, so that an analysis of one is valid for the other.
+    /// Returns <see langword="null"/> if <paramref name="other"/> describes the same problem, so that an analysis of one is valid for the other;
+    /// otherwise a short description of the first difference, for the log.
     /// </summary>
-    public bool SameAs(RangeModel other) {
-        if (columnCount != other.columnCount || rowCount != other.rowCount || chests.Length != other.chests.Length || threshold != other.threshold) {
-            return false;
+    public string? Difference(RangeModel other) {
+        if (columnCount != other.columnCount || rowCount != other.rowCount || chests.Length != other.chests.Length) {
+            return "size";
+        }
+
+        if (!threshold.Equals(other.threshold)) {
+            return "tolerance";
         }
 
         for (int column = 0; column < columnCount; column++) {
-            var (entries, otherEntries) = (columnEntries[column], other.columnEntries[column]);
-
-            if (columnLimits[column] != other.columnLimits[column] || entries.Length != otherEntries.Length) {
-                return false;
+            if (!columnLimits[column].Equals(other.columnLimits[column])) {
+                return "limit of " + columnNames[column];
             }
 
-            for (int i = 0; i < entries.Length; i++) {
-                if (entries[i] != otherEntries[i]) {
-                    return false;
-                }
+            if (!columnEntries[column].SequenceEqual(other.columnEntries[column])) {
+                return "coefficients of " + columnNames[column];
             }
         }
 
         for (int row = 0; row < rowCount; row++) {
-            if (rowKinds[row] != other.rowKinds[row] || !ProductionTable.SameLink(rowLinks[row], other.rowLinks[row])
-                || (chestOfRow[row] < 0 && rowAmounts[row] != other.rowAmounts[row])) {
+            if (rowKinds[row] != other.rowKinds[row] || !rowWeights[row].Equals(other.rowWeights[row])
+                || (chestOfRow[row] < 0 && !rowAmounts[row].Equals(other.rowAmounts[row]))) {
 
-                return false;
+                return "row " + rowNames[row];
+            }
+
+            if (!ProductionTable.SameLink(rowLinks[row], other.rowLinks[row])) {
+                return "link of " + rowNames[row];
             }
         }
 
-        for (int i = 0; i < chests.Length; i++) {
-            if (chests[i] != other.chests[i]) {
-                return false;
-            }
+        if (!chests.SequenceEqual(other.chests)) {
+            return "chests";
         }
 
-        if (!columnCosts.SequenceEqual(other.columnCosts) || !rowCosts.SequenceEqual(other.rowCosts)
-            || !solverCoefficients.SequenceEqual(other.solverCoefficients)) {
-
-            return false;
+        if (!columnCosts.SequenceEqual(other.columnCosts)) {
+            return "costs";
         }
 
-        return flowLayout == null ? other.flowLayout == null : other.flowLayout != null && flowLayout.SameAs(other.flowLayout);
+        if (!rowCosts.SequenceEqual(other.rowCosts)) {
+            return "costs of the goods";
+        }
+
+        if (!solverCoefficients.SequenceEqual(other.solverCoefficients)) {
+            return "order of the coefficients";
+        }
+
+        return flowLayout == null ? other.flowLayout == null ? null : "flows"
+            : other.flowLayout == null ? "flows" : flowLayout.Difference(other.flowLayout);
     }
 
     /// <summary>

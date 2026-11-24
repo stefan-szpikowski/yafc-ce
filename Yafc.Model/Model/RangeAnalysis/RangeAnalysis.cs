@@ -185,8 +185,14 @@ public sealed class RangeAnalysis {
     /// after the sheet was built for the normal solve.
     /// </summary>
     internal void Update(RangeModel newModel, ProductionTable table, ProjectPage page) {
-        if (model != null && model.SameAs(newModel)) {
-            return;
+        if (model != null) {
+            string? difference = model.Difference(newModel);
+
+            if (difference == null) {
+                return;
+            }
+
+            logger.Information("The range analysis starts again, because the problem changed: {Difference}", difference);
         }
 
         Cancel();
