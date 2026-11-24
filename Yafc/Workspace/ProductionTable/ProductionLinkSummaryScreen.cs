@@ -29,6 +29,7 @@ public class ProductionLinkSummaryScreen : PseudoScreen, INavigationTarget, ICom
 
     private void BuildScrollArea(ImGui gui) {
         gui.BuildText(LSs.LinkSummaryProduction.L(DataUtils.FormatAmount(totalInput, link.flowUnitOfMeasure)), Font.subheader);
+        BuildProductionMaximum(gui);
         BuildFlow(gui, input, totalInput, false);
         if (link.capturedRecipes.Any(r => r.RecipeRow is null)) {
             // captured recipes that are not user-visible RecipeRows imply the existence of implicit links
@@ -52,6 +53,18 @@ public class ProductionLinkSummaryScreen : PseudoScreen, INavigationTarget, ICom
                 new TextBlockDisplayStyle(Font.subheader, Color: SchemeColor.Error));
         }
         ShowRelatedLinks(gui);
+    }
+
+    /// <summary>
+    /// In the range analysis mode, builds the worst case of the production through the link over the analysed chest states.
+    /// </summary>
+    private void BuildProductionMaximum(ImGui gui) {
+        if (FindProductionTable(link, out _) is { rangeAnalysisEnabled: true, rangeAnalysis.latestSizing: RangeSizing sizing }
+            && sizing.LinkProduction(link) is RangeMaximum maximum) {
+
+            string amount = DataUtils.FormatAmount(MathF.Max((float)maximum.value, totalInput), link.flowUnitOfMeasure);
+            gui.BuildText(LSs.LinkSummaryProductionMaximum.L(amount, sizing.stateCount), TextBlockDisplayStyle.HintText);
+        }
     }
 
     private void ShowRelatedLinks(ImGui gui) {
