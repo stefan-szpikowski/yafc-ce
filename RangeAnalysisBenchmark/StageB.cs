@@ -157,7 +157,7 @@ internal sealed class StageB : IDisposable {
     /// The total violation of the constrained rows by <paramref name="recipesPerSecond"/>, weighted like Φ with <see cref="BenchModel.rowScale"/>
     /// (in the units of the links when the rows are not weighted; no LP).
     /// </summary>
-    private double Residual(double[] recipesPerSecond, double[] amounts) {
+    public double Residual(double[] recipesPerSecond, double[] amounts) {
         double[] rowValue = new double[model.rowCount];
 
         for (int column = 0; column < recipesPerSecond.Length; column++) {
@@ -210,13 +210,21 @@ internal sealed class StageB : IDisposable {
             }
 
             slack!.SetChestAmounts(amounts);
-            return slack.Solve(phi * (1 + 1e-6) + 1e-12, out _);
+            return slack.Solve(SizingLimit(phi), out _);
         }
 
         penalty!.SetChestAmounts(amounts);
         result = penalty.SolvePenalty(out _);
         return result != null && Residual(result, amounts) <= StageA.threshold ? result : null;
     }
+
+    /// <summary>
+    /// If <see langword="true"/>, a state with 0 &lt; Φ ≤ threshold is sized with the cheapest plan whose imbalance is at most the threshold
+    /// (like a normal solution that passes the residual check), instead of the cheapest plan with the smallest imbalance Φ.
+    /// </summary>
+    public static bool limitToThreshold { get; set; }
+
+    private static double SizingLimit(double phi) => limitToThreshold ? StageA.threshold : (phi * (1 + 1e-6)) + 1e-12;
 
     /// <summary>If <see langword="true"/>, the Jacobian perturbations use the same fallback as the states (see <see cref="SolvePoint"/>).</summary>
     public static bool perturbWithFallback { get; set; } = true;
@@ -303,9 +311,9 @@ internal sealed class StageB : IDisposable {
                 deadlocked = IsDeadlocked(amounts, state);
 
                 if (deadlocked == false) {
-                    // Below the threshold: size the state with the smallest possible imbalance.
+                    // Below the threshold: size the state with the smallest possible imbalance (or with any imbalance up to the threshold).
                     slack!.SetChestAmounts(amounts);
-                    result = slack.Solve(strictPhi * (1 + 1e-6) + 1e-12, out _);
+                    result = slack.Solve(SizingLimit(strictPhi), out _);
                     subThresholdSized += result != null ? 1 : 0;
                 }
             }

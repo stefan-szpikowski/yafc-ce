@@ -14,6 +14,11 @@ internal static class Analysis {
         ReportStatistics(model, report);
         CheckReproduction(model, report);
 
+        if (settings.only == "near-deadlock") {
+            NearDeadlock.Run(model, settings, report);
+            return;
+        }
+
         if (settings.only == "simultaneous") {
             Simultaneous.Run(model, settings, report);
             return;
