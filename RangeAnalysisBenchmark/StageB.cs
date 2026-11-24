@@ -281,6 +281,14 @@ internal sealed class StageB : IDisposable {
     /// </summary>
     public int? maxRequesting { get; set; }
 
+    /// <summary>
+    /// The chests that <see cref="maxRequesting"/> counts, or <see langword="null"/> for all chests (round 8: only the excess chests of the
+    /// guarantee model).
+    /// </summary>
+    public ISet<int>? limitedChests { get; set; }
+
+    private int RequestingCount(bool[] state) => limitedChests == null ? state.Count(x => x) : limitedChests.Count(i => state[i]);
+
     /// <summary>States that <see cref="Evaluate"/> skipped because of <see cref="maxRequesting"/>.</summary>
     public int skippedStates { get; private set; }
 
@@ -295,7 +303,7 @@ internal sealed class StageB : IDisposable {
     /// the result. Each state is solved once.
     /// </summary>
     public double[]? Evaluate(bool[] state) {
-        if (maxRequesting is int limit && state.Count(x => x) > limit) {
+        if (maxRequesting is int limit && RequestingCount(state) > limit) {
             skippedStates++;
             return null;
         }
@@ -470,6 +478,31 @@ internal sealed class StageB : IDisposable {
         }
     }
 
+    /// <summary>
+    /// Evaluates every state that differs from <paramref name="start"/> in at most <paramref name="changes"/> searched chests.
+    /// </summary>
+    public void RunSimpleStatesFrom(bool[] start, int changes) => EvaluateFlipsFrom(start, changes, 0, []);
+
+    private void EvaluateFlipsFrom(bool[] start, int changesLeft, int first, List<int> flipped) {
+        bool[] state = (bool[])start.Clone();
+
+        foreach (int i in flipped) {
+            state[searched[i]] = !state[searched[i]];
+        }
+
+        _ = Evaluate(state);
+
+        if (changesLeft == 0) {
+            return;
+        }
+
+        for (int i = first; i < searched.Length; i++) {
+            flipped.Add(i);
+            EvaluateFlipsFrom(start, changesLeft - 1, i + 1, flipped);
+            flipped.RemoveAt(flipped.Count - 1);
+        }
+    }
+
     private void EvaluateFlips(bool full, int changesLeft, int first, List<int> flipped) {
         _ = Evaluate(State(i => flipped.Contains(i) ? !full : full));
 
@@ -572,11 +605,15 @@ internal sealed class StageB : IDisposable {
                     }
                 }
 
-                if (maxRequesting is int limit && target.Count(x => x) > limit) {
+                if (maxRequesting is int limit && RequestingCount(target) > limit) {
                     // The linearisation over {Σz ≤ k}: keep the k requesting chests with the largest gain. The other chests (outside the
                     // searched set, or without a derivative) rank by gain 0 like the chests whose gain is within the tolerance.
-                    int[] keep = [.. Enumerable.Range(0, target.Length).Where(i => target[i]).OrderByDescending(i => gain[i]).ThenBy(i => i).Take(limit)];
-                    Array.Fill(target, false);
+                    int[] limited = [.. Enumerable.Range(0, target.Length).Where(i => target[i] && (limitedChests?.Contains(i) ?? true))];
+                    int[] keep = [.. limited.OrderByDescending(i => gain[i]).ThenBy(i => i).Take(limit)];
+
+                    foreach (int i in limited) {
+                        target[i] = false;
+                    }
 
                     foreach (int i in keep) {
                         target[i] = true;

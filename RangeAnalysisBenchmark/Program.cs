@@ -49,6 +49,9 @@ public static class Program {
             simultaneous = options.TryGetValue("k", out string? limits)
                 ? [.. limits.Split(',').Select(c => int.Parse(c, CultureInfo.InvariantCulture))] : null,
             simultaneousDetails = Number(options, "details", 0) != 0,
+            alphas = options.TryGetValue("alpha", out string? alphas)
+                ? [.. alphas.Split(',').Select(c => double.Parse(c, CultureInfo.InvariantCulture))] : null,
+            guaranteeFile = options.TryGetValue("guarantee-file", out string? file) ? Path.GetFullPath(file) : null,
         };
 
         StageA.threshold = settings.thresholdPerHour / 3600;
@@ -133,4 +136,8 @@ internal sealed record BenchmarkSettings {
     public int[]? simultaneous { get; init; }
     /// <summary>Round 7: report the columns that make the worst case larger than the nominal sheet.</summary>
     public bool simultaneousDetails { get; init; }
+    /// <summary>Round 8 (<c>--only guarantee</c>): the shares α, with the guarantee g = α·Max of every chest.</summary>
+    public double[]? alphas { get; init; }
+    /// <summary>Round 8: a file with "chest name, tab, guarantee" lines (made by <c>--only chests</c> on another sheet), as one more variant.</summary>
+    public string? guaranteeFile { get; init; }
 }

@@ -112,9 +112,9 @@ internal static class Simultaneous {
     }
 
     /// <summary>A maximum as a capacity, with a small margin for the solver tolerances; 0 for a column that no state used.</summary>
-    private static double Cap(double maximum) => double.IsNegativeInfinity(maximum) ? 0 : (maximum * (1 + 1e-6)) + 1e-9;
+    internal static double Cap(double maximum) => double.IsNegativeInfinity(maximum) ? 0 : (maximum * (1 + 1e-6)) + 1e-9;
 
-    private static double Buildings(BenchModel model, double[] recipesPerSecond)
+    internal static double Buildings(BenchModel model, double[] recipesPerSecond)
         => Enumerable.Range(0, model.columnCount).Where(m => !double.IsNaN(recipesPerSecond[m]) && !double.IsInfinity(recipesPerSecond[m]))
             .Sum(m => Math.Max(0, recipesPerSecond[m]) * model.recipeTime[m]);
 
@@ -122,7 +122,7 @@ internal static class Simultaneous {
     /// The largest λ such that the chests in <paramref name="set"/> at Min + λ·(Max − Min) and the others at Min are balanced (weighted
     /// imbalance at most the threshold) with every column within <paramref name="capacity"/>. Minimum cost does not matter here.
     /// </summary>
-    private static double Lambda(BenchModel model, double[] capacity, int[] set) {
+    internal static double Lambda(BenchModel model, double[] capacity, int[] set) {
         using Solver solver = Glop.Create(yafcParameters: false);
         Variable lambda = solver.MakeNumVar(0, 100, "lambda");
         Variable[] vars = new Variable[model.columnCount];

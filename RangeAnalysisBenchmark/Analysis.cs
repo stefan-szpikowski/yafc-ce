@@ -19,6 +19,16 @@ internal static class Analysis {
             return;
         }
 
+        if (settings.only == "guarantee") {
+            Guarantee.Run(model, settings, report);
+            return;
+        }
+
+        if (settings.only == "chests") {
+            Guarantee.ListChests(model, report);
+            return;
+        }
+
         if (settings.only == "simultaneous") {
             Simultaneous.Run(model, settings, report);
             return;
