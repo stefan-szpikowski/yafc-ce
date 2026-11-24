@@ -157,4 +157,34 @@ public class SizingSearchTests {
             }
         }
     }
+
+    [Fact]
+    public void Deadlock_IsDescribedByTheCheapestGoods() {
+        // Recipe 0 makes the product A and the by-product W1; recipe 1 turns W1 into W2. Nothing consumes W1 or W2, so the state "A requests"
+        // deadlocks, and its imbalance can be described as a surplus of W1, of W2, or as a shortage of A (all with Φ = 1).
+        RangeModelBuilder builder = new();
+        int a = builder.Chest(0, 1);
+        int w1 = builder.Row();
+        int w2 = builder.Row();
+        builder.Column((a, 1), (w1, 1));
+        builder.Column((w1, -1), (w2, 1));
+        RangeModel built = builder.Build(Threshold);
+
+        foreach (var (cheap, expensive) in new[] { (w1, w2), (w2, w1) }) {
+            double[] rowCosts = new double[built.rowCount];
+            rowCosts[cheap] = 1;
+            rowCosts[expensive] = 5;
+            rowCosts[a] = 0; // Even a free chest is not named while another link can carry the imbalance.
+            RangeModel model = RangeModelBuilder.WithCosts(built, built.columnCosts, rowCosts);
+            using Phase1Lp lp = new(model, homogeneousCopy: false);
+            StateSolution phase1 = lp.Evaluate([1]);
+            Assert.Equal(StateClass.Deadlock, phase1.status);
+
+            StateSolution description = RangeAnalysis.DescribeDeadlock(model, phase1);
+
+            RangeRowImbalance imbalance = Assert.Single(Phase1Lp.Imbalances(model, description), i => i.weightedAmount > 1e-9);
+            Assert.Equal(cheap, imbalance.row);
+            Assert.Equal(1, imbalance.amount, 6); // A surplus.
+        }
+    }
 }

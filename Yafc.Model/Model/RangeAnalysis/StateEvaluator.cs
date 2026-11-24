@@ -66,7 +66,7 @@ internal sealed class StateEvaluator : IDisposable {
 
         // A small imbalance that is not a deadlock: size the state with the smallest imbalance, with a margin for the solver.
         double budget = (Math.Max(phase1Solution.imbalance, 0) * (1 + 1e-6)) + (model.threshold * 1e-9);
-        limited ??= new LimitedLp(model, relaxedTolerance: true);
+        limited ??= new LimitedLp(model, LimitedObjective.RecipeCost, relaxedTolerance: true);
 
         if (limited.Solve(chestAmounts, budget) is double[] sized && model.WeightedImbalance(sized, chestAmounts, false) <= model.threshold) {
             statistics.limited++;
@@ -74,7 +74,7 @@ internal sealed class StateEvaluator : IDisposable {
             return new StateResult(StateClass.Balanced, sized, phase1Solution);
         }
 
-        strictLimited ??= new LimitedLp(model, relaxedTolerance: false);
+        strictLimited ??= new LimitedLp(model, LimitedObjective.RecipeCost, relaxedTolerance: false);
 
         if (strictLimited.Solve(chestAmounts, budget) is double[] strict && model.WeightedImbalance(strict, chestAmounts, false) <= model.threshold) {
             statistics.strictLimited++;
@@ -176,13 +176,25 @@ internal sealed class CostLp : IDisposable {
 }
 
 /// <summary>
+/// What <see cref="LimitedLp"/> minimises.
+/// </summary>
+internal enum LimitedObjective {
+    /// <summary>The cost of the recipes, like the normal solve: the sizing of a state with a small imbalance.</summary>
+    RecipeCost,
+    /// <summary>The cost of the unbalanced goods: the cheapest description of a deadlock. Imbalances of the chests cost more than all
+    /// others.</summary>
+    ImbalanceCost,
+}
+
+/// <summary>
 /// A linear program in which the rows of the sheet may be unbalanced, with a limit on the total weighted imbalance:
-/// minimise the cost of the recipes (like the normal solve) such that each row ℓ of A r + s⁺ - s⁻ is within its bounds, Σ_ℓ w_ℓ (s⁺_ℓ + s⁻_ℓ) ≤ budget and r ≥ 0, with the
+/// minimise the objective such that each row ℓ of A r + s⁺ - s⁻ is within its bounds, Σ_ℓ w_ℓ (s⁺_ℓ + s⁻_ℓ) ≤ budget and r ≥ 0, with the
 /// columns' limits. It uses the dual simplex (3 ms instead of 54 ms with the primal one); a failed solve is retried once in a fresh
 /// instance with the primal simplex.
 /// </summary>
 internal sealed class LimitedLp : IDisposable {
     private readonly RangeModel model;
+    private readonly LimitedObjective objectiveKind;
     private readonly bool relaxedTolerance;
     private readonly bool dualSimplex;
     private readonly Solver solver;
@@ -191,8 +203,9 @@ internal sealed class LimitedLp : IDisposable {
     private readonly Constraint budget;
 
     /// <param name="relaxedTolerance">Use the relaxed tolerance of the normal solve, instead of the default (strict) tolerances of GLOP.</param>
-    public LimitedLp(RangeModel model, bool relaxedTolerance, bool dualSimplex = true) {
+    public LimitedLp(RangeModel model, LimitedObjective objective, bool relaxedTolerance, bool dualSimplex = true) {
         this.model = model;
+        objectiveKind = objective;
         this.relaxedTolerance = relaxedTolerance;
         this.dualSimplex = dualSimplex;
         solver = Phase1Lp.CreateGlop(dualSimplex, Phase1Lp.IterationLimit(model), relaxedTolerance);
@@ -202,11 +215,16 @@ internal sealed class LimitedLp : IDisposable {
 
         for (int column = 0; column < vars.Length; column++) {
             vars[column] = solver.MakeNumVar(0, model.ColumnUpperBound(column, false), model.columnNames[column]);
-            target.SetCoefficient(vars[column], model.columnCosts[column]);
+
+            if (objective == LimitedObjective.RecipeCost) {
+                target.SetCoefficient(vars[column], model.columnCosts[column]);
+            }
         }
 
         constraints = new Constraint?[model.rowCount];
         budget = solver.MakeConstraint(0, 0, "imbalance");
+        // "A requesting chest does not get its amount" describes every deadlock, so it is only named if no other link can carry the imbalance.
+        double chestCost = 1000 * (1 + model.rowCosts.DefaultIfEmpty().Max());
 
         for (int row = 0; row < constraints.Length; row++) {
             if (model.rowKinds[row] == RangeRowKind.Free) {
@@ -221,6 +239,12 @@ internal sealed class LimitedLp : IDisposable {
             constraint.SetCoefficient(negative, -1);
             budget.SetCoefficient(positive, model.rowWeights[row]);
             budget.SetCoefficient(negative, model.rowWeights[row]);
+
+            if (objective == LimitedObjective.ImbalanceCost) {
+                double cost = model.chestOfRow[row] >= 0 ? chestCost : model.rowCosts[row];
+                target.SetCoefficient(positive, cost);
+                target.SetCoefficient(negative, cost);
+            }
 
             constraints[row] = constraint;
         }
@@ -241,7 +265,7 @@ internal sealed class LimitedLp : IDisposable {
             return solution;
         }
 
-        using LimitedLp retry = new(model, relaxedTolerance, !dualSimplex);
+        using LimitedLp retry = new(model, objectiveKind, relaxedTolerance, !dualSimplex);
 
         return retry.SolveOnce(chestAmounts, maximumImbalance);
     }
