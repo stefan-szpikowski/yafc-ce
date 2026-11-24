@@ -14,6 +14,11 @@ internal static class Analysis {
         ReportStatistics(model, report);
         CheckReproduction(model, report);
 
+        if (settings.only == "simultaneous") {
+            Simultaneous.Run(model, settings, report);
+            return;
+        }
+
         if (settings.only == "round6") {
             Round6.Run(model, settings, report);
             return;

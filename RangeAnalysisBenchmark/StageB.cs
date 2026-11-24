@@ -224,10 +224,30 @@ internal sealed class StageB : IDisposable {
     private static string Key(bool[] state) => new([.. state.Select(x => x ? '1' : '0')]);
 
     /// <summary>
+    /// The largest number of chests that may request (be at Max) at the same time, or <see langword="null"/> for no limit. States with more
+    /// requesting chests are not evaluated (<see cref="Evaluate"/> returns <see langword="null"/> and records nothing).
+    /// </summary>
+    public int? maxRequesting { get; set; }
+
+    /// <summary>States that <see cref="Evaluate"/> skipped because of <see cref="maxRequesting"/>.</summary>
+    public int skippedStates { get; private set; }
+
+    /// <summary>
+    /// Solves the chest amounts <paramref name="amounts"/> (not necessarily a corner) like the Jacobian perturbations, without recording the
+    /// result. Returns the recipes per second, or <see langword="null"/>.
+    /// </summary>
+    public double[]? SolveAmounts(double[] amounts) => SolvePoint(amounts);
+
+    /// <summary>
     /// Returns the recipes per second in the corner state <paramref name="state"/>, or <see langword="null"/> if it has no solution, and records
     /// the result. Each state is solved once.
     /// </summary>
     public double[]? Evaluate(bool[] state) {
+        if (maxRequesting is int limit && state.Count(x => x) > limit) {
+            skippedStates++;
+            return null;
+        }
+
         string key = Key(state);
 
         if (evaluated.TryGetValue(key, out double[]? cached)) {
@@ -316,8 +336,14 @@ internal sealed class StageB : IDisposable {
             return null;
         }
 
-        double imbalance = Residual(result, amounts);
+        Record(result, state, Residual(result, amounts));
+        return result;
+    }
 
+    /// <summary>
+    /// Records the solution <paramref name="result"/> of the state <paramref name="state"/> in the maxima, minima and flow ranges.
+    /// </summary>
+    private void Record(double[] result, bool[] state, double imbalance) {
         for (int i = 0; i < result.Length; i++) {
             if (result[i] > max[i]) {
                 max[i] = result[i];
@@ -343,8 +369,6 @@ internal sealed class StageB : IDisposable {
             flowRange[i] = (Math.Min(flowRange[i].min, flow[i]), Math.Max(flowRange[i].max, flow[i]));
             productionRange[i] = (Math.Min(productionRange[i].min, production[i]), Math.Max(productionRange[i].max, production[i]));
         }
-
-        return result;
     }
 
     /// <summary>
@@ -428,6 +452,16 @@ internal sealed class StageB : IDisposable {
     }
 
     /// <summary>
+    /// Evaluates <paramref name="count"/> random corners with exactly <paramref name="requesting"/> requesting chests among the searched ones.
+    /// </summary>
+    public void RunRandomRequesting(int count, int requesting, Random random) {
+        for (int k = 0; k < count; k++) {
+            HashSet<int> chosen = [.. Enumerable.Range(0, searched.Length).OrderBy(_ => random.Next()).Take(requesting)];
+            _ = Evaluate(State(chosen.Contains));
+        }
+    }
+
+    /// <summary>
     /// RFC §6.2 step 3: at the best corner of a column, estimate ∂r/∂y for every searched chest by moving its amount a little into the box
     /// (one solve per chest), and for each column jump to the corner where every chest moves in the direction that increases that column.
     /// Columns whose maximum improves are linearised again at their new best corner, until nothing improves or <paramref name="maxSolves"/>
@@ -470,11 +504,13 @@ internal sealed class StageB : IDisposable {
             for (int column = 0; column < model.columnCount; column++) {
                 bool[] target = (bool[])corner.Clone();
                 double tolerance = 1e-9 * (1 + Math.Abs(baseSolution[column]));
+                double[] gain = new double[target.Length];
 
                 for (int i = 0; i < searched.Length; i++) {
                     if (derivative[i] is double[] d) {
                         Chest chest = model.chests[searched[i]];
                         double change = d[column] * (chest.max - chest.min);
+                        gain[searched[i]] = change;
 
                         if (change > tolerance) {
                             target[searched[i]] = true;
@@ -482,6 +518,17 @@ internal sealed class StageB : IDisposable {
                         else if (change < -tolerance) {
                             target[searched[i]] = false;
                         }
+                    }
+                }
+
+                if (maxRequesting is int limit && target.Count(x => x) > limit) {
+                    // The linearisation over {Σz ≤ k}: keep the k requesting chests with the largest gain. The other chests (outside the
+                    // searched set, or without a derivative) rank by gain 0 like the chests whose gain is within the tolerance.
+                    int[] keep = [.. Enumerable.Range(0, target.Length).Where(i => target[i]).OrderByDescending(i => gain[i]).ThenBy(i => i).Take(limit)];
+                    Array.Fill(target, false);
+
+                    foreach (int i in keep) {
+                        target[i] = true;
                     }
                 }
 

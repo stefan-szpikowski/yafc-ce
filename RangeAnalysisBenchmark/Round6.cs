@@ -329,7 +329,7 @@ internal static class Round6 {
     /// leaves unbalanced may from now on be over-produced (surplus) or over-consumed (shortage), as if the player had added a void recipe or
     /// an input for it. Returns <see langword="null"/> if this does not end.
     /// </summary>
-    private static BenchModel? MakeDeadlockFree(BenchModel model, BenchmarkSettings settings, Report report) {
+    internal static BenchModel? MakeDeadlockFree(BenchModel model, BenchmarkSettings settings, Report report) {
         double threshold = StageA.threshold;
         BenchModel variant = model.Restrict(model.pageName + " (no deadlocks)", [.. Enumerable.Range(0, model.columnCount)],
             new HashSet<int>(Enumerable.Range(0, model.rowCount)), rowWeights: model.rowWeights);

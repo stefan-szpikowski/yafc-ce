@@ -46,6 +46,9 @@ public static class Program {
             only = options.GetValueOrDefault("only"),
             configurations = options.TryGetValue("configs", out string? configs)
                 ? [.. configs.Split(',').Select(c => int.Parse(c, CultureInfo.InvariantCulture))] : null,
+            simultaneous = options.TryGetValue("k", out string? limits)
+                ? [.. limits.Split(',').Select(c => int.Parse(c, CultureInfo.InvariantCulture))] : null,
+            simultaneousDetails = Number(options, "details", 0) != 0,
         };
 
         StageA.threshold = settings.thresholdPerHour / 3600;
@@ -126,4 +129,8 @@ internal sealed record BenchmarkSettings {
     public string? only { get; init; }
     /// <summary>Round 5: the indices of the threshold configurations to run (all if <see langword="null"/>).</summary>
     public int[]? configurations { get; init; }
+    /// <summary>Round 7 (<c>--only simultaneous</c>): the limits k of chests requesting at the same time (all chests if <see langword="null"/>).</summary>
+    public int[]? simultaneous { get; init; }
+    /// <summary>Round 7: report the columns that make the worst case larger than the nominal sheet.</summary>
+    public bool simultaneousDetails { get; init; }
 }
