@@ -25,7 +25,9 @@ internal enum StateClass {
 /// <param name="residual">The imbalance of <paramref name="recipesPerSecond"/>, computed directly; at least Φ.</param>
 /// <param name="recipesPerSecond">The solution, within the bounds of the columns, or <see langword="null"/>.</param>
 /// <param name="chestAmounts">The chest amounts of the state.</param>
-internal sealed record StateSolution(StateClass status, double imbalance, double residual, double[]? recipesPerSecond, double[] chestAmounts);
+/// <param name="chestLimits">The largest amounts of the chests in the state, or <see langword="null"/> for exact amounts.</param>
+internal sealed record StateSolution(StateClass status, double imbalance, double residual, double[]? recipesPerSecond, double[] chestAmounts,
+    double[]? chestLimits = null);
 
 /// <summary>
 /// The phase-1 linear program: Φ = min Σ_ℓ (s⁺_ℓ + s⁻_ℓ) such that each row ℓ of A r + s⁺ - s⁻ is within its bounds and
@@ -83,7 +85,7 @@ internal sealed class Phase1Lp : IDisposable {
             objective.SetCoefficient(positive, 1);
             objective.SetCoefficient(negative, 1);
             constraints[row] = constraint;
-            SetRowBounds(row, zeroChests);
+            SetRowBounds(row, zeroChests, null);
         }
 
         for (int column = 0; column < vars.Length; column++) {
@@ -115,8 +117,8 @@ internal sealed class Phase1Lp : IDisposable {
     /// </summary>
     internal static long IterationLimit(RangeModel model) => Math.Max(10_000, 10L * ((3L * model.rowCount) + model.columnCount));
 
-    private void SetRowBounds(int row, double[] chestAmounts) {
-        var (min, max) = RangeModel.Bounds(model.rowKinds[row], model.RowAmount(row, chestAmounts, homogeneousCopy));
+    private void SetRowBounds(int row, double[] chestAmounts, double[]? chestLimits) {
+        var (min, max) = model.RowBounds(row, chestAmounts, chestLimits, homogeneousCopy);
         double factor = model.solverFactor;
         constraints[row]!.SetBounds(min * factor, max * factor); // null-forgiving: only called for rows that are not free.
     }
@@ -126,8 +128,10 @@ internal sealed class Phase1Lp : IDisposable {
     /// objective value, is retried once in a fresh instance with the other simplex; if that fails too, the state is
     /// <see cref="StateClass.Unknown"/>.
     /// </summary>
-    public StateSolution Evaluate(double[] chestAmounts) {
-        StateSolution solution = SolveOnce(chestAmounts);
+    /// <param name="chestLimits">The largest amounts of the chests (<see cref="RangeModel.ChestLimits"/>), or <see langword="null"/> for exact
+    /// amounts.</param>
+    public StateSolution Evaluate(double[] chestAmounts, double[]? chestLimits = null) {
+        StateSolution solution = SolveOnce(chestAmounts, chestLimits);
 
         if (solution.status != StateClass.Unknown) {
             return solution;
@@ -135,18 +139,18 @@ internal sealed class Phase1Lp : IDisposable {
 
         using Phase1Lp retry = new(model, homogeneousCopy, !dualSimplex);
 
-        return retry.SolveOnce(chestAmounts);
+        return retry.SolveOnce(chestAmounts, chestLimits);
     }
 
-    private StateSolution SolveOnce(double[] chestAmounts) {
+    private StateSolution SolveOnce(double[] chestAmounts, double[]? chestLimits) {
         foreach (var chest in model.chests) {
-            SetRowBounds(chest.row, chestAmounts);
+            SetRowBounds(chest.row, chestAmounts, chestLimits);
         }
 
         Solver.ResultStatus status = simulatedFailure?.Invoke(chestAmounts) == true ? Solver.ResultStatus.ABNORMAL : solver.Solve();
 
         if (status != Solver.ResultStatus.OPTIMAL) {
-            return new StateSolution(StateClass.Unknown, double.NaN, double.NaN, null, chestAmounts);
+            return new StateSolution(StateClass.Unknown, double.NaN, double.NaN, null, chestAmounts, chestLimits);
         }
 
         double imbalance = solver.Objective().Value() / model.solverFactor;
@@ -157,10 +161,10 @@ internal sealed class Phase1Lp : IDisposable {
             recipesPerSecond[column] = Math.Clamp(vars[column].SolutionValue() / model.solverFactor, 0, model.ColumnUpperBound(column, homogeneousCopy));
         }
 
-        double residual = model.Imbalance(recipesPerSecond, chestAmounts, homogeneousCopy);
+        double residual = model.Imbalance(recipesPerSecond, chestAmounts, chestLimits, homogeneousCopy);
         StateClass state = residual <= model.threshold ? StateClass.Balanced : imbalance > model.threshold ? StateClass.Deadlock : StateClass.Unknown;
 
-        return new StateSolution(state, imbalance, residual, recipesPerSecond, chestAmounts);
+        return new StateSolution(state, imbalance, residual, recipesPerSecond, chestAmounts, chestLimits);
     }
 
     /// <summary>
@@ -170,7 +174,7 @@ internal sealed class Phase1Lp : IDisposable {
         List<RangeRowImbalance> imbalances = [];
 
         if (solution.recipesPerSecond != null) {
-            _ = model.Imbalance(solution.recipesPerSecond, solution.chestAmounts, homogeneousCopy, imbalances);
+            _ = model.Imbalance(solution.recipesPerSecond, solution.chestAmounts, solution.chestLimits, homogeneousCopy, imbalances);
         }
 
         imbalances.Sort((a, b) => Math.Abs(b.amount).CompareTo(Math.Abs(a.amount)));

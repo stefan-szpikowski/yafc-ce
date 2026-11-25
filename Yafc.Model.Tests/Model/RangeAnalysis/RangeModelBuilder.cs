@@ -92,7 +92,7 @@ internal sealed class RangeModelBuilder {
         worstState = ChestState.AllFull(model.chests.Length);
 
         foreach (ChestState state in AllStates(model, withChestsAtMax)) {
-            StateSolution solution = lp.Evaluate(model.ChestAmounts(state));
+            StateSolution solution = lp.Evaluate(model.ChestAmounts(state), model.ChestLimits(state));
             double phi = solution.imbalance;
 
             if (solution.status == StateClass.Unknown) {

@@ -18,7 +18,9 @@ internal sealed record StateResult(StateClass status, double[]? recipesPerSecond
 /// <remarks>
 /// <list type="number">
 /// <item>The normal linear program (minimum cost, the relaxed tolerance of the normal solve). If the imbalance of its solution, computed
-/// directly, is within the threshold of the model, the state is balanced and that solution sizes it.</item>
+/// directly, is within the threshold of the model, the state is balanced and that solution sizes it. A state in which some chests may take more
+/// than their amounts is solved with the exact amounts first; only if that is not balanced, the normal LP and the next steps use the larger
+/// amounts, so the cheapest plan does not put a surplus into a chest unless the factory needs it.</item>
 /// <item>Otherwise the phase-1 LP gives the smallest imbalance Φ. Above the threshold, the state deadlocks; it is not sized.</item>
 /// <item>Otherwise the normal LP failed only numerically (on the sample sheets this did not happen at their own scale). The state is sized by
 /// the cheapest solution whose imbalance is at most Φ, or, if that LP fails too, by the phase-1 solution.</item>
@@ -47,14 +49,24 @@ internal sealed class StateEvaluator : IDisposable {
     /// <summary>
     /// Classifies the state with the given chest amounts and returns the solution that sizes it.
     /// </summary>
-    public StateResult Evaluate(double[] chestAmounts) {
-        if (cost.Solve(chestAmounts) is double[] normal && model.Imbalance(normal, chestAmounts, false) <= model.threshold) {
+    /// <param name="chestLimits">The largest amounts of the chests (<see cref="RangeModel.ChestLimits"/>), or <see langword="null"/> for exact
+    /// amounts.</param>
+    public StateResult Evaluate(double[] chestAmounts, double[]? chestLimits = null) {
+        if (cost.Solve(chestAmounts, null) is double[] normal && model.Imbalance(normal, chestAmounts, null, false) <= model.threshold) {
             statistics.normal++;
 
             return new StateResult(StateClass.Balanced, normal, null);
         }
 
-        StateSolution phase1Solution = phase1.Evaluate(chestAmounts);
+        if (chestLimits != null && cost.Solve(chestAmounts, chestLimits) is double[] withSurplus
+            && model.Imbalance(withSurplus, chestAmounts, chestLimits, false) <= model.threshold) {
+
+            statistics.surplus++;
+
+            return new StateResult(StateClass.Balanced, withSurplus, null);
+        }
+
+        StateSolution phase1Solution = phase1.Evaluate(chestAmounts, chestLimits);
 
         if (phase1Solution.status != StateClass.Balanced) {
             statistics.deadlocks += phase1Solution.status == StateClass.Deadlock ? 1 : 0;
@@ -68,7 +80,9 @@ internal sealed class StateEvaluator : IDisposable {
         double budget = (Math.Max(phase1Solution.imbalance, 0) * (1 + 1e-6)) + (model.threshold * 1e-9);
         limited ??= new LimitedLp(model, LimitedObjective.RecipeCost, relaxedTolerance: true);
 
-        if (limited.Solve(chestAmounts, budget) is double[] sized && model.Imbalance(sized, chestAmounts, false) <= model.threshold) {
+        if (limited.Solve(chestAmounts, budget, chestLimits) is double[] sized
+            && model.Imbalance(sized, chestAmounts, chestLimits, false) <= model.threshold) {
+
             statistics.limited++;
 
             return new StateResult(StateClass.Balanced, sized, phase1Solution);
@@ -80,8 +94,11 @@ internal sealed class StateEvaluator : IDisposable {
         return new StateResult(StateClass.Balanced, phase1Solution.recipesPerSecond, phase1Solution);
     }
 
-    /// <summary>How many evaluations ended in each step, for the log and the tests.</summary>
-    public (int normal, int limited, int phase1Fallback, int deadlocks, int unknown) statistics;
+    /// <summary>
+    /// How many evaluations ended in each step, for the log and the tests; <c>surplus</c> counts the states that the normal LP balanced only with
+    /// a surplus into a chest.
+    /// </summary>
+    public (int normal, int surplus, int limited, int phase1Fallback, int deadlocks, int unknown) statistics;
 
     public void Dispose() {
         cost.Dispose();
@@ -141,9 +158,10 @@ internal sealed class CostLp : IDisposable {
     /// Solves the state with the given chest amounts. Returns the solution, within the bounds of the columns, or <see langword="null"/> if the
     /// solver did not find one.
     /// </summary>
-    public double[]? Solve(double[] chestAmounts) {
+    /// <param name="chestLimits">The largest amounts of the chests, or <see langword="null"/> for exact amounts.</param>
+    public double[]? Solve(double[] chestAmounts, double[]? chestLimits = null) {
         foreach (var chest in model.chests) {
-            var (min, max) = RangeModel.Bounds(model.rowKinds[chest.row], model.RowAmount(chest.row, chestAmounts, false));
+            var (min, max) = model.RowBounds(chest.row, chestAmounts, chestLimits, false);
             constraints[chest.row].SetBounds(min, max);
         }
 
@@ -252,19 +270,20 @@ internal sealed class LimitedLp : IDisposable {
     /// <see cref="RangeModel.solverFactor"/>, like the phase-1 LP. Returns the solution, within the bounds of the
     /// columns, or <see langword="null"/> if the solver did not find the optimum, also after the retry.
     /// </summary>
-    public double[]? Solve(double[] chestAmounts, double maximumImbalance) {
-        if (SolveOnce(chestAmounts, maximumImbalance) is double[] solution) {
+    /// <param name="chestLimits">The largest amounts of the chests, or <see langword="null"/> for exact amounts.</param>
+    public double[]? Solve(double[] chestAmounts, double maximumImbalance, double[]? chestLimits = null) {
+        if (SolveOnce(chestAmounts, maximumImbalance, chestLimits) is double[] solution) {
             return solution;
         }
 
         using LimitedLp retry = new(model, objectiveKind, relaxedTolerance, !dualSimplex);
 
-        return retry.SolveOnce(chestAmounts, maximumImbalance);
+        return retry.SolveOnce(chestAmounts, maximumImbalance, chestLimits);
     }
 
-    private double[]? SolveOnce(double[] chestAmounts, double maximumImbalance) {
+    private double[]? SolveOnce(double[] chestAmounts, double maximumImbalance, double[]? chestLimits) {
         foreach (var chest in model.chests) {
-            var (min, max) = RangeModel.Bounds(model.rowKinds[chest.row], model.RowAmount(chest.row, chestAmounts, false));
+            var (min, max) = model.RowBounds(chest.row, chestAmounts, chestLimits, false);
             constraints[chest.row]!.SetBounds(min * model.solverFactor, max * model.solverFactor); // null-forgiving: chest rows are never free.
         }
 

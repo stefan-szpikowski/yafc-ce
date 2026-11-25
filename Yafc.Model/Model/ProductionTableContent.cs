@@ -1001,6 +1001,11 @@ public class ProductionLink(ProductionTable group, IObjectWithQuality<Goods> goo
     /// </summary>
     public float linkFlow { get; internal set; }
     public float notMatchedFlow { get; internal set; }
+    /// <summary>
+    /// In the range analysis mode, the production of this desired product above the amount of its chest in the shown state: a surplus that the
+    /// factory cannot avoid, which the requesting chest takes. 0 otherwise.
+    /// </summary>
+    public float chestSurplus { get; internal set; }
     /// <inheritdoc/>
     public HashSet<ISolverRow> capturedRecipes { get; } = [];
 

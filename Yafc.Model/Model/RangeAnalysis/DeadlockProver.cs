@@ -1,6 +1,5 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Threading;
 
 namespace Yafc.Model;
@@ -38,8 +37,9 @@ internal sealed record StageAResult(StageAStatus status, ChestState? witness, St
 /// copy (rᵢ, ρᵢ). With αᵢ the full-load share of chest i, the state with the chests S at their full-load amounts has the explicit solution
 /// r₀ + Σ_{i∈S} αᵢ rᵢ, and the state with chest k alone at its maximum r₀ + r_k, so ρ₀ + max(Σᵢ αᵢ ρᵢ, maxᵢ ρᵢ) ≤ θ proves that no state
 /// deadlocks. The states with one chest at its maximum are checked exactly here.</item>
-/// <item>On a sheet that is not homogeneous, each state with a single requesting chest, and with a single chest at its maximum, is also
-/// checked in the real model. If the bound is above θ and none of these states deadlocks, the result is not proven.</item>
+/// <item>On a sheet that is not homogeneous, each state with a single chest at its maximum is also checked in the real model; it also
+/// covers the state in which only that chest requests, at its full-load amount. If the bound is above θ and none of these states deadlocks,
+/// the result is not proven.</item>
 /// <item>Every witness is minimised towards the base scenario: the chest at its maximum is moved back to its full-load amount, and the full
 /// chests back to requesting, while the state still deadlocks.</item>
 /// </list>
@@ -57,7 +57,7 @@ internal static class DeadlockProver {
             token.ThrowIfCancellationRequested();
 
             if (state.count == n) {
-                StateSolution check = real.Evaluate(model.ChestAmounts(state));
+                StateSolution check = real.Evaluate(model.ChestAmounts(state), model.ChestLimits(state));
 
                 if (check.status == StateClass.Deadlock) {
                     return new StageAResult(StageAStatus.Deadlock, state, check, double.PositiveInfinity);
@@ -67,14 +67,14 @@ internal static class DeadlockProver {
 
         token.ThrowIfCancellationRequested();
         ChestState allRequesting = ChestState.AllRequesting(n);
-        StateSolution nominal = real.Evaluate(model.ChestAmounts(allRequesting));
+        StateSolution nominal = real.Evaluate(model.ChestAmounts(allRequesting), model.ChestLimits(allRequesting));
 
         if (nominal.status == StateClass.Deadlock) {
             return new StageAResult(StageAStatus.Deadlock, allRequesting, nominal, double.PositiveInfinity);
         }
 
         ChestState allFull = ChestState.AllFull(n);
-        StateSolution baseState = real.Evaluate(model.ChestAmounts(allFull));
+        StateSolution baseState = real.Evaluate(model.ChestAmounts(allFull), model.ChestLimits(allFull));
 
         if (baseState.status == StateClass.Deadlock) {
             return Minimise(model, real, allFull, baseState, token);
@@ -108,12 +108,14 @@ internal static class DeadlockProver {
                     }
                 }
                 else {
-                    foreach (ChestState onlyThis in new[] { allFull.With(i, true), atMax }.Distinct()) {
-                        StateSolution state = real.Evaluate(model.ChestAmounts(onlyThis));
+                    // Only this chest requesting, at its full-load amount, deadlocks only if this state or "all chests full" does:
+                    // on an exact row the requesting chest takes anything from its full-load amount up to its maximum, on an "at least" row its
+                    // bound is lower than at its maximum, and on an "at most" row higher than when it is full. Minimise moves the chest back to
+                    // its full-load amount if the state still deadlocks there.
+                    StateSolution state = real.Evaluate(model.ChestAmounts(atMax), model.ChestLimits(atMax));
 
-                        if (state.status == StateClass.Deadlock) {
-                            return Minimise(model, real, onlyThis, state, token);
-                        }
+                    if (state.status == StateClass.Deadlock) {
+                        return Minimise(model, real, atMax, state, token);
                     }
                 }
             }
@@ -138,7 +140,7 @@ internal static class DeadlockProver {
 
         bool TryMove(ChestState moved) {
             token.ThrowIfCancellationRequested();
-            StateSolution candidate = real.Evaluate(model.ChestAmounts(moved));
+            StateSolution candidate = real.Evaluate(model.ChestAmounts(moved), model.ChestLimits(moved));
 
             if (candidate.status != StateClass.Deadlock) {
                 return false;

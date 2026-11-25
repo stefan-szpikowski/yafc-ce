@@ -569,6 +569,34 @@ public class ProductionTableRangeTests {
         Assert.Equal(1f, sheet.table.ShownAmount(sheet.a));
     }
 
+    [Fact]
+    public async Task SurplusIntoARequestingChest_IsTakenOnlyWhenNeeded() {
+        // a requests 1/s, so make-a makes 1/s of waste, and only make-b consumes it: b gets 1/s although its chest requests its full-load amount of
+        // 0.5/s. That is not a deadlock.
+        Sheet sheet = CreateSheet();
+        sheet.b.fullLoadSpeed = 0.5f;
+        RecipeRow makeB = sheet.table.recipes.Single(r => r.recipe.target.name == "make-b");
+
+        RangeAnalysisResult result = await SolveAndAnalyse(sheet);
+        string error = await sheet.table.Solve(sheet.page);
+
+        // The nominal state is balanced; the deadlock is still the one with the chest of b full.
+        Assert.Equal(RangeAnalysisStatus.DeadlockFound, result.status);
+        Assert.Equal([sheet.b], result.witness!.fullChests);
+        Assert.Null(error);
+        Assert.Equal(0.5f, sheet.table.ShownAmount(sheet.b));
+        Assert.Equal(1, makeB.recipesPerSecond, 4);
+        Assert.Equal(0.5f, sheet.b.chestSurplus, 4);
+        Assert.Equal(0, sheet.a.chestSurplus);
+
+        // When the waste may overflow, the exact amounts are balanced, so the chest of b gets no surplus.
+        sheet.waste.algorithm = LinkAlgorithm.AllowOverProduction;
+        error = await sheet.table.Solve(sheet.page);
+
+        Assert.Null(error);
+        Assert.Equal(0, sheet.b.chestSurplus);
+    }
+
     [Theory]
     [InlineData(1f, null, 0f, 1f)] // 100% is exactly the amount.
     [InlineData(0.25f, null, 0.2f, 0.4f)] // The minimum plus 25% of the range.

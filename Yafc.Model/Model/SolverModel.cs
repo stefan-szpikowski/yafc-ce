@@ -118,6 +118,11 @@ internal sealed class SolverModel(List<ISolverRow> recipes, List<IProductionLink
     /// </summary>
     public double[] rowAllowedImbalance { get; } = new double[links.Count];
     /// <summary>
+    /// For each row, NaN, or a larger upper bound that the solve uses only if the model has no solution with <see cref="rowMax"/>. In the range
+    /// analysis mode, a requesting chest takes a surplus up to its maximum this way, but only when the factory cannot avoid it.
+    /// </summary>
+    public double[] rowRelaxedMax { get; } = CreateFilledArray(links.Count, double.NaN);
+    /// <summary>
     /// The entries of the constraint matrix, with one entry for each row and column, in the order in which <see cref="AddCoefficient"/> first
     /// received the row and column. An entry can be 0, if the amounts for its row and column cancel each other.
     /// </summary>
@@ -137,6 +142,28 @@ internal sealed class SolverModel(List<ISolverRow> recipes, List<IProductionLink
             coefficientIndices.Add((row, column), coefficientList.Count);
             coefficientList.Add(new Coefficient(row, column, amount));
         }
+    }
+
+    private static double[] CreateFilledArray(int length, double value) {
+        double[] result = new double[length];
+        Array.Fill(result, value);
+        return result;
+    }
+
+    /// <summary>
+    /// Raises the upper bounds of the rows to their <see cref="rowRelaxedMax"/>. Returns <see langword="true"/> if a bound changed.
+    /// </summary>
+    private bool RelaxRows(Constraint[] constraints) {
+        bool relaxed = false;
+
+        for (int i = 0; i < constraints.Length; i++) {
+            if (rowRelaxedMax[i] > rowMax[i]) {
+                constraints[i].SetUb(rowRelaxedMax[i] + Math.Max(rowAllowedImbalance[i], 0));
+                relaxed = true;
+            }
+        }
+
+        return relaxed;
     }
 
     /// <summary>
@@ -175,6 +202,11 @@ internal sealed class SolverModel(List<ISolverRow> recipes, List<IProductionLink
         }
 
         var result = solver.Solve();
+
+        if (result is not Solver.ResultStatus.FEASIBLE and not Solver.ResultStatus.OPTIMAL && RelaxRows(constraints)) {
+            result = solver.Solve();
+        }
+
         bool diagnosticsRan = false;
         (Variable? positive, Variable? negative)[] slackVars = new (Variable? positive, Variable? negative)[links.Count];
 

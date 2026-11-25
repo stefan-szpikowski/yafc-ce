@@ -229,6 +229,40 @@ internal sealed class RangeModel {
     public ChestState Normalise(ChestState state) => state.atMax >= 0 && !chests[state.atMax].hasExcess ? state.WithAtMax(-1) : state;
 
     /// <summary>
+    /// Returns the largest amount that each chest takes in a state, or <see langword="null"/> if every chest takes exactly its amount.
+    /// A requesting chest that is not full accepts more than it asks for, up to its maximum: a surplus that the factory cannot avoid is not a
+    /// deadlock. A full chest takes exactly its minimum. A chest whose full-load amount is its maximum takes exactly its amount, so at a full-load
+    /// speed of 100% nothing changes.
+    /// </summary>
+    public double[]? ChestLimits(ChestState state) {
+        double[]? limits = null;
+
+        for (int i = 0; i < chests.Length; i++) {
+            if (state.IsRequesting(i) && chests[i].hasExcess && rowKinds[chests[i].row] == RangeRowKind.Equal) {
+                limits ??= ChestAmounts(state);
+                limits[i] = chests[i].max;
+            }
+        }
+
+        return limits;
+    }
+
+    /// <summary>
+    /// Returns the bounds of production minus consumption of a row in a state of the real model, or of its homogeneous copy.
+    /// </summary>
+    /// <param name="chestLimits">The largest amounts of the chests (<see cref="ChestLimits"/>), or <see langword="null"/> for exact amounts.</param>
+    public (double min, double max) RowBounds(int row, double[] chestAmounts, double[]? chestLimits, bool homogeneousCopy) {
+        var (min, max) = Bounds(rowKinds[row], RowAmount(row, chestAmounts, homogeneousCopy));
+        int chest = chestOfRow[row];
+
+        if (chestLimits != null && chest >= 0 && rowKinds[row] == RangeRowKind.Equal && chestLimits[chest] > max) {
+            max = chestLimits[chest];
+        }
+
+        return (min, max);
+    }
+
+    /// <summary>
     /// Returns the amount of each row in a state of the real model, or of its homogeneous copy (the rows that are not chests have the
     /// amount 0).
     /// </summary>
@@ -274,9 +308,12 @@ internal sealed class RangeModel {
     /// </summary>
     /// <param name="recipesPerSecond">The solution. It must be within the bounds of the columns.</param>
     /// <param name="chestAmounts">The chest amounts of the state.</param>
+    /// <param name="chestLimits">The largest amounts of the chests (<see cref="ChestLimits"/>), or <see langword="null"/> for exact amounts.</param>
     /// <param name="homogeneousCopy">Measure against the homogeneous copy instead of the real model.</param>
     /// <param name="imbalances">If not <see langword="null"/>, receives the rows that are not balanced.</param>
-    public double Imbalance(double[] recipesPerSecond, double[] chestAmounts, bool homogeneousCopy, List<RangeRowImbalance>? imbalances = null) {
+    public double Imbalance(double[] recipesPerSecond, double[] chestAmounts, double[]? chestLimits, bool homogeneousCopy,
+        List<RangeRowImbalance>? imbalances = null) {
+
         double[] rowSums = new double[rowCount];
         double[]? throughputs = imbalances == null ? null : new double[rowCount];
 
@@ -303,7 +340,7 @@ internal sealed class RangeModel {
                 continue;
             }
 
-            var (min, max) = Bounds(rowKinds[row], RowAmount(row, chestAmounts, homogeneousCopy));
+            var (min, max) = RowBounds(row, chestAmounts, chestLimits, homogeneousCopy);
             double violation = rowSums[row] > max ? rowSums[row] - max : rowSums[row] < min ? rowSums[row] - min : 0;
 
             if (violation != 0) {

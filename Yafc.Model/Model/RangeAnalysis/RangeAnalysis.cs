@@ -449,11 +449,11 @@ public sealed class RangeAnalysis {
         double budget = phase1.imbalance + (model.threshold / 2);
         using LimitedLp lp = new(model, LimitedObjective.ImbalanceCost, relaxedTolerance: false);
 
-        if (lp.Solve(phase1.chestAmounts, budget) is not double[] cheapest) {
+        if (lp.Solve(phase1.chestAmounts, budget, phase1.chestLimits) is not double[] cheapest) {
             return phase1;
         }
 
-        double residual = model.Imbalance(cheapest, phase1.chestAmounts, false);
+        double residual = model.Imbalance(cheapest, phase1.chestAmounts, phase1.chestLimits, false);
 
         // The direct imbalance of the cheapest solution must still be the smallest one (within the solver's precision).
         if (residual > Math.Max(budget, phase1.residual) * (1 + 1e-3)) {

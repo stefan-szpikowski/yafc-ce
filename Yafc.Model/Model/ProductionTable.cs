@@ -713,10 +713,20 @@ match:
             link.flags = link.amount > 0 ? ProductionLink.Flags.HasConsumption : link.amount < 0 ? ProductionLink.Flags.HasProduction : 0;
         }
 
+        foreach (var link in links) {
+            link.chestSurplus = 0;
+        }
+
         if (rangeAnalysisEnabled) {
             foreach (var link in links) {
                 if (link.amount > 0) {
-                    model.chests.Add(new SolverModel.Chest(((IProductionLink)link).solverIndex, link.rangeMin, link.rangeFullLoad, link.amount, link));
+                    int row = ((IProductionLink)link).solverIndex;
+                    model.chests.Add(new SolverModel.Chest(row, link.rangeMin, link.rangeFullLoad, link.amount, link));
+
+                    // A requesting chest below its maximum takes a surplus that the factory cannot avoid.
+                    if (scenario?.IsFull(link) != true && ShownAmount(link) < link.amount) {
+                        model.rowRelaxedMax[row] = link.amount;
+                    }
                 }
             }
         }
@@ -844,6 +854,8 @@ match:
             model.recipes[i].recipesPerSecond = solution.recipesPerSecond[i];
         }
 
+        ApplyChestSurplus(model, solution);
+
         bool builtCountExceeded = CheckBuiltCountExceeded();
 
         CalculateFlow(null);
@@ -855,6 +867,29 @@ match:
         }
 
         return builtCountExceeded ? LSs.ProductionTableRequiresMoreBuildings : null;
+    }
+
+    /// <summary>
+    /// In the range analysis mode, sets the <see cref="ProductionLink.chestSurplus"/> of each chest: the production of its desired product above
+    /// the amount of the shown state.
+    /// </summary>
+    private static void ApplyChestSurplus(SolverModel model, SolverModel.Solution solution) {
+        if (model.chests.Count == 0) {
+            return;
+        }
+
+        Dictionary<int, double> production = model.chests.ToDictionary(c => c.row, _ => 0d);
+
+        foreach (var (row, column, amount) in model.coefficients) {
+            if (production.TryGetValue(row, out double sum)) {
+                production[row] = sum + (amount * solution.recipesPerSecond[column]);
+            }
+        }
+
+        foreach (var chest in model.chests) {
+            double surplus = production[chest.row] - model.rowMin[chest.row]; // A row without a lower bound has no surplus (-infinity).
+            chest.link.chestSurplus = double.IsFinite(surplus) && surplus > 1e-6 * Math.Max(1, chest.max) ? (float)surplus : 0;
+        }
     }
 
     /// <summary>

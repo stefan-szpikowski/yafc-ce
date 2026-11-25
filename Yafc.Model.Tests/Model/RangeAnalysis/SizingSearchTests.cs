@@ -88,6 +88,57 @@ public class SizingSearchTests {
         Assert.Equal(1, evaluator.statistics.limited);
     }
 
+    /// <summary>
+    /// The recipe of B also makes 0.8 A per B. With B at 1/s and A requesting its full-load amount of 0.5/s, the chest of A takes the surplus;
+    /// a full chest of A cannot.
+    /// </summary>
+    [Theory]
+    [InlineData(0.8, true)]
+    [InlineData(1.2, false)] // Above the maximum of A.
+    public void SurplusIntoARequestingChest_IsSizedUpToItsMaximum(double byProduct, bool balanced) {
+        RangeModelBuilder builder = new();
+        int a = builder.Chest(0, 1, fullLoad: 0.5);
+        int b = builder.Chest(0, 1);
+        builder.Column((b, 1), (a, byProduct));
+        builder.Column((a, 1));
+        RangeModel model = builder.Build(Threshold);
+        using StateEvaluator evaluator = new(model);
+        ChestState requesting = ChestState.AllRequesting(2);
+
+        StateResult result = evaluator.Evaluate(model.ChestAmounts(requesting), model.ChestLimits(requesting));
+        StateResult full = evaluator.Evaluate(model.ChestAmounts(requesting.With(0, false)), model.ChestLimits(requesting.With(0, false)));
+
+        Assert.Equal(balanced ? StateClass.Balanced : StateClass.Deadlock, result.status);
+        Assert.Equal(StateClass.Deadlock, full.status);
+
+        if (balanced) {
+            Assert.Equal(1, result.recipesPerSecond![0], 6);
+            Assert.Equal(0, result.recipesPerSecond[1], 6);
+            Assert.Equal(1, evaluator.statistics.surplus);
+        }
+    }
+
+    [Fact]
+    public void ExactAmounts_AreUsedWhenTheyAreBalanced() {
+        // Recipe 0 makes B and A together (cost 1), recipe 1 makes B alone (cost 5), recipe 2 makes A alone (cost 1). With A at 0.5/s and B at
+        // 1/s, putting 0.5/s more A into the chest would be cheaper, but the exact amounts are balanced, so the chest gets no surplus.
+        RangeModelBuilder builder = new();
+        int a = builder.Chest(0, 1, fullLoad: 0.5);
+        int b = builder.Chest(0, 1);
+        builder.Column((b, 1), (a, 1));
+        builder.Column((b, 1));
+        builder.Column((a, 1));
+        RangeModel model = RangeModelBuilder.WithCosts(builder.Build(Threshold), [1, 5, 1]);
+        using StateEvaluator evaluator = new(model);
+        ChestState requesting = ChestState.AllRequesting(2);
+
+        StateResult result = evaluator.Evaluate(model.ChestAmounts(requesting), model.ChestLimits(requesting));
+
+        Assert.Equal(StateClass.Balanced, result.status);
+        Assert.Equal([0.5, 0.5, 0], result.recipesPerSecond!.Select(r => Math.Round(r, 6)));
+        Assert.Equal(0, evaluator.statistics.surplus);
+    }
+
     [Fact]
     public void Nominal_IsSolvedFirst_LikeTheNormalSolve() {
         RangeModel model = WasteConsumer();
@@ -137,7 +188,7 @@ public class SizingSearchTests {
             using StateEvaluator evaluator = new(model);
 
             foreach (ChestState state in RangeModelBuilder.AllStates(model)) {
-                StateResult result = evaluator.Evaluate(model.ChestAmounts(state));
+                StateResult result = evaluator.Evaluate(model.ChestAmounts(state), model.ChestLimits(state));
                 Assert.NotEqual(StateClass.Unknown, result.status);
                 anyDeadlock |= result.status == StateClass.Deadlock;
 

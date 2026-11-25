@@ -229,6 +229,85 @@ public class DeadlockProverTests {
         }
     }
 
+    /// <summary>
+    /// In the waste consumer with a minimum of 0.1/s for B (a general model), chest A alone already deadlocks at its full-load amount: the witness
+    /// is that state, not the chest at its maximum.
+    /// </summary>
+    [Fact]
+    public void ChestAloneDeadlockingAtItsFullLoad_IsTheWitness() {
+        RangeModelBuilder builder = new();
+        int a = builder.Chest(0, 1, fullLoad: 0.5);
+        int b = builder.Chest(0.1, 1);
+        int waste = builder.Row();
+        builder.Column((a, 1), (waste, 1));
+        builder.Column((b, 1), (waste, -1));
+        builder.Column((b, 1));
+        RangeModel model = builder.Build(Threshold);
+
+        StageAResult result = RangeModelBuilder.RunStageA(model);
+
+        Assert.False(model.isHomogeneous);
+        Assert.Equal(StageAStatus.Deadlock, result.status);
+        Assert.Equal([true, false], result.witness!.ToArray());
+        Assert.Equal(-1, result.witness.atMax);
+        AssertMinimalWitness(model, result);
+    }
+
+    /// <summary>
+    /// Stage A checks only "this chest alone at its maximum" one by one, because "only this chest requesting, at its full-load amount" never
+    /// imbalances more than that state or "all chests full": on an exact row the requesting chest takes anything from its full-load
+    /// amount to its maximum, on an "at least" row at least its full-load amount, and on an "at most" row it takes at most more than a full chest.
+    /// </summary>
+    [Theory]
+    [InlineData((int)RangeRowKind.Equal)]
+    [InlineData((int)RangeRowKind.AtLeast)]
+    [InlineData((int)RangeRowKind.AtMost)]
+    public void ChestAloneAtItsFullLoad_ImbalancesAtMostAsMuchAsAtItsMaximumOrAllFull(int rowKind) {
+        RangeRowKind kind = (RangeRowKind)rowKind; // The enum is internal, so the test takes its value.
+        Random random = new(30 + rowKind);
+        int compared = 0, imbalanced = 0;
+
+        for (int instance = 0; instance < 40; instance++) {
+            RangeModel model = WithChestRows(RangeModelBuilder.Random(random, 0.01, general: true, fullLoad: true), kind);
+            using Phase1Lp lp = new(model, homogeneousCopy: false);
+            ChestState allFull = ChestState.AllFull(model.chests.Length);
+            double full = Evaluate(lp, model, allFull).imbalance;
+
+            for (int i = 0; i < model.chests.Length; i++) {
+                if (!model.chests[i].hasExcess) {
+                    continue; // The same state.
+                }
+
+                double atFullLoad = Evaluate(lp, model, allFull.With(i, true)).imbalance;
+                double atMax = Evaluate(lp, model, allFull.WithAtMax(i)).imbalance;
+                double limit = kind == RangeRowKind.AtMost ? full : atMax;
+
+                if (double.IsNaN(atFullLoad) || double.IsNaN(limit)) {
+                    continue; // The solver failed.
+                }
+
+                Assert.True(atFullLoad <= limit + 1e-7, $"Instance {instance}, chest {i}: {atFullLoad} at the full-load amount, limit {limit}.");
+                compared++;
+                imbalanced += atFullLoad > model.threshold ? 1 : 0;
+            }
+        }
+
+        Assert.True(compared >= 20, $"Only {compared} chests compared.");
+        Assert.True(imbalanced >= 3, $"Only {imbalanced} chests deadlock alone at their full-load amounts.");
+    }
+
+    /// <summary>Returns the same model with all chest rows of the given kind.</summary>
+    private static RangeModel WithChestRows(RangeModel model, RangeRowKind kind) {
+        RangeRowKind[] kinds = [.. model.rowKinds];
+
+        foreach (RangeChest chest in model.chests) {
+            kinds[chest.row] = kind;
+        }
+
+        return new RangeModel(model.columnNames, model.columnLimits, model.rowNames, kinds, model.rowAmounts, model.columnEntries,
+            model.chests, model.threshold);
+    }
+
     [Fact]
     public void Recheck_ReturnsTheFirstKnownStateThatStillDeadlocks() {
         RangeModel model = WasteConsumer();
@@ -303,7 +382,7 @@ public class DeadlockProverTests {
         RangeModel model = builder.Build(Threshold);
         ChestState witness = new([false, false, true]);
         using Phase1Lp real = new(model, homogeneousCopy: false);
-        StateSolution solution = real.Evaluate(model.ChestAmounts(witness));
+        StateSolution solution = Evaluate(real, model, witness);
         Assert.Equal(StateClass.Deadlock, solution.status);
 
         StageAResult result = DeadlockProver.Minimise(model, real, witness, solution, CancellationToken.None);
@@ -312,22 +391,25 @@ public class DeadlockProverTests {
         AssertMinimalWitness(model, result);
     }
 
+    private static StateSolution Evaluate(Phase1Lp lp, RangeModel model, ChestState state)
+        => lp.Evaluate(model.ChestAmounts(state), model.ChestLimits(state));
+
     /// <summary>
     /// Checks that the witness deadlocks, and that neither its chest at the maximum nor a full chest can be moved back to its full-load amount.
     /// </summary>
     private static void AssertMinimalWitness(RangeModel model, StageAResult result) {
         ChestState witness = result.witness!;
         using Phase1Lp lp = new(model, homogeneousCopy: false);
-        Assert.Equal(StateClass.Deadlock, lp.Evaluate(model.ChestAmounts(witness)).status);
+        Assert.Equal(StateClass.Deadlock, Evaluate(lp, model, witness).status);
 
         if (witness.atMax >= 0) {
             Assert.True(model.chests[witness.atMax].hasExcess);
-            Assert.NotEqual(StateClass.Deadlock, lp.Evaluate(model.ChestAmounts(witness.WithAtMax(-1))).status);
+            Assert.NotEqual(StateClass.Deadlock, Evaluate(lp, model, witness.WithAtMax(-1)).status);
         }
 
         for (int i = 0; i < witness.count; i++) {
             if (!witness.IsRequesting(i)) {
-                Assert.NotEqual(StateClass.Deadlock, lp.Evaluate(model.ChestAmounts(witness.With(i, true))).status);
+                Assert.NotEqual(StateClass.Deadlock, Evaluate(lp, model, witness.With(i, true)).status);
             }
         }
     }
