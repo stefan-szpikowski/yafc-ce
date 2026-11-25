@@ -2212,11 +2212,6 @@ goodsHaveNoProduction:;
         bool updating = model.rangeAnalysis?.result.isRunning ?? true;
         (string label, Action action) backToBase = (LSs.RangeAnalysisBackToNominal, model.ShowNominal);
 
-        if (designView) {
-            BuildRangeAnalysisBanner(gui, SchemeColor.Primary, SchemeColor.PrimaryText, updating, LSs.RangeAnalysisShowingDesignValues,
-                LSs.RangeAnalysisDesignValuesHint, null, backToBase);
-        }
-
         if (shown != null) {
             // While the analysis runs again after an edit, the scenario keeps the imbalances of the previous analysis.
             if (witness?.SameState(shown) ?? shown.imbalances.Count > 0) {
@@ -2380,17 +2375,43 @@ goodsHaveNoProduction:;
     private static readonly Padding BannerButtonPadding = new(0.5f, 0.1f);
 
     /// <summary>
-    /// Builds the banner of the range analysis: one row with a text on the left (wrapped if needed, with its details in a tooltip), and the
-    /// buttons side by side and a help icon on the right. The buttons are low, so the row is about one line of text high.
+    /// Builds the banner of the range analysis: one row with the full-load speed and a text on the left (wrapped if needed, with its
+    /// details in a tooltip), and the buttons side by side and a help icon on the right. The buttons are low, so the row is about one line of
+    /// text high. In the design view a blue label above the row says so, and a button shows the nominal values again.
     /// </summary>
     /// <param name="rowText">The text of the banner.</param>
     /// <param name="details">The tooltip of the text, or <see langword="null"/>.</param>
     /// <param name="help">The tooltip of the help icon at the right end, or <see langword="null"/> for no icon.</param>
     /// <param name="buttons">The buttons, from left to right: their labels and actions.</param>
-    private static void BuildRangeAnalysisBanner(ImGui gui, SchemeColor background, SchemeColor text, bool updating, string rowText, string? details,
+    private void BuildRangeAnalysisBanner(ImGui gui, SchemeColor background, SchemeColor text, bool updating, string rowText, string? details,
         string? help, params (string label, Action action)[] buttons) {
 
+        bool design = designView;
+
+        if (design) {
+            buttons = [.. buttons, (LSs.RangeAnalysisShowNominalValues, model.ShowNominalValues)];
+        }
+
+        if (updating) {
+            rowText += " " + LSs.RangeAnalysisUpdating;
+        }
+
+        // Next to buttons, the texts and the field start at the height of the text of the buttons.
+        float offset = buttons.Length > 0 ? BannerButtonPadding.top : 0f;
+
         using (gui.EnterGroup(new Padding(0.5f, 0.2f), RectAllocator.LeftAlign, text)) {
+            if (design) {
+                using (gui.EnterGroup(new Padding(0.3f, 0.1f), RectAllocator.LeftAlign, SchemeColor.PrimaryText)) {
+                    gui.BuildText(LSs.RangeAnalysisShowingDesignValues, TextBlockDisplayStyle.WrappedText);
+                }
+
+                _ = gui.BuildButton(gui.lastRect, SchemeColor.None, SchemeColor.None).WithTooltip(gui, LSs.RangeAnalysisDesignValuesHint);
+
+                if (gui.isBuilding) {
+                    gui.DrawRectangle(gui.lastRect, SchemeColor.Primary);
+                }
+            }
+
             using (gui.EnterRow(allocator: RectAllocator.RightRow)) {
                 if (help != null) {
                     gui.BuildIcon(Icon.Help, 1.25f, text);
@@ -2405,21 +2426,29 @@ goodsHaveNoProduction:;
 
                 gui.allocator = RectAllocator.RemainingRow;
 
-                if (updating) {
-                    rowText += " " + LSs.RangeAnalysisUpdating;
-                }
+                using (gui.EnterRow(allocator: RectAllocator.LeftRow)) {
+                    using (gui.EnterGroup(new Padding(0f, 0f, offset, 0f), RectAllocator.LeftRow)) {
+                        BuildFullLoadSpeed(gui);
+                    }
 
-                // Next to buttons the text starts at the height of their text.
-                gui.BuildText(rowText, TextBlockDisplayStyle.WrappedText, topOffset: buttons.Length > 0 ? BannerButtonPadding.top : 0f);
-
-                if (details != null) {
-                    _ = gui.BuildButton(gui.lastRect, SchemeColor.None, SchemeColor.None).WithTooltip(gui, details);
+                    gui.AllocateSpacing(1f);
+                    gui.allocator = RectAllocator.RemainingRow;
+                    BuildBannerText(gui, rowText, details, offset);
                 }
             }
         }
 
         if (gui.isBuilding) {
             gui.DrawRectangle(gui.lastRect, background);
+        }
+    }
+
+    /// <summary>Builds the text of the banner, wrapped if needed, with its details in a tooltip.</summary>
+    private static void BuildBannerText(ImGui gui, string text, string? details, float topOffset) {
+        gui.BuildText(text, TextBlockDisplayStyle.WrappedText, topOffset: topOffset);
+
+        if (details != null) {
+            _ = gui.BuildButton(gui.lastRect, SchemeColor.None, SchemeColor.None).WithTooltip(gui, details);
         }
     }
 
@@ -2527,10 +2556,11 @@ goodsHaveNoProduction:;
         });
 
     /// <summary>
-    /// Builds the full-load speed of the sheet, to the right of the header of the desired products, with its explanation and the
-    /// actual full-load speed of the sized sheet in the tooltip.
+    /// Builds the full-load speed of the sheet at the left of the bottom row of the banner, so that it is always in view, with its
+    /// explanation and the actual full-load speed of the sized sheet in the tooltip, and the link to the design values.
     /// </summary>
-    private void BuildFullLoadSpeed(ImGui gui, ProductionTable table) {
+    private void BuildFullLoadSpeed(ImGui gui) {
+        ProductionTable table = model;
         gui.BuildText(LSs.RangeAnalysisFullLoadSpeed);
         string tooltip = LSs.RangeAnalysisFullLoadSpeedHint;
 
@@ -2553,8 +2583,8 @@ goodsHaveNoProduction:;
         }
 
         // The design values differ from the nominal values with several chests or below 100%. The banner of the design view explains
-        // them.
-        if (!designView && rangeSizing is { hasDesignValues: true } && gui.BuildLink(LSs.RangeAnalysisShowDesignValues)) {
+        // them. Only in the base scenario: in another scenario the link would also switch the sheet back to the base scenario, which is not clear.
+        if (model.scenario == null && !designView && rangeSizing is { hasDesignValues: true } && gui.BuildLink(LSs.RangeAnalysisShowDesignValues)) {
             table.ShowDesignValues();
         }
     }
@@ -2594,15 +2624,7 @@ goodsHaveNoProduction:;
         gui.spacing = 1f;
         Padding pad = new Padding(1f, 0.2f);
         using (gui.EnterGroup(pad)) {
-            if (isRoot && table.rangeAnalysisEnabled) {
-                using (gui.EnterRow()) {
-                    gui.BuildText(LSs.ProductionTableDesiredProducts);
-                    BuildFullLoadSpeed(gui, table);
-                }
-            }
-            else {
-                gui.BuildText(LSs.ProductionTableDesiredProducts);
-            }
+            gui.BuildText(LSs.ProductionTableDesiredProducts);
 
             using var grid = gui.EnterInlineGrid(3f, 1f, elementsPerRow);
             foreach (var link in table.links.ToList()) {
