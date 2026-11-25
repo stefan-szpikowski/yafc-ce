@@ -1437,7 +1437,7 @@ goodsHaveNoProduction:;
         }
 
         if (element.owner == model && model.rangeAnalysisEnabled && element.amount > 0) {
-            DrawChest(gui, element, iconColor, tooltipOptions);
+            DrawChest(gui, element, ChestColor(element), tooltipOptions);
 
             return;
         }
@@ -1458,6 +1458,26 @@ goodsHaveNoProduction:;
     }
 
     /// <summary>
+    /// Returns the color of a chest in the range analysis mode. The flags of a link compare its production with the amount of the nominal state,
+    /// and a "≥" row whose production equals its amount can still be flagged (a degenerate basis), so the color compares the production with
+    /// the amount of the shown state instead: red for an imbalance of the banner or a shortage, magenta for an overproduction of a "≥" chest.
+    /// </summary>
+    private SchemeColor ChestColor(ProductionLink element) {
+        if (!element.flags.HasFlags(ProductionLink.Flags.LinkNotMatched)) {
+            return SchemeColor.Primary;
+        }
+
+        float shown = model.ShownAmount(element);
+        float tolerance = 1e-6f * MathF.Max(1, element.amount);
+
+        if (element.notMatchedFlow != 0 || element.linkFlow < shown - tolerance) {
+            return SchemeColor.Error;
+        }
+
+        return element.linkFlow > shown + tolerance && CheckPossibleOverproducing(element) ? SchemeColor.Magenta : SchemeColor.Primary;
+    }
+
+    /// <summary>
     /// Draws a desired product of the root table in the range analysis mode: an output chest with the range "min–max". In a chest
     /// scenario, a full chest shows its minimum in grey, and the chest at its maximum is green. The tooltip tells the full-load
     /// amount, the actual full-load speed of the sized sheet, and a surplus that the chest takes.
@@ -1466,7 +1486,7 @@ goodsHaveNoProduction:;
         UnitOfMeasure unit = element.goods.target.flowUnitOfMeasure;
         string text = DataUtils.FormatAmountRange(element.rangeMin, element.amount, unit);
         // A full chest or the chest at its maximum is colored, unless its link is unbalanced: then the red of the deadlock is more important.
-        bool unbalanced = element.flags.HasFlags(ProductionLink.Flags.LinkNotMatched);
+        bool unbalanced = iconColor == SchemeColor.Error;
         List<string> notes = [];
 
         if (model.scenario?.IsFull(element) == true) {
