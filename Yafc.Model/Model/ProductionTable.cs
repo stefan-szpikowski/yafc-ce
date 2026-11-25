@@ -89,6 +89,38 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
 
     private readonly List<ChestScenario> history = [];
 
+    /// <summary>
+    /// Gets whether the sheet shows the base scenario with the design values of the range analysis as its main numbers, instead of
+    /// the nominal values. It is kept while the sheet shows another scenario, so going back to the base scenario returns to the same view. Only the
+    /// root table uses it. Like a <see cref="scenario"/>, it is not saved and not recorded in the undo history.
+    /// </summary>
+    [SkipSerialization] public bool showDesignValues { get; private set; }
+
+    /// <summary>
+    /// Shows the base scenario with its design values instead of its nominal values or a scenario.
+    /// </summary>
+    public void ShowDesignValues() {
+        showDesignValues = true;
+
+        if (scenario != null) {
+            scenario = null;
+            (owner as ProjectPage)?.SetToRecalculate();
+        }
+        else {
+            (owner as ProjectPage)?.ContentChanged(true);
+        }
+    }
+
+    /// <summary>
+    /// Shows the base scenario with its nominal values instead of the design values.
+    /// </summary>
+    public void ShowNominalValues() {
+        if (showDesignValues) {
+            showDesignValues = false;
+            (owner as ProjectPage)?.ContentChanged(true);
+        }
+    }
+
     /// <summary>How many viewed scenarios <see cref="scenarioHistory"/> keeps.</summary>
     private const int ScenarioHistoryLength = 10;
 
@@ -109,6 +141,7 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
     /// <summary>
     /// Shows the nominal state (all chests requesting) instead of the <see cref="scenario"/>.
     /// </summary>
+    /// <remarks>The base scenario is shown with the values that it showed last: nominal or design values (<see cref="showDesignValues"/>).</remarks>
     public void ShowNominal() {
         if (scenario != null) {
             scenario = null;
@@ -670,6 +703,7 @@ match:
 
         if (!rangeAnalysisEnabled) {
             scenario = null;
+            showDesignValues = false;
             history.Clear();
         }
         else {

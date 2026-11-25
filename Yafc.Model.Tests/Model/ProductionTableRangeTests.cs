@@ -552,6 +552,33 @@ public class ProductionTableRangeTests {
         Assert.Equal(1f, sheet.table.ShownAmount(sheet.a));
         Assert.Equal(1, makeA.recipesPerSecond, 4);
 
+        // The design value of make-a: a alone at its maximum.
+        Assert.True(result.sizing.hasDesignValues);
+        Assert.True(result.sizing.designComplete);
+        Assert.Equal(1, maximum.design!.Value, 4);
+
+        // "Show at maximum" in the menu of a chest gives the same state.
+        sheet.table.ShowNominal();
+        sheet.table.ShowChestAlone(sheet.a);
+        Assert.True(scenario.SameState(sheet.table.scenario));
+        Assert.Equal(1f, sheet.table.ShownAmount(sheet.a));
+
+        // The design view shows the base scenario. A scenario replaces it, and going back to the base scenario returns to the design view, until
+        // the player chooses the nominal values.
+        sheet.table.ShowDesignValues();
+        Assert.True(sheet.table.showDesignValues);
+        Assert.Null(sheet.table.scenario);
+        Assert.Equal(0.5f, sheet.table.ShownAmount(sheet.a)); // The solve of the design view is the nominal plan.
+        sheet.table.ShowScenario(scenario);
+        Assert.Same(scenario, sheet.table.scenario);
+        sheet.table.ShowNominal();
+        Assert.Null(sheet.table.scenario);
+        Assert.True(sheet.table.showDesignValues);
+        sheet.table.ShowNominalValues();
+        Assert.False(sheet.table.showDesignValues);
+        sheet.table.ShowScenario(scenario);
+        _ = await sheet.table.Solve(sheet.page);
+
         // A new full-load speed keeps the scenario view, like an edited chest: a stays at its maximum.
         sheet.table.fullLoadSpeed = 0.25f;
         _ = await SolveAndAnalyse(sheet);

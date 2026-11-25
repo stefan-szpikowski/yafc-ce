@@ -138,6 +138,29 @@ public class SizingSearchTests {
         Assert.InRange(share!.Value, (1d / 3) - 1e-9, (1d / 3) + Threshold + 1e-9);
     }
 
+    /// <summary>
+    /// Chests A and B (Max 1/s) are made from X. With a full-load speed of 50%, X is needed for both chests at 0.5/s or for one chest alone at
+    /// 1/s while the other is full: 1 X/s, not the 1.5 X/s of "one chest at 1/s, the other at 0.5/s".
+    /// </summary>
+    [Fact]
+    public void SharedIntermediate_IsSizedForTheLargerOfFullLoadAndOneChestAlone() {
+        RangeModelBuilder builder = new();
+        int a = builder.Chest(0, 1, fullLoad: 0.5);
+        int b = builder.Chest(0, 1, fullLoad: 0.5);
+        int x = builder.Row();
+        builder.Column((x, 1));
+        builder.Column((x, -1), (a, 1));
+        builder.Column((x, -1), (b, 1));
+        RangeModel model = builder.Build(Threshold);
+
+        RangeSizing sizing = Search(model);
+
+        Assert.Equal(1, MaximumOf(sizing, 0).value, 6);
+        Assert.Equal(1, MaximumOf(sizing, 0).design!.Value, 6);
+        Assert.Equal(1, MaximumOf(sizing, 1).value, 6);
+        Assert.Equal(1, MaximumOf(sizing, 1).design!.Value, 6);
+    }
+
     [Fact]
     public void ExactAmounts_AreUsedWhenTheyAreBalanced() {
         // Recipe 0 makes B and A together (cost 1), recipe 1 makes B alone (cost 5), recipe 2 makes A alone (cost 1). With A at 0.5/s and B at
@@ -232,6 +255,118 @@ public class SizingSearchTests {
         }
 
         Assert.True(compared >= 2, $"Only {compared} models compared.");
+    }
+
+    /// <summary>
+    /// The design values are max(base, maxᵢ min(cleanᵢ, aloneᵢ)): the base scenario, and each chest alone at its maximum, limited by
+    /// the plan with all chests at their maximum without the shares of the other chests. Without the shares, the chests alone are used. They lie
+    /// between the nominal values and the worst cases, and they are exact once these states are sized.
+    /// </summary>
+    [Theory]
+    [InlineData(21, true)]
+    [InlineData(22, true)]
+    [InlineData(23, false)]
+    public void DesignValues_FollowTheSharesOfTheChests(int seed, bool fullLoad) {
+        Random random = new(seed);
+        int compared = 0, withShares = 0;
+
+        for (int sheet = 0; sheet < 20; sheet++) {
+            RangeModel random1 = RangeModelBuilder.Random(random, Threshold, general: sheet % 2 == 1, fullLoad);
+            RangeModel model = RangeModelBuilder.WithCosts(random1, [.. random1.columnNames.Select(_ => 0.5 + random.NextDouble())]);
+            RangeSizing sizing = Search(model);
+            using StateEvaluator evaluator = new(model);
+            int n = model.chests.Length;
+
+            double[] Solve(double[] amounts, double[] limits)
+                => evaluator.Evaluate(amounts, limits) is { status: StateClass.Balanced, recipesPerSecond: double[] solution } ? solution : null;
+
+            double[] SolveState(ChestState state) => Solve(model.ChestAmounts(state), model.ChestLimits(state));
+
+            double[] nominal = SolveState(model.Normalise(ChestState.AllRequesting(n)));
+            double[][] alone = [.. Enumerable.Range(0, n).Select(i => SolveState(model.Normalise(ChestState.AllFull(n).WithAtMax(i))))];
+            double[] maxAmounts = [.. model.chests.Select(c => c.max)];
+            double[] plan = Solve(maxAmounts, null);
+            double[][] shares = new double[n][];
+
+            for (int i = 0; i < n && plan != null; i++) {
+                double[] perturbed = (double[])maxAmounts.Clone();
+                perturbed[i] -= 0.01 * model.chests[i].delta;
+                shares[i] = Solve(perturbed, null) is double[] lower ? [.. plan.Zip(lower, (p, l) => (p - l) / 0.01)] : null;
+            }
+
+            bool fromShares = plan != null && shares.All(share => share != null);
+            bool complete = nominal != null && alone.All(solution => solution != null);
+            Assert.Equal(n > 1 || model.chests.Any(c => c.hasExcess), sizing.hasDesignValues);
+            Assert.Equal(complete, sizing.designComplete);
+            Assert.Equal(fromShares, sizing.designFromShares);
+
+            if (!complete) {
+                continue;
+            }
+
+            compared++;
+            withShares += fromShares ? 1 : 0;
+
+            for (int column = 0; column < model.columnCount; column++) {
+                double expected = nominal[column];
+
+                for (int i = 0; i < n; i++) {
+                    double clean = fromShares ? plan[column] - Enumerable.Range(0, n).Where(j => j != i).Sum(j => shares[j][column]) : double.PositiveInfinity;
+                    expected = Math.Max(expected, Math.Min(clean, alone[i][column]));
+                }
+
+                RangeMaximum maximum = sizing.ColumnMaximum(column)!.Value;
+                Assert.Equal(expected, maximum.design!.Value, 4);
+                Assert.True(maximum.design >= nominal[column] - 1e-6, $"design below nominal in column {column}");
+                Assert.True(maximum.design <= maximum.value + 1e-9, $"design above the worst case in column {column}");
+            }
+        }
+
+        Assert.True(compared >= 3, $"Only {compared} models compared.");
+        Assert.True(withShares >= 2, $"Only {withShares} models with shares.");
+    }
+
+    /// <summary>
+    /// Recipe A makes A and one W, recipe B makes B from two W, recipe W makes W, and recipe V voids W at a high cost. With all chests at their
+    /// maximum, A's W goes into B and recipe W makes the rest. Chest A alone needs the void, which comes only from chest B being full: a worst case,
+    /// not a design value. Chest B alone needs all its W from recipe W: its share of the plan says so too, so that is a design value, also at a
+    /// full-load speed of 100%.
+    /// </summary>
+    [Theory]
+    [InlineData(0.5)]
+    [InlineData(1)]
+    public void DesignValues_LeaveOutWhatTheOtherChestsBeingFullCauses(double fullLoad) {
+        RangeModelBuilder builder = new();
+        int a = builder.Chest(0, 1, fullLoad: fullLoad);
+        int b = builder.Chest(0, 1, fullLoad: fullLoad);
+        int w = builder.Row();
+        builder.Column((a, 1), (w, 1));
+        builder.Column((w, -2), (b, 1));
+        builder.Column((w, 1));
+        builder.Column((w, -1));
+        RangeModel model = RangeModelBuilder.WithCosts(builder.Build(Threshold), [1, 1, 1, 10]);
+
+        RangeSizing sizing = Search(model);
+
+        Assert.True(sizing.hasDesignValues);
+        Assert.True(sizing.designComplete);
+        Assert.True(sizing.designFromShares);
+        Assert.Equal(1, MaximumOf(sizing, 3).value, 6);
+        Assert.Equal(0, MaximumOf(sizing, 3).design!.Value, 6);
+        Assert.Equal(2, MaximumOf(sizing, 2).value, 6);
+        Assert.Equal(2, MaximumOf(sizing, 2).design!.Value, 6);
+        Assert.Equal(1, MaximumOf(sizing, 0).design!.Value, 6);
+    }
+
+    [Fact]
+    public void DesignValues_UseTheChestsAlone_WhenTheSharesAreUnknown() {
+        // With chest B a little below its maximum, nothing consumes the rest of W, so the shares cannot be computed; chest A alone deadlocks.
+        RangeSizing sizing = Search(WasteConsumer());
+
+        Assert.True(sizing.hasDesignValues);
+        Assert.False(sizing.designFromShares);
+        Assert.False(sizing.designComplete);
+        Assert.Equal(1, MaximumOf(sizing, 2).design!.Value, 6); // B-alt makes B while chest B is alone.
     }
 
     [Fact]

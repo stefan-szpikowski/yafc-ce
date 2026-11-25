@@ -16,7 +16,8 @@ namespace Yafc.Model;
 /// <list type="number">
 /// <item>The nominal state (all chests requesting their full-load amounts), solved cold like the normal solve, then the states that the player
 /// viewed (the shown scenario first), so the first published maxima already cover them.</item>
-/// <item>Each chest alone at its maximum, with all other chests full.</item>
+/// <item>The states of the design values: each chest alone at its maximum (all other chests full), and the shares of the chests in
+/// the plan with all chests at their maximum.</item>
 /// <item>The simple states: every state that differs from "all requesting" or from "all full" in at most two chests that switch between full
 /// and requesting.</item>
 /// <item>The Jacobian-guided search: at the state that produced the maximum of a column, each chest is moved a little within its range, which
@@ -80,11 +81,11 @@ internal sealed class SizingSearch : IDisposable {
         progress?.Invoke(new RangeSizing(model, accumulator, isFinished: false));
         sinceProgress.Restart();
 
-        for (int i = 0; i < n; i++) {
-            if (model.chests[i].hasExcess) {
-                _ = Evaluate(ChestState.AllFull(n).WithAtMax(i));
-            }
+        foreach (ChestState state in accumulator.designStates) {
+            _ = Evaluate(state);
         }
+
+        ComputeShares();
 
         foreach (ChestState start in new[] { ChestState.AllRequesting(n), ChestState.AllFull(n) }) {
             EvaluateChanges(start, 2, 0);
@@ -113,6 +114,37 @@ internal sealed class SizingSearch : IDisposable {
         for (int chest = first; chest < state.count; chest++) {
             EvaluateChanges(state.With(chest, !state.IsRequesting(chest)), changesLeft - 1, chest + 1);
         }
+    }
+
+    /// <summary>
+    /// Computes the share of each chest in the plan with all chests at their maximum: Δ times the derivative of the plan with respect
+    /// to the chest's amount, from a point 1% of its range below its maximum. Records that the shares are unknown if a point is not balanced.
+    /// </summary>
+    private void ComputeShares() {
+        token.ThrowIfCancellationRequested();
+        double[] amounts = [.. model.chests.Select(chest => chest.max)];
+
+        if (evaluator.Evaluate(amounts, null) is not { status: StateClass.Balanced, recipesPerSecond: double[] plan }) {
+            accumulator.RecordShares(null, null);
+
+            return;
+        }
+
+        double[][] shares = new double[model.chests.Length][];
+
+        for (int i = 0; i < shares.Length; i++) {
+            RangeChest chest = model.chests[i];
+
+            if (Derivative(amounts, null, plan, i, -0.01 * chest.delta) is not double[] derivative) {
+                accumulator.RecordShares(null, null);
+
+                return;
+            }
+
+            shares[i] = [.. derivative.Select(value => value * chest.delta)];
+        }
+
+        accumulator.RecordShares(plan, shares);
     }
 
     private void RunJacobianSearch() {
