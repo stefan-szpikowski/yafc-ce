@@ -149,10 +149,90 @@ internal sealed class StageB : IDisposable {
             }
 
             exactFirstFallbacks++;
+
+            if (minimiseSurplus) {
+                return SolveWithSmallestSurplus(amounts, out status);
+            }
+
+            if (surplusPenalty is double factor) {
+                if (penalisedLp == null) {
+                    // cost + P · (production into the equality chest rows): the surplus costs P per unit, the amount itself is a constant.
+                    double penalty = factor * (1 + model.columnCosts.Max(Math.Abs));
+                    HashSet<int> chestRows = [.. model.chests.Where(c => c.kind == RowKind.Equal).Select(c => c.row)];
+                    double[] costs = [.. model.columnCosts];
+
+                    for (int column = 0; column < costs.Length; column++) {
+                        foreach (var (row, amount) in model.columnEntries[column]) {
+                            if (chestRows.Contains(row)) {
+                                costs[column] += penalty * amount;
+                            }
+                        }
+                    }
+
+                    penalisedLp = new StateLp(model, withCosts: true, yafcParameters: true, costs);
+                }
+
+                penalisedLp.SetChestAmounts(amounts, upper);
+                return penalisedLp.Solve(out status);
+            }
         }
 
         lp.SetChestAmounts(amounts, upper);
         return lp.Solve(out status);
+    }
+
+    /// <summary>
+    /// Round 10: with <see cref="exactFirst"/>, the states and points that need the ranges are sized by the cheapest plan among those with the
+    /// smallest imbalance (Φ of the ranged phase-1 LP) and then the smallest total surplus into the chests.
+    /// </summary>
+    public bool minimiseSurplus { get; init; }
+
+    /// <summary>Round 10: states and points sized with the smallest surplus, and those where that failed and the cheapest ranged plan was used.</summary>
+    public int surplusMinimised { get; private set; }
+    public int surplusFallbacks { get; private set; }
+    public TimeSpan surplusTime { get; private set; }
+
+    private SurplusLp? surplusLp;
+    private StateLp? penalisedLp;
+
+    /// <summary>
+    /// Round 10: with <see cref="exactFirst"/>, the states and points that need the ranges are solved by one LP whose cost adds this factor ×
+    /// (1 + the largest cost) per unit of production into the chest rows, so the surplus is avoided unless it is needed.
+    /// </summary>
+    public double? surplusPenalty { get; init; }
+
+    private double[]? SolveWithSmallestSurplus(double[] amounts, out Solver.ResultStatus status) {
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+
+        try {
+            strict!.SetChestAmounts(amounts, upper);
+            double phi = strict.Solve(out _);
+
+            if (!(phi <= StageA.threshold)) {
+                status = Solver.ResultStatus.INFEASIBLE; // A deadlock (or a failed LP): Evaluate checks it again.
+                return null;
+            }
+
+            surplusLp ??= new SurplusLp(model);
+            surplusLp.SetChestAmounts(amounts, upper!);
+            double imbalance = (Math.Max(phi, 0) * (1 + 1e-6)) + 1e-12;
+            double smallest = surplusLp.MinimumSurplus(imbalance);
+
+            if (!double.IsNaN(smallest) && surplusLp.Cheapest(imbalance, (smallest * (1 + 1e-6)) + 1e-9) is double[] result
+                && Residual(result, amounts) <= StageA.threshold) {
+
+                surplusMinimised++;
+                status = Solver.ResultStatus.OPTIMAL;
+                return result;
+            }
+
+            surplusFallbacks++;
+            lp.SetChestAmounts(amounts, upper);
+            return lp.Solve(out status);
+        }
+        finally {
+            surplusTime += System.Diagnostics.Stopwatch.GetElapsedTime(start);
+        }
     }
 
     /// <summary>Round 9: states whose solution put more than the state's amount into a chest (above the solver tolerance).</summary>
@@ -705,6 +785,8 @@ internal sealed class StageB : IDisposable {
     public void Dispose() {
         lp.Dispose();
         exactChests?.Dispose();
+        surplusLp?.Dispose();
+        penalisedLp?.Dispose();
         strictExactChests?.Dispose();
         strict?.Dispose();
         slack?.Dispose();

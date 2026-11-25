@@ -24,6 +24,11 @@ internal static class Analysis {
             return;
         }
 
+        if (settings.only == "guarantee-milp") {
+            GuaranteeMilp.Run(model, settings, report);
+            return;
+        }
+
         if (settings.only == "chests") {
             Guarantee.ListChests(model, report);
             return;

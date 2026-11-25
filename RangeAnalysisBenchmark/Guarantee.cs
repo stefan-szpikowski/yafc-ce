@@ -20,7 +20,8 @@ internal static class Guarantee {
     public static void Run(BenchModel model, BenchmarkSettings settings, Report report) {
         report.Line("### Round 8: guarantee g and maximum M per chest (each chest at 0 or g, at most one at M)");
         report.Line(settings.chestRanges
-            ? (settings.exactFirst ? "Exact amounts first. " : "") + "Round 9 variant: a requesting chest takes any amount from its state's amount up to Max; a full chest exactly Min."
+            ? (settings.exactFirst ? "Exact amounts first. " : "") + (settings.minimiseSurplus ? "Smallest surplus. " : "")
+                + (settings.surplusPenalty is double f ? $"Surplus penalty {f} × (1 + largest cost). " : "") + "Round 9 variant: a requesting chest takes any amount from its state's amount up to Max; a full chest exactly Min."
             : "Exact chest amounts.");
 
         double[] weights = [.. model.rowTypes.Select(t => t switch {
@@ -79,6 +80,8 @@ internal static class Guarantee {
                 maxRequesting = 1,
                 limitedChests = excess,
                 exactFirst = settings.exactFirst,
+                minimiseSurplus = settings.minimiseSurplus,
+                surplusPenalty = settings.surplusPenalty,
                 chestUpperBounds = settings.chestRanges ? state => UpperBounds(augmented, weighted, state, excessOf, baseOf) : null,
             };
             Stopwatch time = Stopwatch.StartNew();
@@ -110,7 +113,8 @@ internal static class Guarantee {
 
             Glop.extraParameters = "";
             rows.Add((name, alpha, $"| {search.cornerCount} (+{search.perturbationSolves} perturbations), skipped {search.skippedStates}, "
-                + $"deadlocks {search.deadlockCount}, overproducing {search.overproducingStates}, exact failed {search.exactFirstFallbacks} | {time.Elapsed.TotalSeconds:F1} s | {worst:F1} | {nominalText} | {{0}} "
+                + $"deadlocks {search.deadlockCount}, overproducing {search.overproducingStates}, exact failed {search.exactFirstFallbacks}, "
+                + $"smallest surplus {search.surplusMinimised} ({search.surplusTime.TotalSeconds:F1} s), its fallbacks {search.surplusFallbacks} | {time.Elapsed.TotalSeconds:F1} s | {worst:F1} | {nominalText} | {{0}} "
                 + $"| {lambdaAll:F3} ({guaranteedShare:F3}) | {minShare:F3} |"));
         }
 

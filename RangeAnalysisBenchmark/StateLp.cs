@@ -41,7 +41,8 @@ internal sealed class StateLp : IDisposable {
 
     /// <param name="yafcParameters">Use the relaxed parameters of <see cref="DataUtils.CreateSolver"/>, like the normal solve. Otherwise use
     /// GLOP's default (strict) tolerances.</param>
-    public StateLp(BenchModel model, bool withCosts, bool yafcParameters) {
+    /// <param name="costs">Round 10: costs that replace <see cref="BenchModel.columnCosts"/> (with <paramref name="withCosts"/>).</param>
+    public StateLp(BenchModel model, bool withCosts, bool yafcParameters, double[]? costs = null) {
         this.model = model;
         solver = Glop.Create(yafcParameters);
         vars = new Variable[model.columnCount];
@@ -57,7 +58,7 @@ internal sealed class StateLp : IDisposable {
             }
 
             if (withCosts) {
-                objective.SetCoefficient(vars[i], model.columnCosts[i]);
+                objective.SetCoefficient(vars[i], (costs ?? model.columnCosts)[i]);
             }
         }
 
@@ -302,6 +303,126 @@ internal sealed class Phase1Lp : IDisposable {
         }
 
         return result;
+    }
+
+    public void Dispose() => solver.Dispose();
+}
+
+/// <summary>
+/// Round 10: the normal Yafc problem where each equality chest row may take a surplus t ≥ 0 up to its largest amount, and the other constrained
+/// rows may be unbalanced (weighted slacks). Two budgets: the weighted imbalance and the total surplus. The objective is either the total
+/// surplus or the cost, so two solves give the cheapest plan among those with the smallest surplus.
+/// </summary>
+internal sealed class SurplusLp : IDisposable {
+    private readonly BenchModel model;
+    private readonly Solver solver;
+    private readonly Variable[] vars;
+    private readonly Constraint[] constraints;
+    private readonly Variable?[] surplus;
+    private readonly Constraint imbalanceBudget;
+    private readonly Constraint surplusBudget;
+
+    public int solveCount { get; private set; }
+    public TimeSpan solveTime { get; private set; }
+
+    public SurplusLp(BenchModel model, bool yafcParameters = true) {
+        this.model = model;
+        solver = Glop.Create(yafcParameters);
+        vars = new Variable[model.columnCount];
+
+        for (int i = 0; i < vars.Length; i++) {
+            vars[i] = solver.MakeNumVar(0, double.PositiveInfinity, model.columnNames[i]);
+
+            if (model.fixedRecipesPerSecond[i] is double fixedRps) {
+                vars[i].SetBounds(fixedRps, fixedRps);
+            }
+        }
+
+        constraints = new Constraint[model.rowCount];
+        imbalanceBudget = solver.MakeConstraint(0, 0, "imbalance");
+        surplusBudget = solver.MakeConstraint(0, double.PositiveInfinity, "surplus");
+
+        for (int i = 0; i < constraints.Length; i++) {
+            constraints[i] = solver.MakeConstraint(model.rowMin[i], model.rowMax[i], model.rowNames[i]);
+
+            if (model.rowKinds[i] != RowKind.Free) {
+                Variable positive = solver.MakeNumVar(0, double.PositiveInfinity, "s+" + i);
+                Variable negative = solver.MakeNumVar(0, double.PositiveInfinity, "s-" + i);
+                constraints[i].SetCoefficient(positive, 1);
+                constraints[i].SetCoefficient(negative, -1);
+                imbalanceBudget.SetCoefficient(positive, model.rowScale[i]);
+                imbalanceBudget.SetCoefficient(negative, model.rowScale[i]);
+            }
+        }
+
+        surplus = new Variable?[model.chests.Length];
+
+        for (int i = 0; i < model.chests.Length; i++) {
+            if (model.chests[i].kind == RowKind.Equal) {
+                Variable t = solver.MakeNumVar(0, 0, "t" + i);
+                constraints[model.chests[i].row].SetCoefficient(t, -1);
+                surplusBudget.SetCoefficient(t, 1);
+                surplus[i] = t;
+            }
+        }
+
+        for (int column = 0; column < vars.Length; column++) {
+            foreach (var (row, amount) in model.columnEntries[column]) {
+                constraints[row].SetCoefficient(vars[column], amount);
+            }
+        }
+    }
+
+    public void SetChestAmounts(double[] amounts, double[] upper) {
+        for (int i = 0; i < amounts.Length; i++) {
+            Chest chest = model.chests[i];
+            var (min, max) = BenchModel.Bounds(chest.kind, amounts[i]);
+            constraints[chest.row].SetBounds(min, max);
+            surplus[i]?.SetBounds(0, Math.Max(0, upper[i] - amounts[i]));
+        }
+    }
+
+    /// <summary>The smallest total surplus with the weighted imbalance at most <paramref name="maximumImbalance"/>, or NaN.</summary>
+    public double MinimumSurplus(double maximumImbalance) {
+        Objective objective = solver.Objective();
+        objective.Clear();
+        objective.SetMinimization();
+
+        foreach (Variable? t in surplus) {
+            if (t != null) {
+                objective.SetCoefficient(t, 1);
+            }
+        }
+
+        imbalanceBudget.SetBounds(0, maximumImbalance);
+        surplusBudget.SetBounds(0, double.PositiveInfinity);
+        var status = Solve();
+
+        return status == Solver.ResultStatus.OPTIMAL ? objective.Value() : double.NaN;
+    }
+
+    /// <summary>The cheapest plan with both budgets, or <see langword="null"/>.</summary>
+    public double[]? Cheapest(double maximumImbalance, double maximumSurplus) {
+        Objective objective = solver.Objective();
+        objective.Clear();
+        objective.SetMinimization();
+
+        for (int i = 0; i < vars.Length; i++) {
+            objective.SetCoefficient(vars[i], model.columnCosts[i]);
+        }
+
+        imbalanceBudget.SetBounds(0, maximumImbalance);
+        surplusBudget.SetBounds(0, maximumSurplus);
+
+        return Solve() is Solver.ResultStatus.OPTIMAL or Solver.ResultStatus.FEASIBLE ? [.. vars.Select(v => v.SolutionValue())] : null;
+    }
+
+    private Solver.ResultStatus Solve() {
+        long start = System.Diagnostics.Stopwatch.GetTimestamp();
+        var status = solver.Solve();
+        solveTime += System.Diagnostics.Stopwatch.GetElapsedTime(start);
+        solveCount++;
+        return status;
     }
 
     public void Dispose() => solver.Dispose();

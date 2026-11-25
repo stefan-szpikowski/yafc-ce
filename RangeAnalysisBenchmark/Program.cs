@@ -52,7 +52,10 @@ public static class Program {
             alphas = options.TryGetValue("alpha", out string? alphas)
                 ? [.. alphas.Split(',').Select(c => double.Parse(c, CultureInfo.InvariantCulture))] : null,
             chestRanges = Number(options, "ranges", 0) != 0,
-            exactFirst = Number(options, "ranges", 0) == 2,
+            exactFirst = Number(options, "ranges", 0) >= 2,
+            minimiseSurplus = Number(options, "ranges", 0) == 3,
+            alwaysRequesting = options.GetValueOrDefault("always-requesting"),
+            surplusPenalty = options.TryGetValue("surplus-penalty", out string? factor) ? double.Parse(factor, CultureInfo.InvariantCulture) : null,
             guaranteeFile = options.TryGetValue("guarantee-file", out string? file) ? Path.GetFullPath(file) : null,
         };
 
@@ -146,4 +149,10 @@ internal sealed record BenchmarkSettings {
     public bool chestRanges { get; init; }
     /// <summary>Round 9 (<c>--ranges 2</c>): the ranges are used only when the exact amounts are not balanced.</summary>
     public bool exactFirst { get; init; }
+    /// <summary>Round 10 (<c>--ranges 3</c>): like 2, and the states that need the ranges get the smallest surplus.</summary>
+    public bool minimiseSurplus { get; init; }
+    /// <summary>Round 10 (<c>--always-requesting name</c>): the chests whose name starts with this never get full in the MILP.</summary>
+    public string? alwaysRequesting { get; init; }
+    /// <summary>Round 10 (<c>--ranges 2 --surplus-penalty f</c>): the states that need the ranges are solved with a penalty on the surplus.</summary>
+    public double? surplusPenalty { get; init; }
 }
