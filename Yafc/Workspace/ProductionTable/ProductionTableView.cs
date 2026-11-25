@@ -1250,6 +1250,24 @@ goodsHaveNoProduction:;
                     }
                 }
 
+                using (gui.EnterRowWithHelpIcon(LSs.RangeAnalysisChestFullLoadSpeedHint)) {
+                    gui.BuildText(LSs.RangeAnalysisFullLoadSpeed, topOffset: 0.5f);
+                    string own = link.fullLoadSpeed is float speed ? DataUtils.FormatAmount(speed, UnitOfMeasure.Percent) : "";
+                    string sheet = LSs.RangeAnalysisSheetValue.L(DataUtils.FormatAmount(model.fullLoadSpeed, UnitOfMeasure.Percent));
+
+                    // An empty field returns to the sheet's value.
+                    if (gui.BuildTextInput(own, out string newText, sheet, TextBoxDisplayStyle.DefaultTextInput, true)) {
+                        if (string.IsNullOrWhiteSpace(newText)) {
+                            link.RecordUndo().fullLoadSpeed = null;
+                        }
+                        else if (DataUtils.TryParseAmount(newText, out float newSpeed, UnitOfMeasure.Percent) && float.IsFinite(newSpeed)) {
+                            link.RecordUndo().fullLoadSpeed = Math.Clamp(newSpeed, 0, 1);
+                        }
+
+                        gui.Rebuild(); // Show the new value (formatted, or the sheet's value) at once, not after the next solve.
+                    }
+                }
+
                 // A chest with a fixed target (minimum = amount) is the same when full, so it has no scenarios of its own.
                 if (link.rangeMin < link.amount) {
                     bool full = model.scenario?.IsFull(link) == true;
@@ -1441,20 +1459,51 @@ goodsHaveNoProduction:;
 
     /// <summary>
     /// Draws a desired product of the root table in the range analysis mode: an output chest with the range "min–max". In a chest
-    /// scenario, a full chest shows its minimum in grey.
+    /// scenario, a full chest shows its minimum in grey, and the chest at its maximum is green. The tooltip tells the full-load
+    /// amount, the actual full-load speed of the sized sheet, and a surplus that the chest takes.
     /// </summary>
     private void DrawChest(ImGui gui, ProductionLink element, SchemeColor iconColor, ObjectTooltipOptions tooltipOptions) {
         UnitOfMeasure unit = element.goods.target.flowUnitOfMeasure;
         string text = DataUtils.FormatAmountRange(element.rangeMin, element.amount, unit);
+        // A full chest or the chest at its maximum is colored, unless its link is unbalanced: then the red of the deadlock is more important.
+        bool unbalanced = element.flags.HasFlags(ProductionLink.Flags.LinkNotMatched);
+        List<string> notes = [];
 
         if (model.scenario?.IsFull(element) == true) {
-            // A full chest is grey, unless its link is unbalanced: then the red of the deadlock is more important.
-            if (!element.flags.HasFlags(ProductionLink.Flags.LinkNotMatched)) {
-                iconColor = SchemeColor.Grey;
-            }
+            iconColor = unbalanced ? iconColor : SchemeColor.Grey;
+            notes.Add(LSs.RangeAnalysisFullChest.L(DataUtils.FormatAmount(element.rangeMin, unit), DataUtils.FormatAmount(element.amount, unit)));
+        }
+        else if (model.scenario?.IsAtMax(element) == true) {
+            iconColor = unbalanced ? iconColor : SchemeColor.Green;
+            notes.Add(LSs.RangeAnalysisChestAtMax.L(DataUtils.FormatAmount(element.amount, unit), DataUtils.FormatAmount(element.rangeFullLoad, unit)));
+        }
+        else if (element.rangeFullLoad < element.amount) {
+            notes.Add(LSs.RangeAnalysisFullLoadAmount.L(DataUtils.FormatAmount(element.rangeFullLoad, unit),
+                DataUtils.FormatAmount(element.rangeFullLoadSpeed, UnitOfMeasure.Percent)));
 
-            string full = LSs.RangeAnalysisFullChest.L(DataUtils.FormatAmount(element.rangeMin, unit), DataUtils.FormatAmount(element.amount, unit));
-            tooltipOptions.DrawBelowHeader += gui => gui.BuildText(full, TextBlockDisplayStyle.WrappedText);
+            if (rangeSizing?.ActualFullLoadSpeed(element) is double actual) {
+                float amount = element.rangeMin + ((float)actual * (element.amount - element.rangeMin));
+                notes.Add(LSs.RangeAnalysisActualFullLoadAmount.L(DataUtils.FormatAmount(amount, unit), DataUtils.FormatAmount((float)actual, UnitOfMeasure.Percent)));
+            }
+        }
+
+        if (element.chestSurplus > 0) {
+            notes.Add(LSs.RangeAnalysisChestSurplus.L(DataUtils.FormatAmount(model.ShownAmount(element) + element.chestSurplus, unit)));
+        }
+
+        if (notes.Count > 0) {
+            tooltipOptions.DrawBelowHeader += gui => {
+                foreach (string note in notes) {
+                    gui.BuildText(note, TextBlockDisplayStyle.WrappedText);
+                }
+
+                // A line separates the notes about the chest from the description of the item below them.
+                Rect line = gui.AllocateRect(0f, 0.1f, RectAlignment.MiddleFullRow);
+
+                if (gui.isBuilding) {
+                    gui.DrawRectangle(line, SchemeColor.BackgroundTextFaint);
+                }
+            };
         }
 
         switch (gui.BuildFactorioObjectWithEditableText(element.goods, text, out string newText, ButtonDisplayStyle.ProductionTableScaled(iconColor),
@@ -2080,7 +2129,7 @@ goodsHaveNoProduction:;
                     ChestsDetails(shown), null, backToBase);
             }
         }
-        else if (witness?.fullChests.Count == 0) {
+        else if (witness is { fullChests.Count: 0, chestAtMax: null }) {
             // The base scenario itself deadlocks.
             BuildRangeAnalysisBanner(gui, SchemeColor.Error, SchemeColor.ErrorText, updating, DeadlockText(witness), DeadlockDetails(witness),
                 LSs.RangeAnalysisConversionHint);
@@ -2107,12 +2156,26 @@ goodsHaveNoProduction:;
     /// Returns the short description of a deadlocked scenario for the banner. Its full chests and unbalanced links are in
     /// <see cref="DeadlockDetails"/>.
     /// </summary>
-    private static string DeadlockText(ChestScenario deadlock)
-        => deadlock.fullChests.Count == 0 ? LSs.RangeAnalysisDeadlockAllRequesting : LSs.RangeAnalysisDeadlockFullChests;
+    private static string DeadlockText(ChestScenario deadlock) => deadlock.chestAtMax != null ? LSs.RangeAnalysisDeadlockChestAtMax
+        : deadlock.fullChests.Count > 0 ? LSs.RangeAnalysisDeadlockFullChests : LSs.RangeAnalysisDeadlockAllRequesting;
 
-    /// <summary>Returns the full chests of a scenario, for the tooltip of the banner, or <see langword="null"/> if it has none.</summary>
-    private static string? ChestsDetails(ChestScenario scenario) => scenario.fullChests.Count == 0 ? null
-        : LSs.RangeAnalysisFullChestsHint.L(string.Join(LSs.ListSeparator, scenario.fullChests.Select(l => l.goods.target.locName)));
+    /// <summary>
+    /// Returns the full chests of a scenario and its chest at the maximum, for the tooltip of the banner, or <see langword="null"/> if it has
+    /// neither.
+    /// </summary>
+    private static string? ChestsDetails(ChestScenario scenario) {
+        List<string> hints = [];
+
+        if (scenario.fullChests.Count > 0) {
+            hints.Add(LSs.RangeAnalysisFullChestsHint.L(string.Join(LSs.ListSeparator, scenario.fullChests.Select(l => l.goods.target.locName))));
+        }
+
+        if (scenario.chestAtMax != null) {
+            hints.Add(LSs.RangeAnalysisChestAtMaxHint.L(scenario.chestAtMax.goods.target.locName));
+        }
+
+        return hints.Count == 0 ? null : string.Join("\n", hints);
+    }
 
     /// <summary>
     /// Returns the details of a deadlocked scenario for the tooltip of the banner: its full chests and all links that cannot be balanced.
@@ -2154,6 +2217,11 @@ goodsHaveNoProduction:;
         }
 
         string sizing = RangeSizingStatus("\n");
+
+        if (ActualFullLoadSpeedText() is string actual) {
+            sizing += "\n" + actual;
+        }
+
         string tooltip = LSs.RangeAnalysis + ": " + status + (hint == null ? "" : "\n" + hint) + sizing + "\n\n" + LSs.RangeAnalysisHint + "\n\n"
             + (enabled ? LSs.RangeAnalysisClickToSwitchOff : LSs.RangeAnalysisClickToSwitchOn);
 
@@ -2350,6 +2418,58 @@ goodsHaveNoProduction:;
             }
         });
 
+    /// <summary>
+    /// Builds the full-load speed of the sheet, to the right of the header of the desired products, with its explanation and the
+    /// actual full-load speed of the sized sheet in the tooltip.
+    /// </summary>
+    private void BuildFullLoadSpeed(ImGui gui, ProductionTable table) {
+        gui.BuildText(LSs.RangeAnalysisFullLoadSpeed);
+        string tooltip = LSs.RangeAnalysisFullLoadSpeedHint;
+
+        if (ActualFullLoadSpeedText() is string actual) {
+            tooltip += "\n\n" + actual;
+        }
+
+        _ = gui.BuildButton(gui.lastRect, SchemeColor.None, SchemeColor.None).WithTooltip(gui, tooltip);
+        DisplayAmount speed = new(table.fullLoadSpeed, UnitOfMeasure.Percent);
+
+        // Without vertical padding, the field has the height of the header text and does not make the header taller. The fixed positioning
+        // counts its own rectangle as content, so without spacing 0 the field would start one spacing below the text.
+        using (gui.EnterFixedPositioning(4f, 0f, default)) {
+            gui.spacing = 0f;
+
+            if (gui.BuildFloatInput(speed, TextBoxDisplayStyle.ModuleParametersTextInput) && float.IsFinite(speed.Value)) {
+                table.RecordUndo().fullLoadSpeed = Math.Clamp(speed.Value, 0, 1);
+                gui.Rebuild();
+            }
+        }
+    }
+
+    /// <summary>
+    /// Returns the actual full-load speed of the sized sheet, as a percentage or a range of percentages of the chests, or
+    /// <see langword="null"/> if it is not known.
+    /// </summary>
+    private string? ActualFullLoadSpeedText() {
+        if (rangeSizing is not RangeSizing { excessShare: not null } sizing) {
+            return null;
+        }
+
+        double[] speeds = [.. model.links.Select(sizing.ActualFullLoadSpeed).OfType<double>()];
+
+        if (speeds.Length == 0) {
+            return null;
+        }
+
+        double min = speeds.Min(), max = speeds.Max();
+        string text = DataUtils.FormatAmount((float)min, UnitOfMeasure.Percent);
+
+        if (max - min > 0.005) {
+            text += "–" + DataUtils.FormatAmount((float)max, UnitOfMeasure.Percent);
+        }
+
+        return LSs.RangeAnalysisActualFullLoadSpeed.L(text);
+    }
+
     private void BuildSummary(ImGui gui, ProductionTable table) {
         bool isRoot = table == model;
         if (!isRoot && !table.containsDesiredProducts) {
@@ -2360,7 +2480,16 @@ goodsHaveNoProduction:;
         gui.spacing = 1f;
         Padding pad = new Padding(1f, 0.2f);
         using (gui.EnterGroup(pad)) {
-            gui.BuildText(LSs.ProductionTableDesiredProducts);
+            if (isRoot && table.rangeAnalysisEnabled) {
+                using (gui.EnterRow()) {
+                    gui.BuildText(LSs.ProductionTableDesiredProducts);
+                    BuildFullLoadSpeed(gui, table);
+                }
+            }
+            else {
+                gui.BuildText(LSs.ProductionTableDesiredProducts);
+            }
+
             using var grid = gui.EnterInlineGrid(3f, 1f, elementsPerRow);
             foreach (var link in table.links.ToList()) {
                 if (link.amount != 0f) {
