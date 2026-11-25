@@ -19,6 +19,9 @@ namespace Yafc.RangeAnalysisBenchmark;
 internal static class Guarantee {
     public static void Run(BenchModel model, BenchmarkSettings settings, Report report) {
         report.Line("### Round 8: guarantee g and maximum M per chest (each chest at 0 or g, at most one at M)");
+        report.Line(settings.chestRanges
+            ? (settings.exactFirst ? "Exact amounts first. " : "") + "Round 9 variant: a requesting chest takes any amount from its state's amount up to Max; a full chest exactly Min."
+            : "Exact chest amounts.");
 
         double[] weights = [.. model.rowTypes.Select(t => t switch {
             LinkType.Fluid => 1d / 100,
@@ -68,10 +71,16 @@ internal static class Guarantee {
         List<(string name, double? alpha, string rest)> rows = [];
 
         foreach (var (name, guarantee, alpha) in variants) {
-            BenchModel augmented = Augment(weighted, guarantee, out bool[] nominalState, out HashSet<int> excess);
+            BenchModel augmented = Augment(weighted, guarantee, settings.chestRanges, out bool[] nominalState, out HashSet<int> excess,
+                out int[] excessOf, out int[] baseOf);
             int[] all = [.. Enumerable.Range(0, augmented.chests.Length)];
             Glop.extraParameters = "use_dual_simplex:true";
-            using StageB search = new(augmented, all, new bool[all.Length], CheckMode.Residual) { maxRequesting = 1, limitedChests = excess };
+            using StageB search = new(augmented, all, new bool[all.Length], CheckMode.Residual) {
+                maxRequesting = 1,
+                limitedChests = excess,
+                exactFirst = settings.exactFirst,
+                chestUpperBounds = settings.chestRanges ? state => UpperBounds(augmented, weighted, state, excessOf, baseOf) : null,
+            };
             Stopwatch time = Stopwatch.StartNew();
             search.RunSimpleStatesFrom(nominalState, 2);
             search.RunSimpleStatesFrom(new bool[all.Length], 2);
@@ -101,7 +110,7 @@ internal static class Guarantee {
 
             Glop.extraParameters = "";
             rows.Add((name, alpha, $"| {search.cornerCount} (+{search.perturbationSolves} perturbations), skipped {search.skippedStates}, "
-                + $"deadlocks {search.deadlockCount} | {time.Elapsed.TotalSeconds:F1} s | {worst:F1} | {nominalText} | {{0}} "
+                + $"deadlocks {search.deadlockCount}, overproducing {search.overproducingStates}, exact failed {search.exactFirstFallbacks} | {time.Elapsed.TotalSeconds:F1} s | {worst:F1} | {nominalText} | {{0}} "
                 + $"| {lambdaAll:F3} ({guaranteedShare:F3}) | {minShare:F3} |"));
         }
 
@@ -130,9 +139,15 @@ internal static class Guarantee {
     /// </summary>
     /// <param name="nominalState">The state with every chest at g and no excess chest.</param>
     /// <param name="excess">The indices of the excess chests.</param>
-    private static BenchModel Augment(BenchModel model, double[] guarantee, out bool[] nominalState, out HashSet<int> excess) {
+    /// <param name="alwaysBase">Keep the chest also when g = 0 (round 9: requesting and full differ by the largest amount).</param>
+    /// <param name="excessOf">For each chest of the new model, the original chest of an excess chest, or -1.</param>
+    /// <param name="baseOf">For each chest of the new model, the original chest of a chest that keeps the chest row, or -1.</param>
+    private static BenchModel Augment(BenchModel model, double[] guarantee, bool alwaysBase, out bool[] nominalState, out HashSet<int> excess,
+        out int[] excessOf, out int[] baseOf) {
         List<Chest> chests = [];
         List<bool> nominal = [];
+        List<int> excessList = [];
+        List<int> baseList = [];
         excess = [];
         List<string> rowNames = [.. model.rowNames];
         List<double> rowMin = [.. model.rowMin];
@@ -152,9 +167,11 @@ internal static class Guarantee {
             Chest chest = model.chests[i];
             (rowMin[chest.row], rowMax[chest.row]) = BenchModel.Bounds(chest.kind, 0);
 
-            if (guarantee[i] > 0) {
+            if (guarantee[i] > 0 || alwaysBase) {
                 chests.Add(chest with { min = 0, max = guarantee[i] });
                 nominal.Add(true);
+                excessList.Add(-1);
+                baseList.Add(i);
             }
 
             double range = chest.max - guarantee[i];
@@ -177,10 +194,14 @@ internal static class Guarantee {
                 _ = excess.Add(chests.Count);
                 chests.Add(new Chest(row, "excess " + chest.name, 0, range, RowKind.Equal));
                 nominal.Add(false);
+                excessList.Add(i);
+                baseList.Add(-1);
             }
         }
 
         nominalState = [.. nominal];
+        excessOf = [.. excessList];
+        baseOf = [.. baseList];
 
         return new BenchModel {
             pageName = model.pageName,
@@ -204,6 +225,29 @@ internal static class Guarantee {
             nestedLinksWithAmount = 0,
             rowWeights = [.. rowWeights],
         };
+    }
+
+    /// <summary>
+    /// Round 9: the largest amount of each chest row in a state. A chest row of a requesting chest takes up to Max minus the excess chest's
+    /// amount (its excess goes through the transfer column), so the chest gets at most Max in total; a full chest and an excess chest take
+    /// exactly their amount.
+    /// </summary>
+    private static double[] UpperBounds(BenchModel augmented, BenchModel original, bool[] state, int[] excessOf, int[] baseOf) {
+        double[] upper = new double[state.Length];
+        double[] excessAmount = new double[original.chests.Length];
+
+        for (int j = 0; j < state.Length; j++) {
+            if (excessOf[j] >= 0 && state[j]) {
+                excessAmount[excessOf[j]] = augmented.chests[j].max;
+            }
+        }
+
+        for (int j = 0; j < state.Length; j++) {
+            Chest chest = augmented.chests[j];
+            upper[j] = baseOf[j] >= 0 && state[j] ? original.chests[baseOf[j]].max - excessAmount[baseOf[j]] : chest.Amount(state[j]);
+        }
+
+        return upper;
     }
 
     /// <summary>

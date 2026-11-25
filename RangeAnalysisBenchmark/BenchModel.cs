@@ -127,6 +127,13 @@ internal sealed class BenchModel {
     };
 
     /// <summary>
+    /// The bounds of a chest row with the amount <paramref name="amount"/>; with <paramref name="upper"/>, an equality row becomes the range
+    /// [amount, upper] (round 9).
+    /// </summary>
+    public static (double min, double max) ChestBounds(Chest chest, double amount, double? upper)
+        => upper is double high && chest.kind == RowKind.Equal ? (amount, Math.Max(amount, high)) : Bounds(chest.kind, amount);
+
+    /// <summary>
     /// The amounts of the chests in the state <paramref name="full"/>.
     /// </summary>
     public double[] Amounts(bool[] full) {

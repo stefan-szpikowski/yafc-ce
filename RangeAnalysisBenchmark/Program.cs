@@ -51,6 +51,8 @@ public static class Program {
             simultaneousDetails = Number(options, "details", 0) != 0,
             alphas = options.TryGetValue("alpha", out string? alphas)
                 ? [.. alphas.Split(',').Select(c => double.Parse(c, CultureInfo.InvariantCulture))] : null,
+            chestRanges = Number(options, "ranges", 0) != 0,
+            exactFirst = Number(options, "ranges", 0) == 2,
             guaranteeFile = options.TryGetValue("guarantee-file", out string? file) ? Path.GetFullPath(file) : null,
         };
 
@@ -140,4 +142,8 @@ internal sealed record BenchmarkSettings {
     public double[]? alphas { get; init; }
     /// <summary>Round 8: a file with "chest name, tab, guarantee" lines (made by <c>--only chests</c> on another sheet), as one more variant.</summary>
     public string? guaranteeFile { get; init; }
+    /// <summary>Round 9 (<c>--ranges 1</c>): a requesting chest takes any amount from its state's amount up to Max.</summary>
+    public bool chestRanges { get; init; }
+    /// <summary>Round 9 (<c>--ranges 2</c>): the ranges are used only when the exact amounts are not balanced.</summary>
+    public bool exactFirst { get; init; }
 }

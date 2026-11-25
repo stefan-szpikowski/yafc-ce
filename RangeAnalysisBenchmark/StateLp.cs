@@ -72,10 +72,11 @@ internal sealed class StateLp : IDisposable {
         }
     }
 
-    public void SetChestAmounts(double[] amounts) {
+    /// <param name="upper">If not <see langword="null"/>, the largest amount of each chest row (round 9: a requesting chest takes up to Max).</param>
+    public void SetChestAmounts(double[] amounts, double[]? upper = null) {
         for (int i = 0; i < amounts.Length; i++) {
             Chest chest = model.chests[i];
-            var (min, max) = BenchModel.Bounds(chest.kind, amounts[i]);
+            var (min, max) = BenchModel.ChestBounds(chest, amounts[i], upper?[i]);
             constraints[chest.row].SetBounds(min, max);
         }
     }
@@ -178,10 +179,11 @@ internal sealed class SlackLp : IDisposable {
     /// </summary>
     public double[]? SolvePenalty(out Solver.ResultStatus status) => Solve(double.PositiveInfinity, out status);
 
-    public void SetChestAmounts(double[] amounts) {
+    /// <param name="upper">If not <see langword="null"/>, the largest amount of each chest row (round 9: a requesting chest takes up to Max).</param>
+    public void SetChestAmounts(double[] amounts, double[]? upper = null) {
         for (int i = 0; i < amounts.Length; i++) {
             Chest chest = model.chests[i];
-            var (min, max) = BenchModel.Bounds(chest.kind, amounts[i]);
+            var (min, max) = BenchModel.ChestBounds(chest, amounts[i], upper?[i]);
             constraints[chest.row].SetBounds(min, max);
         }
     }
@@ -259,12 +261,12 @@ internal sealed class Phase1Lp : IDisposable {
         }
     }
 
-    public void SetChestAmounts(double[] amounts) {
+    public void SetChestAmounts(double[] amounts, double[]? upper = null) {
         double[] scale = model.rowScale;
 
         for (int i = 0; i < amounts.Length; i++) {
             Chest chest = model.chests[i];
-            var (min, max) = BenchModel.Bounds(chest.kind, amounts[i]);
+            var (min, max) = BenchModel.ChestBounds(chest, amounts[i], upper?[i]);
             constraints[chest.row].SetBounds(min * scale[chest.row], max * scale[chest.row]);
         }
     }

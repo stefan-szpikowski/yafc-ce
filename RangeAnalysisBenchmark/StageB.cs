@@ -121,8 +121,45 @@ internal sealed class StageB : IDisposable {
 
     private double strictPhi;
 
+    /// <summary>
+    /// Round 9: for a state, the largest amount of each chest row, or <see langword="null"/> for exact amounts. With it, a requesting chest takes
+    /// any amount from its state's amount up to Max (production that the factory cannot avoid), and a full chest exactly Min.
+    /// </summary>
+    public Func<bool[], double[]>? chestUpperBounds { get; init; }
+
+    /// <summary>The largest chest amounts of the state being evaluated (see <see cref="chestUpperBounds"/>).</summary>
+    private double[]? upper;
+
+    /// <summary>
+    /// Round 9: with <see cref="chestUpperBounds"/>, first solve with the exact chest amounts, and use the ranges only when that solution is not
+    /// balanced (the factory must put more into a chest). Otherwise the cheapest plan may overproduce into a chest just because it is cheaper.
+    /// </summary>
+    public bool exactFirst { get; init; }
+
+    /// <summary>Round 9: states and points for which the exact amounts were not balanced, so the ranges were used.</summary>
+    public int exactFirstFallbacks { get; private set; }
+
+    private double[]? SolveExactFirst(double[] amounts, out Solver.ResultStatus status) {
+        if (exactFirst && upper != null) {
+            lp.SetChestAmounts(amounts, null);
+            double[]? exact = lp.Solve(out status);
+
+            if (exact != null && Residual(exact, amounts) <= StageA.threshold) {
+                return exact;
+            }
+
+            exactFirstFallbacks++;
+        }
+
+        lp.SetChestAmounts(amounts, upper);
+        return lp.Solve(out status);
+    }
+
+    /// <summary>Round 9: states whose solution put more than the state's amount into a chest (above the solver tolerance).</summary>
+    public int overproducingStates { get; private set; }
+
     private bool IsDeadlocked(double[] amounts, bool[] state) {
-        strict!.SetChestAmounts(amounts);
+        strict!.SetChestAmounts(amounts, upper);
         strictPhi = strict.Solve(out _);
         return Classify(state, strictPhi);
     }
@@ -147,7 +184,7 @@ internal sealed class StageB : IDisposable {
     /// solver's tolerances cannot hide it. Returns <see langword="null"/> for a deadlock or if the LP failed.
     /// </summary>
     private double[]? SolveWithPenalty(double[] amounts, bool[] state, out bool? deadlocked) {
-        penalty!.SetChestAmounts(amounts);
+        penalty!.SetChestAmounts(amounts, upper);
         double[]? result = penalty.SolvePenalty(out _);
         deadlocked = null;
 
@@ -182,7 +219,7 @@ internal sealed class StageB : IDisposable {
         double[] low = (double[])model.rowMin.Clone(), high = (double[])model.rowMax.Clone();
 
         for (int i = 0; i < amounts.Length; i++) {
-            (low[model.chests[i].row], high[model.chests[i].row]) = BenchModel.Bounds(model.chests[i].kind, amounts[i]);
+            (low[model.chests[i].row], high[model.chests[i].row]) = BenchModel.ChestBounds(model.chests[i], amounts[i], upper?[i]);
         }
 
         double total = 0;
@@ -203,8 +240,7 @@ internal sealed class StageB : IDisposable {
     /// Before round 4b, the perturbations always used only the normal LP, so the search stopped at corners below the threshold.
     /// </summary>
     private double[]? SolvePoint(double[] amounts) {
-        lp.SetChestAmounts(amounts);
-        double[]? result = lp.Solve(out _);
+        double[]? result = SolveExactFirst(amounts, out _);
 
         if (mode is CheckMode.None or CheckMode.StrictLp || !perturbWithFallback) {
             return result;
@@ -215,7 +251,7 @@ internal sealed class StageB : IDisposable {
         }
 
         if (mode == CheckMode.Residual) {
-            strict!.SetChestAmounts(amounts);
+            strict!.SetChestAmounts(amounts, upper);
             double phi = strict.Solve(out _);
 
             if (!(phi <= StageA.threshold)) {
@@ -225,7 +261,7 @@ internal sealed class StageB : IDisposable {
             return SizeBelowThreshold(amounts, phi);
         }
 
-        penalty!.SetChestAmounts(amounts);
+        penalty!.SetChestAmounts(amounts, upper);
         result = penalty.SolvePenalty(out _);
         return result != null && Residual(result, amounts) <= StageA.threshold ? result : null;
     }
@@ -252,7 +288,7 @@ internal sealed class StageB : IDisposable {
             strictExactChests ??= new SlackLp(model, noChestShortage: true, yafcParameters: false);
 
             foreach (SlackLp lp in new[] { exactChests, strictExactChests }) {
-                lp.SetChestAmounts(amounts);
+                lp.SetChestAmounts(amounts, upper);
 
                 if (lp.Solve(Math.Max(thresholdShare * StageA.threshold, (phi * (1 + 1e-6)) + 1e-12), out _) is double[] exact
                     && Residual(exact, amounts) <= StageA.threshold) {
@@ -266,7 +302,7 @@ internal sealed class StageB : IDisposable {
             exactChestFallbacks++;
         }
 
-        slack!.SetChestAmounts(amounts);
+        slack!.SetChestAmounts(amounts, upper);
         return slack.Solve(subThresholdSizing == SubThresholdSizing.Threshold ? StageA.threshold : (phi * (1 + 1e-6)) + 1e-12, out _);
     }
 
@@ -316,13 +352,13 @@ internal sealed class StageB : IDisposable {
 
         long start = System.Diagnostics.Stopwatch.GetTimestamp();
         double[] amounts = model.Amounts(state);
+        upper = chestUpperBounds?.Invoke(state);
         double[]? result = null;
         var status = Solver.ResultStatus.NOT_SOLVED;
         bool? deadlocked = null;
 
         if (mode != CheckMode.Penalty) {
-            lp.SetChestAmounts(amounts);
-            result = lp.Solve(out status);
+            result = SolveExactFirst(amounts, out status);
         }
 
         if (mode == CheckMode.Penalty) {
@@ -396,7 +432,30 @@ internal sealed class StageB : IDisposable {
         }
 
         Record(result, state, Residual(result, amounts));
+
+        if (upper != null && Overproduces(result, amounts)) {
+            overproducingStates++;
+        }
+
         return result;
+    }
+
+    private bool Overproduces(double[] recipesPerSecond, double[] amounts) {
+        double[] rowValue = new double[model.rowCount];
+
+        for (int column = 0; column < recipesPerSecond.Length; column++) {
+            foreach (var (row, amount) in model.columnEntries[column]) {
+                rowValue[row] += amount * recipesPerSecond[column];
+            }
+        }
+
+        for (int i = 0; i < amounts.Length; i++) {
+            if (model.chests[i].kind == RowKind.Equal && rowValue[model.chests[i].row] > amounts[i] + 1e-6 + (1e-6 * amounts[i])) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -569,6 +628,7 @@ internal sealed class StageB : IDisposable {
             }
 
             double[] amounts = model.Amounts(corner);
+            upper = chestUpperBounds?.Invoke(corner);
             double[][] derivative = new double[searched.Length][];
 
             for (int i = 0; i < searched.Length; i++) {
