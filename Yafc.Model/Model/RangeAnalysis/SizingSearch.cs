@@ -36,11 +36,11 @@ internal sealed class SizingSearch : IDisposable {
     private readonly RangeModel model;
     private readonly StateEvaluator evaluator;
     private readonly SizingAccumulator accumulator;
-    private readonly HashSet<string> visited = [];
+    private readonly HashSet<ChestState> visited = [];
     private readonly Action<RangeSizing>? progress;
     private readonly Action<StageAResult>? deadlockFound;
     private readonly CancellationToken token;
-    private readonly IReadOnlyList<bool[]> firstStates;
+    private readonly IReadOnlyList<ChestState> firstStates;
     private readonly Stopwatch sinceProgress = Stopwatch.StartNew();
     private bool deadlockReported;
 
@@ -50,7 +50,7 @@ internal sealed class SizingSearch : IDisposable {
     /// <param name="progress">Receives snapshots of the maxima while the search runs, at most once per <see cref="progressInterval"/>.</param>
     /// <param name="deadlockFound">Receives the first deadlock that the search meets, minimised.</param>
     /// <param name="token">Cancels the search by throwing <see cref="OperationCanceledException"/>.</param>
-    public SizingSearch(RangeModel model, IReadOnlyList<bool[]>? firstStates, Action<RangeSizing>? progress, Action<StageAResult>? deadlockFound,
+    public SizingSearch(RangeModel model, IReadOnlyList<ChestState>? firstStates, Action<RangeSizing>? progress, Action<StageAResult>? deadlockFound,
         CancellationToken token) {
 
         this.model = model;
@@ -66,12 +66,10 @@ internal sealed class SizingSearch : IDisposable {
     public RangeSizing Run() {
         Stopwatch time = Stopwatch.StartNew();
         int n = model.chests.Length;
-        bool[] allRequesting = new bool[n];
-        Array.Fill(allRequesting, true);
-        _ = Evaluate(allRequesting);
+        _ = Evaluate(ChestState.AllRequesting(n));
 
-        foreach (bool[] state in firstStates) {
-            if (state.Length == n) {
+        foreach (ChestState state in firstStates) {
+            if (state.count == n) {
                 _ = Evaluate(state);
             }
         }
@@ -79,8 +77,8 @@ internal sealed class SizingSearch : IDisposable {
         progress?.Invoke(new RangeSizing(model, accumulator, isFinished: false));
         sinceProgress.Restart();
 
-        foreach (bool requesting in new[] { true, false }) {
-            EvaluateChanges(requesting, 2, 0, []);
+        foreach (ChestState start in new[] { ChestState.AllRequesting(n), ChestState.AllFull(n) }) {
+            EvaluateChanges(start, 2, 0);
         }
 
         RunJacobianSearch();
@@ -93,47 +91,37 @@ internal sealed class SizingSearch : IDisposable {
     }
 
     /// <summary>
-    /// Evaluates every state that differs from the state with all chests <paramref name="requesting"/> in at most
-    /// <paramref name="changesLeft"/> more chests, starting with the chest <paramref name="first"/>.
+    /// Evaluates <paramref name="state"/> and every state that differs from it in at most <paramref name="changesLeft"/> more chests, from the
+    /// chest <paramref name="first"/> on.
     /// </summary>
-    private void EvaluateChanges(bool requesting, int changesLeft, int first, List<int> changed) {
-        bool[] state = new bool[model.chests.Length];
-        Array.Fill(state, requesting);
-
-        foreach (int i in changed) {
-            state[i] = !requesting;
-        }
-
+    private void EvaluateChanges(ChestState state, int changesLeft, int first) {
         _ = Evaluate(state);
 
         if (changesLeft == 0) {
             return;
         }
 
-        for (int i = first; i < state.Length; i++) {
-            changed.Add(i);
-            EvaluateChanges(requesting, changesLeft - 1, i + 1, changed);
-            changed.RemoveAt(changed.Count - 1);
+        for (int i = first; i < state.count; i++) {
+            EvaluateChanges(state.With(i, !state.IsRequesting(i)), changesLeft - 1, i + 1);
         }
     }
 
     private void RunJacobianSearch() {
-        Queue<bool[]> queue = [];
-        HashSet<string> queued = [];
-        HashSet<string> linearised = [];
-        Dictionary<string, double[]> pending = [];
+        Queue<ChestState> queue = [];
+        HashSet<ChestState> queued = [];
+        HashSet<ChestState> linearised = [];
+        Dictionary<ChestState, double[]> pending = [];
 
-        foreach (bool[]? state in accumulator.columnState) {
-            if (state != null && queued.Add(Key(state))) {
+        foreach (ChestState? state in accumulator.columnState) {
+            if (state != null && queued.Add(state)) {
                 queue.Enqueue(state);
             }
         }
 
         while (queue.Count > 0 && evaluator.solveCount < maxSolves) {
-            bool[] corner = queue.Dequeue();
-            string cornerKey = Key(corner);
+            ChestState corner = queue.Dequeue();
 
-            if (!linearised.Add(cornerKey)) {
+            if (!linearised.Add(corner)) {
                 continue;
             }
 
@@ -141,7 +129,7 @@ internal sealed class SizingSearch : IDisposable {
             double[] amounts = model.ChestAmounts(corner);
 
             // The solutions of the states that raised a maximum during this phase are kept until they are linearised; the others are solved again.
-            if (!pending.Remove(cornerKey, out double[]? baseSolution)) {
+            if (!pending.Remove(corner, out double[]? baseSolution)) {
                 baseSolution = evaluator.Evaluate(amounts) is { status: StateClass.Balanced, recipesPerSecond: double[] solution } ? solution : null;
             }
 
@@ -150,10 +138,10 @@ internal sealed class SizingSearch : IDisposable {
             }
 
             double[]?[] derivatives = Derivatives(corner, amounts, baseSolution);
-            HashSet<string> candidates = [];
+            HashSet<ChestState> candidates = [];
 
             for (int column = 0; column < model.columnCount && evaluator.solveCount < maxSolves; column++) {
-                bool[] target = (bool[])corner.Clone();
+                bool[] target = corner.ToArray();
                 double tolerance = 1e-9 * (1 + Math.Abs(baseSolution[column]));
 
                 for (int i = 0; i < target.Length; i++) {
@@ -169,15 +157,15 @@ internal sealed class SizingSearch : IDisposable {
                     }
                 }
 
-                string targetKey = Key(target);
+                ChestState targetState = new(target);
 
-                if (!candidates.Add(targetKey) || visited.Contains(targetKey)) {
+                if (!candidates.Add(targetState) || visited.Contains(targetState)) {
                     continue;
                 }
 
-                if (Evaluate(target) is double[] result && queued.Add(targetKey)) {
-                    queue.Enqueue(target);
-                    pending[targetKey] = result;
+                if (Evaluate(targetState) is double[] result && queued.Add(targetState)) {
+                    queue.Enqueue(targetState);
+                    pending[targetState] = result;
                 }
             }
         }
@@ -186,12 +174,12 @@ internal sealed class SizingSearch : IDisposable {
     /// <summary>
     /// Estimates the derivatives of all columns with respect to each chest amount at a corner, by moving each chest 1% of its range into the box.
     /// </summary>
-    private double[]?[] Derivatives(bool[] corner, double[] amounts, double[] baseSolution) {
-        double[]?[] derivatives = new double[]?[corner.Length];
+    private double[]?[] Derivatives(ChestState corner, double[] amounts, double[] baseSolution) {
+        double[]?[] derivatives = new double[]?[corner.count];
 
-        for (int i = 0; i < corner.Length; i++) {
+        for (int i = 0; i < corner.count; i++) {
             token.ThrowIfCancellationRequested();
-            double step = 0.01 * model.chests[i].delta * (corner[i] ? -1 : 1);
+            double step = 0.01 * model.chests[i].delta * (corner.IsRequesting(i) ? -1 : 1);
             double[] perturbed = (double[])amounts.Clone();
             perturbed[i] += step;
 
@@ -212,8 +200,8 @@ internal sealed class SizingSearch : IDisposable {
     /// <summary>
     /// Evaluates a corner state once and records it. Returns its solution if it raised the maximum of a column, otherwise <see langword="null"/>.
     /// </summary>
-    private double[]? Evaluate(bool[] state) {
-        if (!visited.Add(Key(state))) {
+    private double[]? Evaluate(ChestState state) {
+        if (!visited.Add(state)) {
             return null;
         }
 
@@ -236,16 +224,6 @@ internal sealed class SizingSearch : IDisposable {
         }
 
         return improved;
-    }
-
-    private static string Key(bool[] state) {
-        char[] key = new char[state.Length];
-
-        for (int i = 0; i < state.Length; i++) {
-            key[i] = state[i] ? '1' : '0';
-        }
-
-        return new string(key);
     }
 
     public void Dispose() => evaluator.Dispose();

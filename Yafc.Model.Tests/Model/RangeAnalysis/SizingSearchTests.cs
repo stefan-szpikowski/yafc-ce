@@ -32,8 +32,6 @@ public class SizingSearchTests {
         return search.Run();
     }
 
-    private static bool[] AllRequesting(RangeModel model) => [.. model.chests.Select(_ => true)];
-
     [Fact]
     public void Search_FindsTheWorstCaseAndTheDeadlock() {
         RangeModel model = WasteConsumer();
@@ -46,10 +44,10 @@ public class SizingSearchTests {
         Assert.Equal(3, sizing.stateCount);
         StageAResult deadlock = Assert.Single(deadlocks);
         Assert.Equal(StageAStatus.Deadlock, deadlock.status);
-        Assert.Equal([true, false], deadlock.witness);
+        Assert.Equal([true, false], deadlock.witness!.ToArray());
         // B-alt runs only when chest A is full.
         Assert.Equal(1, MaximumOf(sizing, 2).value, 6);
-        Assert.Equal([false, true], MaximumOf(sizing, 2).state);
+        Assert.Equal([false, true], MaximumOf(sizing, 2).state.ToArray());
         Assert.Equal(1, MaximumOf(sizing, 0).value, 6);
     }
 
@@ -60,7 +58,7 @@ public class SizingSearchTests {
         // The player shows the state "chest A full", in which B-alt runs; the first snapshot must already have that maximum.
         RangeModel model = WasteConsumer();
         List<RangeSizing> snapshots = [];
-        using SizingSearch search = new(model, [[false, true]], snapshots.Add, null, CancellationToken.None);
+        using SizingSearch search = new(model, [new ChestState([false, true])], snapshots.Add, null, CancellationToken.None);
 
         _ = search.Run();
 
@@ -94,7 +92,7 @@ public class SizingSearchTests {
     public void Nominal_IsSolvedFirst_LikeTheNormalSolve() {
         RangeModel model = WasteConsumer();
         using CostLp normal = new(model);
-        double[] expected = normal.Solve(model.ChestAmounts(AllRequesting(model)))!;
+        double[] expected = normal.Solve(model.ChestAmounts(ChestState.AllRequesting(model.chests.Length)))!;
 
         RangeSizing sizing = Search(model);
 
@@ -134,7 +132,7 @@ public class SizingSearchTests {
             using StateEvaluator evaluator = new(model);
 
             for (int mask = 0; mask < 1 << n; mask++) {
-                bool[] state = [.. Enumerable.Range(0, n).Select(i => (mask & (1 << i)) != 0)];
+                ChestState state = new([.. Enumerable.Range(0, n).Select(i => (mask & (1 << i)) != 0)]);
                 StateResult result = evaluator.Evaluate(model.ChestAmounts(state));
                 Assert.NotEqual(StateClass.Unknown, result.status);
                 anyDeadlock |= result.status == StateClass.Deadlock;

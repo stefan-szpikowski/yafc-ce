@@ -195,12 +195,11 @@ internal sealed class RangeModel {
     /// <summary>
     /// Returns the chest amounts of a state.
     /// </summary>
-    /// <param name="requesting">For each chest, <see langword="true"/> if it requests (Max), or <see langword="false"/> if it is full (Min).</param>
-    public double[] ChestAmounts(bool[] requesting) {
+    public double[] ChestAmounts(ChestState state) {
         double[] amounts = new double[chests.Length];
 
         for (int i = 0; i < chests.Length; i++) {
-            amounts[i] = chests[i].Amount(requesting[i]);
+            amounts[i] = chests[i].Amount(state.IsRequesting(i));
         }
 
         return amounts;

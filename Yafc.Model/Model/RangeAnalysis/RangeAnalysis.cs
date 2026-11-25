@@ -114,9 +114,9 @@ public sealed class ChestScenario {
     internal bool IsStale() => chests.Any(c => c.link.rangeMin != c.min || c.link.amount != c.max || !c.link.owner.links.Contains(c.link));
 
     /// <summary>
-    /// Returns this scenario as a state of <paramref name="model"/>: for each chest, <see langword="true"/> if it requests.
+    /// Returns this scenario as a state of <paramref name="model"/>.
     /// </summary>
-    internal bool[] StateFor(RangeModel model) => [.. model.chests.Select(c => c.link == null || !full.Contains(c.link))];
+    internal ChestState StateFor(RangeModel model) => new([.. model.chests.Select(c => c.link == null || !full.Contains(c.link))]);
 
     /// <summary>
     /// Returns this scenario without unbalanced links: the analysis found that the player balanced it.
@@ -190,7 +190,7 @@ public sealed class RangeAnalysis {
         cancellation = new CancellationTokenSource();
         int currentGeneration = ++generation;
         // Check the scenarios that the player knows first, so the banner keeps showing them while they still deadlock.
-        List<bool[]> recheck = [.. table.scenarioHistory.Select(s => s.StateFor(newModel))];
+        List<ChestState> recheck = [.. table.scenarioHistory.Select(s => s.StateFor(newModel))];
         result = new RangeAnalysisResult(RangeAnalysisStatus.Waiting);
         task = RunAsync(newModel, recheck, table, page, currentGeneration, cancellation.Token);
     }
@@ -221,7 +221,7 @@ public sealed class RangeAnalysis {
     /// Runs Stage A (the deadlock search) and Stage B (the sizing) in parallel, and publishes their results on the model thread. A
     /// deadlock that Stage B meets is reported if Stage A finds none.
     /// </summary>
-    private async Task RunAsync(RangeModel model, List<bool[]> recheck, ProductionTable table, ProjectPage page, int currentGeneration,
+    private async Task RunAsync(RangeModel model, List<ChestState> recheck, ProductionTable table, ProjectPage page, int currentGeneration,
         CancellationToken token) {
 
         IModelThreadSwitcher switcher = page.owner.modelThreadSwitcher;
@@ -442,11 +442,11 @@ public sealed class RangeAnalysis {
     /// <summary>
     /// Creates the scenario of a state of <paramref name="model"/>. Runs on any thread: the amounts come from the model, not from the links.
     /// </summary>
-    /// <param name="state">For each chest, <see langword="true"/> if it requests.</param>
+    /// <param name="state">The state of the chests.</param>
     /// <param name="imbalances">For a deadlock: the links that the sheet cannot balance in this state.</param>
     /// <param name="solveImbalances">For a deadlock: the imbalances that the normal solve of the scenario allows, or <see langword="null"/> for
     /// exactly the <paramref name="imbalances"/>.</param>
-    internal static ChestScenario CreateScenario(RangeModel model, bool[] state, IReadOnlyList<RangeImbalance> imbalances,
+    internal static ChestScenario CreateScenario(RangeModel model, ChestState state, IReadOnlyList<RangeImbalance> imbalances,
         IReadOnlyList<RangeImbalance>? solveImbalances = null) {
 
         List<ProductionLink> full = [];
@@ -456,7 +456,7 @@ public sealed class RangeAnalysis {
             if (model.chests[i].link is ProductionLink link) {
                 chests.Add((link, (float)model.chests[i].min, (float)model.chests[i].max));
 
-                if (!state[i]) {
+                if (!state.IsRequesting(i)) {
                     full.Add(link);
                 }
             }

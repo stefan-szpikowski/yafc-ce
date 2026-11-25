@@ -63,14 +63,14 @@ internal sealed class RangeModelBuilder {
     /// <summary>
     /// Returns the largest smallest imbalance Φ over all 2^N chest states, or NaN if the solver failed for a state.
     /// </summary>
-    public static double BruteForceMaximum(RangeModel model, out bool[] worstState) {
+    public static double BruteForceMaximum(RangeModel model, out ChestState worstState) {
         int n = model.chests.Length;
         using Phase1Lp lp = new(model, homogeneousCopy: false);
         double maximum = double.NegativeInfinity;
-        worstState = new bool[n];
+        worstState = ChestState.AllFull(n);
 
         for (int mask = 0; mask < 1 << n; mask++) {
-            bool[] state = [.. Enumerable.Range(0, n).Select(i => (mask & (1 << i)) != 0)];
+            ChestState state = new([.. Enumerable.Range(0, n).Select(i => (mask & (1 << i)) != 0)]);
             StateSolution solution = lp.Evaluate(model.ChestAmounts(state));
             double phi = solution.imbalance;
 

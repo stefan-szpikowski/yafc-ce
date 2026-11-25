@@ -36,7 +36,7 @@ public class DeadlockProverTests {
         StageAResult result = RangeModelBuilder.RunStageA(model);
 
         Assert.Equal(StageAStatus.Deadlock, result.status);
-        Assert.Equal([true, false], result.witness);
+        Assert.Equal([true, false], result.witness!.ToArray());
         RangeRowImbalance imbalance = Assert.Single(Phase1Lp.Imbalances(model, result.witnessSolution!));
         Assert.Equal(2, imbalance.row);
         Assert.Equal(1, imbalance.amount, 6); // A surplus of W.
@@ -57,7 +57,7 @@ public class DeadlockProverTests {
         StageAResult result = RangeModelBuilder.RunStageA(model);
 
         Assert.Equal(StageAStatus.Deadlock, result.status);
-        Assert.Equal([false, true], result.witness);
+        Assert.Equal([false, true], result.witness!.ToArray());
         RangeRowImbalance imbalance = Phase1Lp.Imbalances(model, result.witnessSolution!)[0];
         Assert.Equal(w, imbalance.row);
         Assert.Equal(-1, imbalance.amount, 6); // A shortage of W.
@@ -113,7 +113,7 @@ public class DeadlockProverTests {
         StageAResult result = RangeModelBuilder.RunStageA(model);
 
         Assert.Equal(StageAStatus.Deadlock, result.status);
-        Assert.Equal([true, false], result.witness);
+        Assert.Equal([true, false], result.witness!.ToArray());
         Assert.Equal(scale, Assert.Single(Phase1Lp.Imbalances(model, result.witnessSolution!)).amount, scale * 1e-6);
         Assert.Equal(StageAStatus.Proven, RangeModelBuilder.RunStageA(Build(scale, withVoid: true)).status);
     }
@@ -153,9 +153,9 @@ public class DeadlockProverTests {
     [Fact]
     public void Recheck_ReturnsTheFirstKnownStateThatStillDeadlocks() {
         RangeModel model = WasteConsumer();
-        bool[] shown = [true, false];
+        ChestState shown = new([true, false]);
 
-        StageAResult result = DeadlockProver.Run(model, [[false, false], shown], CancellationToken.None);
+        StageAResult result = DeadlockProver.Run(model, [ChestState.AllFull(2), shown], CancellationToken.None);
 
         Assert.Equal(StageAStatus.Deadlock, result.status);
         Assert.Same(shown, result.witness);
@@ -220,14 +220,14 @@ public class DeadlockProverTests {
         builder.Column((b, 1), (w, 0.5));
         builder.Column((c, 1), (w, 1));
         RangeModel model = builder.Build(Threshold);
-        bool[] witness = [false, false, true];
+        ChestState witness = new([false, false, true]);
         using Phase1Lp real = new(model, homogeneousCopy: false);
         StateSolution solution = real.Evaluate(model.ChestAmounts(witness));
         Assert.Equal(StateClass.Deadlock, solution.status);
 
         StageAResult result = DeadlockProver.Minimise(model, real, witness, solution, CancellationToken.None);
 
-        Assert.Equal([true, true, true], result.witness);
+        Assert.Equal([true, true, true], result.witness!.ToArray());
         AssertMinimalWitness(model, result);
     }
 
@@ -235,15 +235,13 @@ public class DeadlockProverTests {
     /// Checks that the witness deadlocks, and that no full chest of it can be moved back to requesting.
     /// </summary>
     private static void AssertMinimalWitness(RangeModel model, StageAResult result) {
-        bool[] witness = result.witness!;
+        ChestState witness = result.witness!;
         using Phase1Lp lp = new(model, homogeneousCopy: false);
         Assert.Equal(StateClass.Deadlock, lp.Evaluate(model.ChestAmounts(witness)).status);
 
-        for (int i = 0; i < witness.Length; i++) {
-            if (!witness[i]) {
-                bool[] moved = (bool[])witness.Clone();
-                moved[i] = true;
-                Assert.NotEqual(StateClass.Deadlock, lp.Evaluate(model.ChestAmounts(moved)).status);
+        for (int i = 0; i < witness.count; i++) {
+            if (!witness.IsRequesting(i)) {
+                Assert.NotEqual(StateClass.Deadlock, lp.Evaluate(model.ChestAmounts(witness.With(i, true))).status);
             }
         }
     }

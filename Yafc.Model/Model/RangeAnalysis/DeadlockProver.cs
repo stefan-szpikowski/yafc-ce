@@ -21,10 +21,10 @@ internal enum StageAStatus {
 /// The result of <see cref="DeadlockProver.Run"/>.
 /// </summary>
 /// <param name="status">The outcome.</param>
-/// <param name="witness">For a deadlock: for each chest, <see langword="true"/> if it requests (Max), <see langword="false"/> if it is full (Min).</param>
+/// <param name="witness">For a deadlock: the deadlocked state.</param>
 /// <param name="witnessSolution">For a deadlock: the phase-1 solution of the witness state, which names the unbalanced links.</param>
 /// <param name="bound">A proven upper bound of the imbalance of every state, per second (infinite if unknown).</param>
-internal sealed record StageAResult(StageAStatus status, bool[]? witness, StateSolution? witnessSolution, double bound);
+internal sealed record StageAResult(StageAStatus status, ChestState? witness, StateSolution? witnessSolution, double bound);
 
 /// <summary>
 /// Stage A of the range analysis: finds a combination of full and requesting chests that the sheet cannot balance (a deadlock), or proves
@@ -45,14 +45,14 @@ internal static class DeadlockProver {
     /// <param name="recheck">States to check first, in order: the scenario that the sheet shows and the scenarios that the player viewed before.
     /// The first one that still deadlocks is returned without minimisation, so the player keeps working on scenarios they know.</param>
     /// <param name="token">Cancels the analysis by throwing <see cref="OperationCanceledException"/>.</param>
-    public static StageAResult Run(RangeModel model, IReadOnlyList<bool[]>? recheck, CancellationToken token) {
+    public static StageAResult Run(RangeModel model, IReadOnlyList<ChestState>? recheck, CancellationToken token) {
         int n = model.chests.Length;
         using Phase1Lp real = new(model, homogeneousCopy: false);
 
-        foreach (bool[] state in recheck ?? []) {
+        foreach (ChestState state in recheck ?? []) {
             token.ThrowIfCancellationRequested();
 
-            if (state.Length == n) {
+            if (state.count == n) {
                 StateSolution check = real.Evaluate(model.ChestAmounts(state));
 
                 if (check.status == StateClass.Deadlock) {
@@ -62,15 +62,14 @@ internal static class DeadlockProver {
         }
 
         token.ThrowIfCancellationRequested();
-        bool[] allRequesting = new bool[n];
-        Array.Fill(allRequesting, true);
+        ChestState allRequesting = ChestState.AllRequesting(n);
         StateSolution nominal = real.Evaluate(model.ChestAmounts(allRequesting));
 
         if (nominal.status == StateClass.Deadlock) {
             return new StageAResult(StageAStatus.Deadlock, allRequesting, nominal, double.PositiveInfinity);
         }
 
-        bool[] allFull = new bool[n];
+        ChestState allFull = ChestState.AllFull(n);
         StateSolution baseState = real.Evaluate(model.ChestAmounts(allFull));
 
         if (baseState.status == StateClass.Deadlock) {
@@ -88,15 +87,11 @@ internal static class DeadlockProver {
 
                 if (model.isHomogeneous && single.status == StateClass.Deadlock) {
                     // In a homogeneous model the copy is the model, and this is the state in which only chest i requests.
-                    bool[] onlyThis = new bool[n];
-                    onlyThis[i] = true;
-
-                    return Minimise(model, real, onlyThis, single, token);
+                    return Minimise(model, real, allFull.With(i, true), single, token);
                 }
 
                 if (!model.isHomogeneous) {
-                    bool[] onlyThis = new bool[n];
-                    onlyThis[i] = true;
+                    ChestState onlyThis = allFull.With(i, true);
                     StateSolution state = real.Evaluate(model.ChestAmounts(onlyThis));
 
                     if (state.status == StateClass.Deadlock) {
@@ -114,28 +109,26 @@ internal static class DeadlockProver {
     /// change while the state still deadlocks. The passes repeat until nothing changes, because the imbalance is not monotonic in the full chests:
     /// a chest that had to stay full can become movable after a later change. Then no single full chest of the result can be moved back.
     /// </summary>
-    internal static StageAResult Minimise(RangeModel model, Phase1Lp real, bool[] witness, StateSolution solution, CancellationToken token) {
-        bool[] state = (bool[])witness.Clone();
+    internal static StageAResult Minimise(RangeModel model, Phase1Lp real, ChestState witness, StateSolution solution, CancellationToken token) {
+        ChestState state = witness;
         bool changed = true;
 
         while (changed) {
             changed = false;
 
-            for (int i = 0; i < state.Length; i++) {
-                if (state[i]) {
+            for (int i = 0; i < state.count; i++) {
+                if (state.IsRequesting(i)) {
                     continue;
                 }
 
                 token.ThrowIfCancellationRequested();
-                state[i] = true;
-                StateSolution candidate = real.Evaluate(model.ChestAmounts(state));
+                ChestState moved = state.With(i, true);
+                StateSolution candidate = real.Evaluate(model.ChestAmounts(moved));
 
                 if (candidate.status == StateClass.Deadlock) {
+                    state = moved;
                     solution = candidate;
                     changed = true;
-                }
-                else {
-                    state[i] = false;
                 }
             }
         }

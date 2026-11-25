@@ -6,7 +6,7 @@ namespace Yafc.Model;
 /// The largest value of a quantity over the chest states that the range analysis sized, and the state that produced it.
 /// </summary>
 public readonly struct RangeMaximum {
-    internal RangeMaximum(double value, bool[] state) {
+    internal RangeMaximum(double value, ChestState state) {
         this.value = value;
         this.state = state;
     }
@@ -14,8 +14,8 @@ public readonly struct RangeMaximum {
     /// <summary>The largest value found.</summary>
     public double value { get; }
 
-    /// <summary>The state that produced <see cref="value"/>: for each chest of the analysed model, <see langword="true"/> if it requests.</summary>
-    internal bool[] state { get; }
+    /// <summary>The state of the analysed model's chests that produced <see cref="value"/>.</summary>
+    internal ChestState state { get; }
 }
 
 /// <summary>
@@ -25,15 +25,15 @@ public readonly struct RangeMaximum {
 public sealed class RangeSizing {
     private readonly RangeModel model;
     private readonly double[] columnMax;
-    private readonly bool[]?[] columnState;
+    private readonly ChestState?[] columnState;
     private readonly double[] productionMax;
-    private readonly bool[]?[] productionState;
+    private readonly ChestState?[] productionState;
     private readonly double[] surplusMax;
-    private readonly bool[]?[] surplusState;
+    private readonly ChestState?[] surplusState;
     private readonly double[] consumptionMax;
-    private readonly bool[]?[] consumptionState;
+    private readonly ChestState?[] consumptionState;
     private readonly double[] linkMax;
-    private readonly bool[]?[] linkState;
+    private readonly ChestState?[] linkState;
 
     internal RangeSizing(RangeModel model, SizingAccumulator data, bool isFinished) {
         this.model = model;
@@ -107,8 +107,8 @@ public sealed class RangeSizing {
     /// </summary>
     public ChestScenario CreateScenario(RangeMaximum maximum) => RangeAnalysis.CreateScenario(model, maximum.state, []);
 
-    private static RangeMaximum? Maximum(double[] values, bool[]?[] states, int index)
-        => states[index] is bool[] state ? new RangeMaximum(values[index], state) : null;
+    private static RangeMaximum? Maximum(double[] values, ChestState?[] states, int index)
+        => states[index] is ChestState state ? new RangeMaximum(values[index], state) : null;
 }
 
 /// <summary>
@@ -122,34 +122,34 @@ internal sealed class SizingAccumulator {
         this.model = model;
         int entries = model.flowLayout?.entryCount ?? 0;
         columnMax = new double[model.columnCount];
-        columnState = new bool[]?[model.columnCount];
+        columnState = new ChestState?[model.columnCount];
         productionMax = new double[entries];
-        productionState = new bool[]?[entries];
+        productionState = new ChestState?[entries];
         surplusMax = new double[entries];
-        surplusState = new bool[]?[entries];
+        surplusState = new ChestState?[entries];
         consumptionMax = new double[entries];
-        consumptionState = new bool[]?[entries];
+        consumptionState = new ChestState?[entries];
         linkMax = new double[model.rowCount];
-        linkState = new bool[]?[model.rowCount];
+        linkState = new ChestState?[model.rowCount];
         flows = new double[entries];
     }
 
     public double[] columnMax { get; }
-    public bool[]?[] columnState { get; }
+    public ChestState?[] columnState { get; }
     public double[] productionMax { get; }
-    public bool[]?[] productionState { get; }
+    public ChestState?[] productionState { get; }
     public double[] surplusMax { get; }
-    public bool[]?[] surplusState { get; }
+    public ChestState?[] surplusState { get; }
     public double[] consumptionMax { get; }
-    public bool[]?[] consumptionState { get; }
+    public ChestState?[] consumptionState { get; }
     public double[] linkMax { get; }
-    public bool[]?[] linkState { get; }
+    public ChestState?[] linkState { get; }
     public int stateCount { get; private set; }
 
     /// <summary>
     /// Records the solution of a balanced state. Returns <see langword="true"/> if it raised the maximum of a column.
     /// </summary>
-    public bool Record(bool[] state, double[] chestAmounts, double[] recipesPerSecond) {
+    public bool Record(ChestState state, double[] chestAmounts, double[] recipesPerSecond) {
         stateCount++;
         bool improved = false;
 
@@ -194,7 +194,7 @@ internal sealed class SizingAccumulator {
         return improved;
     }
 
-    private static bool Update(double[] values, bool[]?[] states, int index, double value, bool[] state) {
+    private static bool Update(double[] values, ChestState?[] states, int index, double value, ChestState state) {
         if (states[index] != null && value <= values[index]) {
             return false;
         }

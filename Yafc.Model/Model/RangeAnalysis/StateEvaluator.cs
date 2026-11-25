@@ -119,7 +119,7 @@ internal sealed class CostLp : IDisposable {
         }
 
         constraints = new Constraint[model.rowCount];
-        double[] nominal = model.ChestAmounts([.. model.chests.Select(_ => true)]);
+        double[] nominal = model.ChestAmounts(ChestState.AllRequesting(model.chests.Length));
 
         for (int row = 0; row < constraints.Length; row++) {
             var (min, max) = RangeModel.Bounds(model.rowKinds[row], model.RowAmount(row, nominal, false));
