@@ -65,6 +65,44 @@ public sealed class RangeSizing {
     /// <summary>The number of chest states that were sized.</summary>
     public int stateCount { get; }
 
+    /// <summary>
+    /// The share of the excess (the part of the range above the full-load amount) that every chest gets when all chests request at once, with the
+    /// worst cases found as capacities, from 0 to 1; <see langword="null"/> while the search runs, after a deadlock, if every chest
+    /// has a full-load speed of 100%, or if it could not be computed.
+    /// </summary>
+    public double? excessShare { get; private set; }
+
+    /// <summary>Returns this final snapshot with the <see cref="excessShare"/>.</summary>
+    internal RangeSizing WithExcessShare(double share) {
+        RangeSizing copy = (RangeSizing)MemberwiseClone(); // The arrays are never modified, so they can be shared.
+        copy.excessShare = share;
+
+        return copy;
+    }
+
+    /// <summary>
+    /// Returns the actual full-load speed of a chest: the share of its range that it gets when all chests request at once, with the worst cases
+    /// found as capacities, or <see langword="null"/> if <see cref="excessShare"/> is not known or the link is not a chest.
+    /// </summary>
+    public double? ActualFullLoadSpeed(ProductionLink link) {
+        if (excessShare is not double share || Array.Find(model.chests, c => c.link == link) is not RangeChest chest) {
+            return null;
+        }
+
+        return (chest.fullLoad + (share * (chest.max - chest.fullLoad)) - chest.min) / chest.delta;
+    }
+
+    /// <summary>Returns the largest recipes per second of each column, or <see langword="null"/> for a column that no state used.</summary>
+    internal double?[] ColumnCapacities() {
+        double?[] capacities = new double?[columnMax.Length];
+
+        for (int column = 0; column < capacities.Length; column++) {
+            capacities[column] = columnState[column] != null ? columnMax[column] : null;
+        }
+
+        return capacities;
+    }
+
     /// <summary>Returns the largest recipes per second of a recipe row, or <see langword="null"/> if the row was not analysed.</summary>
     public RangeMaximum? RecipesPerSecond(RecipeRow row) {
         int column = model.flowLayout?.Column(row) ?? -1;

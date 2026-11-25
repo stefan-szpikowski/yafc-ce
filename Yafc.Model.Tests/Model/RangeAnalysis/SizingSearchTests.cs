@@ -119,6 +119,26 @@ public class SizingSearchTests {
     }
 
     [Fact]
+    public void FullLoadShare_UsesTheCapacityOfAChestAloneAtItsMaximum() {
+        // A and B each need one X per item, and a fixed row makes at most 1.5 X/s. With a full-load speed of 25%, the sizing covers one chest
+        // alone at 1/s (1 X/s); with that capacity both chests together get 0.5/s, a third of their excess.
+        RangeModelBuilder builder = new();
+        int a = builder.Chest(0, 1, fullLoad: 0.25);
+        int b = builder.Chest(0, 1, fullLoad: 0.25);
+        int x = builder.Row();
+        builder.Column(1.5, (x, 1));
+        builder.Column((a, 1), (x, -1));
+        builder.Column((b, 1), (x, -1));
+        RangeModel model = builder.Build(Threshold);
+        RangeSizing sizing = Search(model);
+
+        double? share = FullLoadShare.Compute(model, sizing.ColumnCapacities());
+
+        // The imbalance may use the tolerance: a shortage of θ X/s lets both chests get θ/2 more.
+        Assert.InRange(share!.Value, (1d / 3) - 1e-9, (1d / 3) + Threshold + 1e-9);
+    }
+
+    [Fact]
     public void ExactAmounts_AreUsedWhenTheyAreBalanced() {
         // Recipe 0 makes B and A together (cost 1), recipe 1 makes B alone (cost 5), recipe 2 makes A alone (cost 1). With A at 0.5/s and B at
         // 1/s, putting 0.5/s more A into the chest would be cheaper, but the exact amounts are balanced, so the chest gets no surplus.

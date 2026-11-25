@@ -537,6 +537,10 @@ public class ProductionTableRangeTests {
         RangeModel model = sheet.table.rangeAnalysis!.model!;
         Assert.Equal([0.5, 1], model.chests.Select(c => c.fullLoad));
 
+        // Nothing limits the factory, so the capacity for "a at its maximum" gives a its maximum also when all chests request.
+        Assert.Equal(1, result.sizing!.excessShare!.Value, 6);
+        Assert.Equal(1, result.sizing.ActualFullLoadSpeed(sheet.a)!.Value, 6);
+
         // The analysis also sizes the state in which a is at its maximum, and b is full, which the scenario view shows.
         RangeMaximum maximum = result.sizing!.RecipesPerSecond(makeA)!.Value;
         Assert.Equal(1, maximum.value, 4);

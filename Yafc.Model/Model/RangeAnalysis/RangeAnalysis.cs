@@ -292,6 +292,22 @@ public sealed class RangeAnalysis {
 
             try {
                 finalSizing = await stageB;
+                bool deadlock;
+
+                lock (gate) {
+                    deadlock = sizingDeadlock != null;
+                }
+
+                // The actual full-load speed is only meaningful when every state is balanced.
+                if (!deadlock && stageA.status is RangeAnalysisStatus.NoDeadlockProven or RangeAnalysisStatus.NoDeadlockNotProven
+                    && finalSizing.isFinished && model.chests.Any(c => c.hasExcess)) {
+
+                    RangeSizing sized = finalSizing;
+
+                    if (await Task.Run(() => FullLoadShare.Compute(model, sized.ColumnCapacities()), token) is double share) {
+                        finalSizing = finalSizing.WithExcessShare(share);
+                    }
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException) {
                 logger.Error(ex, "The sizing of the range analysis failed");
