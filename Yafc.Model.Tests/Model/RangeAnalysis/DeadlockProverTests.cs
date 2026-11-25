@@ -150,6 +150,85 @@ public class DeadlockProverTests {
         Assert.True(result.bound <= 1e-9);
     }
 
+    /// <summary>
+    /// Chests A and B with Max 1/s each need one X per item; a fixed row makes at most <paramref name="supply"/> X/s (a deadlock that
+    /// exists only when every chest is at its maximum disappears below a full-load speed of 100%; a chest is at its maximum only while the other
+    /// chest is full).
+    /// </summary>
+    [Theory]
+    [InlineData(1.5, 1, true, false)] // Both at 1/s need 2 X/s.
+    [InlineData(1.5, 0.5, false, false)] // Both at 0.5/s need 1 X/s, one alone at 1/s needs 1 X/s.
+    [InlineData(1.5, 0.7, false, false)] // Both at 0.7/s need 1.4 X/s; one at 1/s and the other at 0.7/s (1.7 X/s) is not a scenario.
+    [InlineData(0.9, 0.4, true, true)] // Both at 0.4/s need 0.8 X/s, but one alone at 1/s needs 1 X/s.
+    public void LimitedSupply_DeadlocksOnlyInTheScenarios(double supply, double share, bool deadlock, bool chestAtMax) {
+        RangeModelBuilder builder = new();
+        int a = builder.Chest(0, 1, fullLoad: share);
+        int b = builder.Chest(0, 1, fullLoad: share);
+        int x = builder.Row();
+        builder.Column(supply, (x, 1));
+        builder.Column((a, 1), (x, -1));
+        builder.Column((b, 1), (x, -1));
+        RangeModel model = builder.Build(Threshold);
+
+        StageAResult result = RangeModelBuilder.RunStageA(model);
+
+        if (deadlock) {
+            Assert.Equal(StageAStatus.Deadlock, result.status);
+            Assert.Equal(chestAtMax ? 1 : 2, result.witness!.requestingCount);
+            Assert.Equal(chestAtMax, result.witness.atMax >= 0);
+            AssertMinimalWitness(model, result);
+        }
+        else {
+            // The single chests do not cover the limit of the fixed row, so there is no proof.
+            Assert.Equal(StageAStatus.NotProven, result.status);
+        }
+    }
+
+    /// <summary>
+    /// Only chest A alone at its maximum (1/s) deadlocks. If its LP fails, no deadlock is found, but the result must not be "proven"
+    /// (a failed LP never means "no deadlock").
+    /// </summary>
+    /// <param name="homogeneous">A homogeneous model: A needs X, which only B makes, and A has a full-load speed of 0, so it needs X only alone
+    /// at its maximum. Or a general one: A (Max 1/s) and B (Max 0.5/s) at 40% need one X per item, and a fixed row makes at most 0.9 X/s.</param>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FailedLpOfAChestAtItsMaximum_IsNotProven(bool homogeneous) {
+        RangeModelBuilder builder = new();
+        int a = builder.Chest(0, 1, fullLoad: homogeneous ? 0 : 0.4);
+        int b = builder.Chest(0, homogeneous ? 1 : 0.5, fullLoad: homogeneous ? 1 : 0.2);
+        int x = builder.Row();
+
+        if (homogeneous) {
+            builder.Column((b, 1), (x, 1));
+            builder.Column((a, 1), (x, -1));
+            builder.Column((x, -1)); // A void for the X that A does not need.
+        }
+        else {
+            builder.Column(0.9, (x, 1));
+            builder.Column((a, 1), (x, -1));
+            builder.Column((b, 1), (x, -1));
+        }
+
+        RangeModel model = builder.Build(Threshold);
+        Assert.Equal(homogeneous, model.isHomogeneous);
+        StageAResult found = RangeModelBuilder.RunStageA(model);
+        Assert.Equal(StageAStatus.Deadlock, found.status);
+        Assert.Equal(0, found.witness!.atMax);
+
+        Phase1Lp.simulatedFailure = amounts => amounts[0] == 1;
+
+        try {
+            StageAResult result = RangeModelBuilder.RunStageA(model);
+
+            Assert.Equal(StageAStatus.NotProven, result.status);
+            Assert.True(result.bound > model.threshold);
+        }
+        finally {
+            Phase1Lp.simulatedFailure = null;
+        }
+    }
+
     [Fact]
     public void Recheck_ReturnsTheFirstKnownStateThatStillDeadlocks() {
         RangeModel model = WasteConsumer();
@@ -170,14 +249,16 @@ public class DeadlockProverTests {
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void RandomModels_AgreeWithBruteForce(bool general) {
-        Random random = new(general ? 2 : 1);
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)] // With full-load speeds below 100%, over the states with at most one chest at its maximum.
+    [InlineData(true, true)]
+    public void RandomModels_AgreeWithBruteForce(bool general, bool fullLoad) {
+        Random random = new((general ? 2 : 1) + (fullLoad ? 10 : 0));
         int deadlocks = 0, noDeadlocks = 0, proofs = 0;
 
         for (int instance = 0; instance < 60; instance++) {
-            RangeModel model = RangeModelBuilder.Random(random, 0.01, general);
+            RangeModel model = RangeModelBuilder.Random(random, 0.01, general, fullLoad);
             double maximum = RangeModelBuilder.BruteForceMaximum(model, out _);
 
             if (double.IsNaN(maximum) || Math.Abs(maximum - model.threshold) < 1e-6) {
@@ -232,12 +313,17 @@ public class DeadlockProverTests {
     }
 
     /// <summary>
-    /// Checks that the witness deadlocks, and that no full chest of it can be moved back to requesting.
+    /// Checks that the witness deadlocks, and that neither its chest at the maximum nor a full chest can be moved back to its full-load amount.
     /// </summary>
     private static void AssertMinimalWitness(RangeModel model, StageAResult result) {
         ChestState witness = result.witness!;
         using Phase1Lp lp = new(model, homogeneousCopy: false);
         Assert.Equal(StateClass.Deadlock, lp.Evaluate(model.ChestAmounts(witness)).status);
+
+        if (witness.atMax >= 0) {
+            Assert.True(model.chests[witness.atMax].hasExcess);
+            Assert.NotEqual(StateClass.Deadlock, lp.Evaluate(model.ChestAmounts(witness.WithAtMax(-1))).status);
+        }
 
         for (int i = 0; i < witness.count; i++) {
             if (!witness.IsRequesting(i)) {

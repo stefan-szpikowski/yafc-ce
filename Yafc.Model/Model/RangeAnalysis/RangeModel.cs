@@ -19,15 +19,28 @@ internal enum RangeRowKind {
 }
 
 /// <summary>
-/// A desired product of the root table whose amount depends on its output chest: <see cref="min"/> when the chest is full, <see cref="max"/>
-/// when it is requesting.
+/// A desired product of the root table whose amount depends on its output chest: <see cref="min"/> when the chest is full,
+/// <see cref="fullLoad"/> when it is requesting, and <see cref="max"/> when it is alone at its maximum, with all other chests full.
 /// </summary>
 /// <param name="row">The row of the desired product's link.</param>
 /// <param name="link">The desired product, or <see langword="null"/> in models that are not built from a sheet (tests).</param>
 internal sealed record RangeChest(int row, double min, double max, ProductionLink? link) {
+    /// <summary>
+    /// The full-load amount: the amount of a requesting chest, from <see cref="min"/> to <see cref="max"/> (by default <see cref="max"/>, a
+    /// full-load speed of 100%).
+    /// </summary>
+    public double fullLoad { get; init; } = max;
+
     public double delta => max - min;
 
-    public double Amount(bool requesting) => requesting ? max : min;
+    /// <summary>The full-load speed: the share of the range that a requesting chest gets, from 0 to 1.</summary>
+    public double fullLoadShare => (fullLoad - min) / delta;
+
+    /// <summary>
+    /// <see langword="true"/> if the chest can be put at its maximum above its full-load amount; otherwise "at its maximum" is the same as
+    /// "requesting".
+    /// </summary>
+    public bool hasExcess => fullLoad < max;
 }
 
 /// <summary>
@@ -92,6 +105,10 @@ internal sealed class RangeModel {
         for (int i = 0; i < chests.Length; i++) {
             if (rowKinds[chests[i].row] == RangeRowKind.Free || chests[i].delta <= 0 || chestOfRow[chests[i].row] >= 0) {
                 throw new ArgumentException("Each chest needs its own constrained row and a positive range.", nameof(chests));
+            }
+
+            if (!(chests[i].fullLoad >= chests[i].min && chests[i].fullLoad <= chests[i].max)) {
+                throw new ArgumentException("The full-load amount of a chest must be within its range.", nameof(chests));
             }
 
             chestOfRow[chests[i].row] = i;
@@ -199,11 +216,17 @@ internal sealed class RangeModel {
         double[] amounts = new double[chests.Length];
 
         for (int i = 0; i < chests.Length; i++) {
-            amounts[i] = chests[i].Amount(state.IsRequesting(i));
+            amounts[i] = i == state.atMax ? chests[i].max : state.IsRequesting(i) ? chests[i].fullLoad : chests[i].min;
         }
 
         return amounts;
     }
+
+    /// <summary>
+    /// Returns the state without its chest at the maximum if that chest has no excess (then its maximum is its full-load amount), so that states
+    /// with the same amounts are equal.
+    /// </summary>
+    public ChestState Normalise(ChestState state) => state.atMax >= 0 && !chests[state.atMax].hasExcess ? state.WithAtMax(-1) : state;
 
     /// <summary>
     /// Returns the amount of each row in a state of the real model, or of its homogeneous copy (the rows that are not chests have the
@@ -373,7 +396,7 @@ internal sealed class RangeModel {
             }
 
             if (chest.max > chest.min) {
-                chests.Add(new RangeChest(chest.row, chest.min, chest.max, chest.link));
+                chests.Add(new RangeChest(chest.row, chest.min, chest.max, chest.link) { fullLoad = Math.Clamp(chest.fullLoad, chest.min, chest.max) });
             }
             else {
                 amounts[chest.row] = chest.max; // A fixed target: a constant row, also while a scenario shows another amount.

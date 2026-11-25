@@ -22,10 +22,13 @@ internal sealed class RangeModelBuilder {
         return kinds.Count - 1;
     }
 
-    /// <summary>Adds a chest with its own row, and returns the index of the row.</summary>
-    public int Chest(double min, double max, RangeRowKind kind = RangeRowKind.Equal) {
+    /// <summary>
+    /// Adds a chest with its own row, and returns the index of the row. <paramref name="fullLoad"/> is the amount of the requesting chest,
+    /// by default its maximum.
+    /// </summary>
+    public int Chest(double min, double max, RangeRowKind kind = RangeRowKind.Equal, double? fullLoad = null) {
         int row = Row(kind, 0);
-        chests.Add(new RangeChest(row, min, max, null));
+        chests.Add(new RangeChest(row, min, max, null) { fullLoad = fullLoad ?? max });
 
         return row;
     }
@@ -61,16 +64,34 @@ internal sealed class RangeModelBuilder {
     };
 
     /// <summary>
-    /// Returns the largest smallest imbalance Φ over all 2^N chest states, or NaN if the solver failed for a state.
+    /// Returns every state of the model's chests: each chest full or requesting, and each chest with an excess alone at its maximum
+    /// while all other chests are full.
     /// </summary>
-    public static double BruteForceMaximum(RangeModel model, out ChestState worstState) {
+    /// <param name="withChestsAtMax"><see langword="false"/> to leave out the states with a chest at its maximum.</param>
+    public static IEnumerable<ChestState> AllStates(RangeModel model, bool withChestsAtMax = true) {
         int n = model.chests.Length;
-        using Phase1Lp lp = new(model, homogeneousCopy: false);
-        double maximum = double.NegativeInfinity;
-        worstState = ChestState.AllFull(n);
 
         for (int mask = 0; mask < 1 << n; mask++) {
-            ChestState state = new([.. Enumerable.Range(0, n).Select(i => (mask & (1 << i)) != 0)]);
+            yield return new([.. Enumerable.Range(0, n).Select(i => (mask & (1 << i)) != 0)]);
+        }
+
+        for (int i = 0; i < n && withChestsAtMax; i++) {
+            if (model.chests[i].hasExcess) {
+                yield return ChestState.AllFull(n).WithAtMax(i);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Returns the largest smallest imbalance Φ over all chest states (<see cref="AllStates"/>), or NaN if the solver failed for a state.
+    /// </summary>
+    /// <param name="withChestsAtMax"><see langword="false"/> to leave out the states with a chest at its maximum.</param>
+    public static double BruteForceMaximum(RangeModel model, out ChestState worstState, bool withChestsAtMax = true) {
+        using Phase1Lp lp = new(model, homogeneousCopy: false);
+        double maximum = double.NegativeInfinity;
+        worstState = ChestState.AllFull(model.chests.Length);
+
+        foreach (ChestState state in AllStates(model, withChestsAtMax)) {
             StateSolution solution = lp.Evaluate(model.ChestAmounts(state));
             double phi = solution.imbalance;
 
@@ -89,9 +110,10 @@ internal sealed class RangeModelBuilder {
 
     /// <summary>
     /// Creates a random model: each column produces and consumes a few random rows. With <paramref name="general"/>, the model also has chest
-    /// minimums above 0, rows with constant amounts and columns with limits.
+    /// minimums above 0, rows with constant amounts and columns with limits. With <paramref name="fullLoad"/>, most chests
+    /// get a full-load speed below 100% (0, 25%, 50% or a random one).
     /// </summary>
-    public static RangeModel Random(Random random, double threshold, bool general) {
+    public static RangeModel Random(Random random, double threshold, bool general, bool fullLoad = false) {
         RangeModelBuilder builder = new();
         int n = random.Next(3, 7);
         int intermediates = random.Next(2, 5);
@@ -101,7 +123,14 @@ internal sealed class RangeModelBuilder {
             double max = Math.Round(0.5 + (random.NextDouble() * 1.5), 2);
             double min = general && random.Next(3) == 0 ? Math.Round(max * random.NextDouble() * 0.8, 2) : 0;
             RangeRowKind kind = random.Next(6) == 0 ? RangeRowKind.AtLeast : RangeRowKind.Equal;
-            rows.Add(builder.Chest(min, max, kind));
+            double share = !fullLoad ? 1 : random.Next(5) switch {
+                0 => 1,
+                1 => 0,
+                2 => 0.25,
+                3 => 0.5,
+                _ => Math.Round(random.NextDouble(), 2),
+            };
+            rows.Add(builder.Chest(min, max, kind, fullLoad: share >= 1 ? max : Math.Min(max, min + (share * (max - min)))));
         }
 
         for (int i = 0; i < intermediates; i++) {

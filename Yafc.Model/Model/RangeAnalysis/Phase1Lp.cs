@@ -45,6 +45,12 @@ internal sealed class Phase1Lp : IDisposable {
     private readonly Variable[] vars;
     private readonly Constraint?[] constraints;
 
+    /// <summary>
+    /// For tests, on the current thread: the states whose chest amounts this returns <see langword="true"/> for are not solved, as if the solver
+    /// failed, so they are <see cref="StateClass.Unknown"/>.
+    /// </summary>
+    [ThreadStatic] internal static Func<double[], bool>? simulatedFailure;
+
     /// <param name="homogeneousCopy">Describe the homogeneous copy of the model instead of the model.</param>
     /// <param name="dualSimplex">Use the dual simplex (the primal simplex returned ABNORMAL for some states in the benchmark). The retry
     /// of a failed solve uses the other simplex.</param>
@@ -137,7 +143,7 @@ internal sealed class Phase1Lp : IDisposable {
             SetRowBounds(chest.row, chestAmounts);
         }
 
-        Solver.ResultStatus status = solver.Solve();
+        Solver.ResultStatus status = simulatedFailure?.Invoke(chestAmounts) == true ? Solver.ResultStatus.ABNORMAL : solver.Solve();
 
         if (status != Solver.ResultStatus.OPTIMAL) {
             return new StateSolution(StateClass.Unknown, double.NaN, double.NaN, null, chestAmounts);

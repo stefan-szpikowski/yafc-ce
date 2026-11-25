@@ -27,11 +27,11 @@ internal sealed class SolverModel(List<ISolverRow> recipes, List<IProductionLink
     internal readonly record struct Coefficient(int row, int column, float amount);
 
     /// <summary>
-    /// A desired product of the root table in the range analysis mode: its chest is full at <paramref name="min"/>, and requests
-    /// <paramref name="max"/>.
+    /// A desired product of the root table in the range analysis mode: its chest is full at <paramref name="min"/>, requests
+    /// <paramref name="fullLoad"/>, and requests <paramref name="max"/> when it is alone at its maximum, with all other chests full.
     /// </summary>
     /// <param name="row">The row of the desired product's link.</param>
-    internal readonly record struct Chest(int row, double min, double max, ProductionLink link);
+    internal readonly record struct Chest(int row, double min, double fullLoad, double max, ProductionLink link);
 
     internal sealed class Solution(Solver.ResultStatus status, bool diagnosticsRan) {
         /// <summary>

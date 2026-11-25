@@ -14,15 +14,18 @@ namespace Yafc.Model;
 /// </summary>
 /// <remarks>
 /// <list type="number">
-/// <item>The nominal state (all chests requesting), solved cold like the normal solve, then the states that the player viewed (the shown
-/// scenario first), so the first published maxima already cover them.</item>
-/// <item>The simple states: every state that differs from "all requesting" or from "all full" in at most two chests.</item>
-/// <item>The Jacobian-guided search: at the state that produced the maximum of a column, each chest is moved a little into its range, which
+/// <item>The nominal state (all chests requesting their full-load amounts), solved cold like the normal solve, then the states that the player
+/// viewed (the shown scenario first), so the first published maxima already cover them.</item>
+/// <item>Each chest alone at its maximum, with all other chests full.</item>
+/// <item>The simple states: every state that differs from "all requesting" or from "all full" in at most two chests that switch between full
+/// and requesting.</item>
+/// <item>The Jacobian-guided search: at the state that produced the maximum of a column, each chest is moved a little within its range, which
 /// gives the derivatives of all columns at once; for each column the search jumps to the state in which every chest moves in the direction that
-/// increases that column, and repeats from the states that raised a maximum.</item>
+/// increases that column, and repeats from the states that raised a maximum. The states with a chest at its maximum are all sized in step 2, so
+/// the jumps only lead to states in which each chest is full or requesting.</item>
 /// </list>
-/// Only corner states (each chest full or requesting) are recorded. The perturbed points of step 3 are evaluated like the states, because
-/// evaluating them with the normal LP alone stopped the search in states with a small imbalance.
+/// Only corner states (each chest full or requesting, or one chest at its maximum) are recorded. The perturbed points of step 4 are evaluated
+/// like the states, because evaluating them with the normal LP alone stopped the search in states with a small imbalance.
 /// </remarks>
 internal sealed class SizingSearch : IDisposable {
     private static readonly ILogger logger = Logging.GetLogger<SizingSearch>();
@@ -77,6 +80,12 @@ internal sealed class SizingSearch : IDisposable {
         progress?.Invoke(new RangeSizing(model, accumulator, isFinished: false));
         sinceProgress.Restart();
 
+        for (int i = 0; i < n; i++) {
+            if (model.chests[i].hasExcess) {
+                _ = Evaluate(ChestState.AllFull(n).WithAtMax(i));
+            }
+        }
+
         foreach (ChestState start in new[] { ChestState.AllRequesting(n), ChestState.AllFull(n) }) {
             EvaluateChanges(start, 2, 0);
         }
@@ -91,8 +100,8 @@ internal sealed class SizingSearch : IDisposable {
     }
 
     /// <summary>
-    /// Evaluates <paramref name="state"/> and every state that differs from it in at most <paramref name="changesLeft"/> more chests, from the
-    /// chest <paramref name="first"/> on.
+    /// Evaluates <paramref name="state"/> and every state that differs from it in at most <paramref name="changesLeft"/> more chests that switch
+    /// between full and requesting, from the chest <paramref name="first"/> on.
     /// </summary>
     private void EvaluateChanges(ChestState state, int changesLeft, int first) {
         _ = Evaluate(state);
@@ -101,8 +110,8 @@ internal sealed class SizingSearch : IDisposable {
             return;
         }
 
-        for (int i = first; i < state.count; i++) {
-            EvaluateChanges(state.With(i, !state.IsRequesting(i)), changesLeft - 1, i + 1);
+        for (int chest = first; chest < state.count; chest++) {
+            EvaluateChanges(state.With(chest, !state.IsRequesting(chest)), changesLeft - 1, chest + 1);
         }
     }
 
@@ -141,23 +150,7 @@ internal sealed class SizingSearch : IDisposable {
             HashSet<ChestState> candidates = [];
 
             for (int column = 0; column < model.columnCount && evaluator.solveCount < maxSolves; column++) {
-                bool[] target = corner.ToArray();
-                double tolerance = 1e-9 * (1 + Math.Abs(baseSolution[column]));
-
-                for (int i = 0; i < target.Length; i++) {
-                    if (derivatives[i] is double[] derivative) {
-                        double change = derivative[column] * model.chests[i].delta;
-
-                        if (change > tolerance) {
-                            target[i] = true;
-                        }
-                        else if (change < -tolerance) {
-                            target[i] = false;
-                        }
-                    }
-                }
-
-                ChestState targetState = new(target);
+                ChestState targetState = Target(corner, derivatives, column, 1e-9 * (1 + Math.Abs(baseSolution[column])));
 
                 if (!candidates.Add(targetState) || visited.Contains(targetState)) {
                     continue;
@@ -172,25 +165,44 @@ internal sealed class SizingSearch : IDisposable {
     }
 
     /// <summary>
-    /// Estimates the derivatives of all columns with respect to each chest amount at a corner, by moving each chest 1% of its range into the box.
+    /// Returns the state that the linearisation at <paramref name="corner"/> gives for <paramref name="column"/>: a chest requests if its
+    /// full-load amount raises the column and is full if it lowers it; otherwise it keeps its state. The chest at its maximum, if any, goes back
+    /// to its full-load amount: the states with a chest at its maximum are all sized before the search.
+    /// </summary>
+    /// <param name="derivatives">For each chest, the derivatives of the columns, or <see langword="null"/>.</param>
+    private ChestState Target(ChestState corner, double[]?[] derivatives, int column, double tolerance) {
+        bool[] requesting = corner.ToArray();
+
+        for (int i = 0; i < requesting.Length; i++) {
+            if (derivatives[i] is double[] derivative) {
+                double gain = derivative[column] * (model.chests[i].fullLoad - model.chests[i].min);
+
+                if (gain > tolerance) {
+                    requesting[i] = true;
+                }
+                else if (gain < -tolerance) {
+                    requesting[i] = false;
+                }
+            }
+        }
+
+        return new ChestState(requesting);
+    }
+
+    /// <summary>
+    /// Estimates the derivatives of all columns with respect to each chest amount at a corner, by moving each chest 1% of its range into the range:
+    /// a full chest up, a requesting chest and the chest at its maximum down. A chest whose full-load amount is its minimum gets
+    /// <see langword="null"/>: for it, requesting and full have the same amount.
     /// </summary>
     private double[]?[] Derivatives(ChestState corner, double[] amounts, double[] baseSolution) {
         double[]?[] derivatives = new double[]?[corner.count];
 
         for (int i = 0; i < corner.count; i++) {
-            token.ThrowIfCancellationRequested();
-            double step = 0.01 * model.chests[i].delta * (corner.IsRequesting(i) ? -1 : 1);
-            double[] perturbed = (double[])amounts.Clone();
-            perturbed[i] += step;
+            RangeChest chest = model.chests[i];
 
-            if (evaluator.Evaluate(perturbed) is { status: StateClass.Balanced, recipesPerSecond: double[] solution }) {
-                double[] derivative = new double[solution.Length];
-
-                for (int column = 0; column < solution.Length; column++) {
-                    derivative[column] = (solution[column] - baseSolution[column]) / step;
-                }
-
-                derivatives[i] = derivative;
+            if (chest.fullLoad > chest.min) {
+                double step = 0.01 * chest.delta;
+                derivatives[i] = Derivative(amounts, baseSolution, i, corner.IsRequesting(i) ? -step : step);
             }
         }
 
@@ -198,9 +210,33 @@ internal sealed class SizingSearch : IDisposable {
     }
 
     /// <summary>
+    /// Returns the derivatives of all columns with respect to the amount of <paramref name="chest"/>, from the solution of the amounts moved by
+    /// <paramref name="step"/>, or <see langword="null"/> if that point is not balanced.
+    /// </summary>
+    private double[]? Derivative(double[] amounts, double[] baseSolution, int chest, double step) {
+        token.ThrowIfCancellationRequested();
+        double[] perturbed = (double[])amounts.Clone();
+        perturbed[chest] += step;
+
+        if (evaluator.Evaluate(perturbed) is not { status: StateClass.Balanced, recipesPerSecond: double[] solution }) {
+            return null;
+        }
+
+        double[] derivative = new double[solution.Length];
+
+        for (int column = 0; column < solution.Length; column++) {
+            derivative[column] = (solution[column] - baseSolution[column]) / step;
+        }
+
+        return derivative;
+    }
+
+    /// <summary>
     /// Evaluates a corner state once and records it. Returns its solution if it raised the maximum of a column, otherwise <see langword="null"/>.
     /// </summary>
     private double[]? Evaluate(ChestState state) {
+        state = model.Normalise(state);
+
         if (!visited.Add(state)) {
             return null;
         }

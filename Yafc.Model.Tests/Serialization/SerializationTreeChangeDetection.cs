@@ -43,6 +43,7 @@ public class SerializationTreeChangeDetection {
             [nameof(ProductionTable.modules)] = typeof(ModuleFillerParameters),
             [nameof(ProductionTable.selectedSurface)] = typeof(SelectedSurface),
             [nameof(ProductionTable.rangeAnalysisEnabled)] = typeof(bool),
+            [nameof(ProductionTable.fullLoadSpeed)] = typeof(float),
         },
         [typeof(RecipeRowCustomModule)] = new() {
             [nameof(RecipeRowCustomModule.module)] = typeof(IObjectWithQuality<Module>),
@@ -75,6 +76,7 @@ public class SerializationTreeChangeDetection {
             [nameof(ProductionLink.goods)] = typeof(IObjectWithQuality<Goods>),
             [nameof(ProductionLink.amount)] = typeof(float),
             [nameof(ProductionLink.amountMin)] = typeof(float?),
+            [nameof(ProductionLink.fullLoadSpeed)] = typeof(float?),
             [nameof(ProductionLink.algorithm)] = typeof(LinkAlgorithm),
         },
         [typeof(Project)] = new() {

@@ -156,7 +156,7 @@ public class ProductionTableRangeTests {
         IProductionLink implicitLink = Assert.Single(table.implicitLinks);
 
         // A scenario as the analysis would report it, with an imbalance on the implicit link of this build.
-        table.ShowScenario(new ChestScenario([a], [(a, a.rangeMin, a.amount)], [new RangeImbalance(implicitLink, 0.5f)]));
+        table.ShowScenario(new ChestScenario([a], null, [(a, a.rangeMin, a.rangeFullLoad, a.amount)], [new RangeImbalance(implicitLink, 0.5f)]));
         _ = await table.Solve(page);
 
         IProductionLink rebuilt = Assert.Single(table.implicitLinks);
@@ -204,6 +204,32 @@ public class ProductionTableRangeTests {
         Assert.Null(sheet.table.scenario);
         sheet.table.ShowChestAlone(sheet.b);
         Assert.Null(sheet.table.scenario);
+    }
+
+    [Fact]
+    public void ShowChestToggled_AChestRequestingAlone_GetsItsMaximumAboveItsFullLoadAmount() {
+        Sheet sheet = CreateSheet();
+        sheet.table.fullLoadSpeed = 0.5f;
+        sheet.b.fullLoadSpeed = 1; // The full-load amount of b is its maximum.
+
+        sheet.table.ShowChestToggled(sheet.b);
+        Assert.Equal([sheet.b], sheet.table.scenario!.fullChests);
+        Assert.Same(sheet.a, sheet.table.scenario.chestAtMax);
+        Assert.Equal(1f, sheet.table.ShownAmount(sheet.a));
+
+        sheet.table.ShowChestToggled(sheet.a);
+        Assert.Null(sheet.table.scenario!.chestAtMax);
+
+        // b alone at its maximum is b at its full-load amount: the same state as in the analysis.
+        sheet.table.ShowChestAlone(sheet.b);
+        Assert.Equal([sheet.a], sheet.table.scenario!.fullChests);
+        Assert.Null(sheet.table.scenario.chestAtMax);
+
+        // Without full chests, a chest alone at its maximum is still a scenario.
+        sheet.b.amount = 0;
+        sheet.table.ShowChestAlone(sheet.a);
+        Assert.Empty(sheet.table.scenario!.fullChests);
+        Assert.Same(sheet.a, sheet.table.scenario.chestAtMax);
     }
 
     [Fact]
@@ -495,9 +521,76 @@ public class ProductionTableRangeTests {
     }
 
     [Fact]
+    public async Task FullLoadSpeed_TheNominalStateRequestsTheFullLoadAmounts() {
+        Sheet sheet = CreateSheet();
+        sheet.waste.algorithm = LinkAlgorithm.AllowOverProduction;
+        sheet.table.fullLoadSpeed = 0.5f;
+        sheet.b.fullLoadSpeed = 1; // b always gets its full amount.
+        RecipeRow makeA = sheet.table.recipes.Single(r => r.recipe.target.name == "make-a");
+
+        RangeAnalysisResult result = await SolveAndAnalyse(sheet);
+        _ = await sheet.table.Solve(sheet.page);
+
+        Assert.Equal(0.5f, sheet.table.ShownAmount(sheet.a));
+        Assert.Equal(1f, sheet.table.ShownAmount(sheet.b));
+        Assert.Equal(0.5, makeA.recipesPerSecond, 4);
+        RangeModel model = sheet.table.rangeAnalysis!.model!;
+        Assert.Equal([0.5, 1], model.chests.Select(c => c.fullLoad));
+
+        // The analysis also sizes the state in which a is at its maximum, and b is full, which the scenario view shows.
+        RangeMaximum maximum = result.sizing!.RecipesPerSecond(makeA)!.Value;
+        Assert.Equal(1, maximum.value, 4);
+        ChestScenario scenario = result.sizing.CreateScenario(maximum);
+        Assert.Same(sheet.a, scenario.chestAtMax);
+        Assert.True(scenario.IsFull(sheet.b));
+        sheet.table.ShowScenario(scenario);
+        _ = await sheet.table.Solve(sheet.page);
+        Assert.Equal(1f, sheet.table.ShownAmount(sheet.a));
+        Assert.Equal(1, makeA.recipesPerSecond, 4);
+
+        // A new full-load speed keeps the scenario view, like an edited chest: a stays at its maximum.
+        sheet.table.fullLoadSpeed = 0.25f;
+        _ = await SolveAndAnalyse(sheet);
+        Assert.True(scenario.IsStale());
+        Assert.True(scenario.SameState(sheet.table.scenario));
+        Assert.Equal(1f, sheet.table.ShownAmount(sheet.a));
+
+        // At 100% a chest has no separate maximum: a requests (its full-load amount is its maximum), and b stays full.
+        sheet.a.fullLoadSpeed = 1;
+        _ = await SolveAndAnalyse(sheet);
+        Assert.Equal([sheet.b], sheet.table.scenario!.fullChests);
+        Assert.Null(sheet.table.scenario.chestAtMax);
+        Assert.Equal(1f, sheet.table.ShownAmount(sheet.a));
+
+        // Below 100% again, a requesting alone gets its maximum, as it did: the shown amount does not change.
+        sheet.a.fullLoadSpeed = null;
+        _ = await SolveAndAnalyse(sheet);
+        Assert.True(scenario.SameState(sheet.table.scenario));
+        Assert.Equal(1f, sheet.table.ShownAmount(sheet.a));
+    }
+
+    [Theory]
+    [InlineData(1f, null, 0f, 1f)] // 100% is exactly the amount.
+    [InlineData(0.25f, null, 0.2f, 0.4f)] // The minimum plus 25% of the range.
+    [InlineData(0.25f, 0.5f, 0f, 0.5f)] // The chest overrides the sheet.
+    [InlineData(0.25f, 2f, 0f, 1f)] // Never above the amount.
+    [InlineData(-1f, null, 0f, 0f)] // Never below the minimum.
+    [InlineData(float.NaN, null, 0f, 1f)]
+    public void RangeFullLoad_IsWithinTheRange(float sheetSpeed, float? chestSpeed, float amountMin, float expected) {
+        Sheet sheet = CreateSheet();
+        sheet.table.fullLoadSpeed = sheetSpeed;
+        sheet.a.fullLoadSpeed = chestSpeed;
+        sheet.a.amountMin = amountMin;
+
+        Assert.Equal(expected, sheet.a.rangeFullLoad, 6);
+    }
+
+    [Fact]
     public void RangeSettings_AreSavedAndLoaded() {
         Sheet sheet = CreateSheet();
         sheet.b.amountMin = 0.25f;
+        sheet.table.fullLoadSpeed = 0.3f;
+        sheet.a.fullLoadSpeed = 0.75f;
 
         ErrorCollector collector = new();
         using MemoryStream stream = new();
@@ -509,6 +602,9 @@ public class ProductionTableRangeTests {
         Assert.True(table.rangeAnalysisEnabled);
         Assert.Equal(0.25f, table.links.Single(l => l.goods == sheet.b.goods).amountMin);
         Assert.Null(table.links.Single(l => l.goods == sheet.a.goods).amountMin);
+        Assert.Equal(0.3f, table.fullLoadSpeed);
+        Assert.Equal(0.75f, table.links.Single(l => l.goods == sheet.a.goods).fullLoadSpeed);
+        Assert.Null(table.links.Single(l => l.goods == sheet.b.goods).fullLoadSpeed);
     }
 
     [Theory]

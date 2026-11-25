@@ -64,30 +64,37 @@ public sealed class RangeAnalysisResult {
 }
 
 /// <summary>
-/// A state of the chests that the sheet shows instead of the nominal state, in which all chests request: some chests are full, and their
-/// desired products have their minimum amount. It is never saved or recorded in the undo history.
+/// A state of the chests that the sheet shows instead of the nominal state, in which all chests request their full-load amounts: some chests are
+/// full, and their desired products have their minimum amount; or one chest is at its maximum and all others are full. It is never
+/// saved or recorded in the undo history.
 /// </summary>
 public sealed class ChestScenario {
     private readonly HashSet<ProductionLink> full;
-    private readonly (ProductionLink link, float min, float max)[] chests;
+    private readonly (ProductionLink link, float min, float fullLoad, float max)[] chests;
 
     /// <param name="fullChests">The desired products whose chests are full.</param>
+    /// <param name="chestAtMax">The desired product whose chest is at its maximum, or <see langword="null"/>.</param>
     /// <param name="chests">All chests of the analysed sheet, with the amounts at the time, to notice when the player edits them.</param>
     /// <param name="imbalances">For a deadlock: the links that the sheet cannot balance in this state.</param>
     /// <param name="solveImbalances">The imbalances that the normal solve of this scenario allows (see <see cref="solveImbalances"/>), or
     /// <see langword="null"/> for exactly the <paramref name="imbalances"/>.</param>
-    internal ChestScenario(IEnumerable<ProductionLink> fullChests, IEnumerable<(ProductionLink link, float min, float max)> chests,
-        IReadOnlyList<RangeImbalance> imbalances, IReadOnlyList<RangeImbalance>? solveImbalances = null) {
+    internal ChestScenario(IEnumerable<ProductionLink> fullChests, ProductionLink? chestAtMax,
+        IEnumerable<(ProductionLink link, float min, float fullLoad, float max)> chests, IReadOnlyList<RangeImbalance> imbalances,
+        IReadOnlyList<RangeImbalance>? solveImbalances = null) {
 
         this.chests = [.. chests];
         full = [.. fullChests];
         this.fullChests = [.. this.chests.Select(c => c.link).Where(full.Contains)];
+        this.chestAtMax = chestAtMax;
         this.imbalances = imbalances;
         this.solveImbalances = solveImbalances ?? imbalances;
     }
 
     /// <summary>The desired products whose chests are full, in the order of the sheet.</summary>
     public IReadOnlyList<ProductionLink> fullChests { get; }
+
+    /// <summary>The desired product whose chest is at its maximum, or <see langword="null"/>.</summary>
+    public ProductionLink? chestAtMax { get; }
 
     /// <summary>
     /// For a deadlock: the links that the sheet cannot balance in this state, the largest imbalance first. The normal solve may accept such a
@@ -105,23 +112,40 @@ public sealed class ChestScenario {
     /// <summary>Returns <see langword="true"/> if the chest of this desired product is full in this scenario.</summary>
     public bool IsFull(ProductionLink link) => full.Contains(link);
 
-    /// <summary>Returns <see langword="true"/> if <paramref name="other"/> has the same full chests.</summary>
-    public bool SameState(ChestScenario? other) => other != null && full.SetEquals(other.full);
+    /// <summary>Returns <see langword="true"/> if the chest of this desired product is at its maximum in this scenario.</summary>
+    public bool IsAtMax(ProductionLink link) => chestAtMax == link;
 
     /// <summary>
-    /// Returns <see langword="true"/> if the player changed the amount of a chest or removed it since this scenario was created.
+    /// Returns <see langword="true"/> if the chest of this desired product got its maximum in this scenario, with the amounts at the time: it was
+    /// at its maximum, or it requested and its full-load amount was its maximum.
     /// </summary>
-    internal bool IsStale() => chests.Any(c => c.link.rangeMin != c.min || c.link.amount != c.max || !c.link.owner.links.Contains(c.link));
+    internal bool GotMaximum(ProductionLink link)
+        => chestAtMax == link || (!full.Contains(link) && Array.Exists(chests, c => c.link == link && c.fullLoad >= c.max));
+
+    /// <summary>Returns <see langword="true"/> if <paramref name="other"/> has the same full chests and the same chest at its maximum.</summary>
+    public bool SameState(ChestScenario? other) => other != null && full.SetEquals(other.full) && chestAtMax == other.chestAtMax;
+
+    /// <summary>
+    /// Returns <see langword="true"/> if the player changed the amounts of a chest (also its full-load amount) or removed it since this scenario
+    /// was created.
+    /// </summary>
+    internal bool IsStale() => chests.Any(c => c.link.rangeMin != c.min || c.link.rangeFullLoad != c.fullLoad || c.link.amount != c.max
+        || !c.link.owner.links.Contains(c.link));
 
     /// <summary>
     /// Returns this scenario as a state of <paramref name="model"/>.
     /// </summary>
-    internal ChestState StateFor(RangeModel model) => new([.. model.chests.Select(c => c.link == null || !full.Contains(c.link))]);
+    internal ChestState StateFor(RangeModel model) {
+        int atMax = Array.FindIndex(model.chests, c => c.link != null && c.link == chestAtMax);
+        ChestState state = new([.. model.chests.Select(c => c.link == null || !full.Contains(c.link))]);
+
+        return model.Normalise(state.WithAtMax(atMax));
+    }
 
     /// <summary>
     /// Returns this scenario without unbalanced links: the analysis found that the player balanced it.
     /// </summary>
-    internal ChestScenario Balanced() => imbalances.Count == 0 ? this : new ChestScenario(fullChests, chests, []);
+    internal ChestScenario Balanced() => imbalances.Count == 0 ? this : new ChestScenario(fullChests, chestAtMax, chests, []);
 }
 
 /// <summary>
@@ -450,18 +474,24 @@ public sealed class RangeAnalysis {
         IReadOnlyList<RangeImbalance>? solveImbalances = null) {
 
         List<ProductionLink> full = [];
-        List<(ProductionLink link, float min, float max)> chests = [];
+        List<(ProductionLink link, float min, float fullLoad, float max)> chests = [];
+        ProductionLink? atMax = null;
 
         for (int i = 0; i < model.chests.Length; i++) {
-            if (model.chests[i].link is ProductionLink link) {
-                chests.Add((link, (float)model.chests[i].min, (float)model.chests[i].max));
+            RangeChest chest = model.chests[i];
+
+            if (chest.link is ProductionLink link) {
+                chests.Add((link, (float)chest.min, (float)chest.fullLoad, (float)chest.max));
 
                 if (!state.IsRequesting(i)) {
                     full.Add(link);
                 }
+                else if (i == state.atMax) {
+                    atMax = link;
+                }
             }
         }
 
-        return new ChestScenario(full, chests, imbalances, solveImbalances);
+        return new ChestScenario(full, atMax, chests, imbalances, solveImbalances);
     }
 }

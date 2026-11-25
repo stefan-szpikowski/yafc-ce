@@ -60,6 +60,17 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
     public bool rangeAnalysisEnabled { get; set; }
 
     /// <summary>
+    /// Gets or sets the full-load speed of this sheet in the range analysis mode, from 0 to 1: when all chests request at once, each
+    /// still gets at least its minimum plus this share of its range (its <see cref="ProductionLink.rangeFullLoad"/>), and a chest reaches its
+    /// maximum while all other chests are full. The default 1 means that all chests can request their maximum at
+    /// once. A desired product can override it (<see cref="ProductionLink.fullLoadSpeed"/>). Only the value of the root table is used.
+    /// </summary>
+    public float fullLoadSpeed { get; set; } = 1;
+
+    /// <summary>The <see cref="fullLoadSpeed"/> of the sheet, from 0 to 1.</summary>
+    internal float rootFullLoadSpeed => float.IsFinite(rootTable.fullLoadSpeed) ? Math.Clamp(rootTable.fullLoadSpeed, 0, 1) : 1;
+
+    /// <summary>
     /// Gets the range analysis of this sheet, or <see langword="null"/> if it has not run since the sheet was loaded. Only the root table has one.
     /// </summary>
     [SkipSerialization] public RangeAnalysis? rangeAnalysis { get; private set; }
@@ -82,10 +93,18 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
     private const int ScenarioHistoryLength = 10;
 
     /// <summary>
-    /// Returns the amount of a link in the state that the sheet shows: in a <see cref="scenario"/>, a full chest has its minimum.
+    /// Returns the amount of a link in the state that the sheet shows. In the range analysis mode a chest (a desired product of the root table)
+    /// requests its full-load amount; in a <see cref="scenario"/> a full chest has its minimum and the chest at its maximum its amount.
     /// </summary>
-    public float ShownAmount(IProductionLink link)
-        => link is ProductionLink productionLink && rootTable.scenario?.IsFull(productionLink) == true ? productionLink.rangeMin : link.amount;
+    public float ShownAmount(IProductionLink link) {
+        if (link is not ProductionLink chest || chest.owner != rootTable || !rootTable.rangeAnalysisEnabled || chest.amount <= 0) {
+            return link.amount;
+        }
+
+        ChestScenario? shown = rootTable.scenario;
+
+        return shown?.IsFull(chest) == true ? chest.rangeMin : shown?.IsAtMax(chest) == true ? chest.amount : chest.rangeFullLoad;
+    }
 
     /// <summary>
     /// Shows the nominal state (all chests requesting) instead of the <see cref="scenario"/>.
@@ -117,45 +136,51 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
     }
 
     /// <summary>
-    /// Shows the scenario in which only the chest of <paramref name="chest"/> requests: all other chests are full.
+    /// Shows the scenario in which only the chest of <paramref name="chest"/> requests: all other chests are full, and it requests its maximum.
     /// </summary>
     public void ShowChestAlone(ProductionLink chest) => ShowFullChests(VariableChests().Where(l => l != chest));
 
     /// <summary>
-    /// Shows the scenario in which the chests of <paramref name="fullChests"/> are full, or the nominal state if there are none.
+    /// Shows the scenario in which the chests of <paramref name="fullChests"/> are full, or the nominal state if there are none. A chest that
+    /// requests alone gets its maximum, if that is above its full-load amount, like the states of the analysis.
     /// </summary>
     private void ShowFullChests(IEnumerable<ProductionLink> fullChests) {
-        HashSet<ProductionLink> variable = [.. VariableChests()];
+        List<ProductionLink> variable = [.. VariableChests()];
         List<ProductionLink> full = [.. fullChests.Where(variable.Contains)];
+        List<ProductionLink> requesting = [.. variable.Except(full)];
+        ProductionLink? chestAtMax = requesting is [var alone] && alone.rangeFullLoad < alone.amount ? alone : null;
 
-        if (full.Count == 0) {
+        if (full.Count == 0 && chestAtMax == null) {
             ShowNominal();
 
             return;
         }
 
-        ShowScenario(new ChestScenario(full, CurrentChests(), []));
+        ShowScenario(new ChestScenario(full, chestAtMax, CurrentChests(), []));
     }
 
     /// <summary>Returns the chests of this table with their current amounts, for a new <see cref="ChestScenario"/>.</summary>
-    private IEnumerable<(ProductionLink link, float min, float max)> CurrentChests()
-        => links.Where(l => l.amount > 0).Select(l => (l, l.rangeMin, l.amount));
+    private IEnumerable<(ProductionLink link, float min, float fullLoad, float max)> CurrentChests()
+        => links.Where(l => l.amount > 0).Select(l => (l, l.rangeMin, l.rangeFullLoad, l.amount));
 
     /// <summary>
-    /// Returns <paramref name="old"/> for the current chests, after the player edited them: the same chests are full, with their new
-    /// amounts, but a chest that was removed or became a fixed target is no longer full. Returns <paramref name="old"/> itself if no chest
-    /// changed, and <see langword="null"/> if no chest is full any more (the base scenario). The unbalanced links are dropped, because they
-    /// belong to the old amounts; the next analysis checks the scenario again.
+    /// Returns <paramref name="old"/> for the current chests, after the player edited them or the full-load speed: the same chests
+    /// are full, with their new amounts, but a chest that was removed or became a fixed target is no longer full. A chest that got its maximum
+    /// keeps it while it requests alone and its full-load amount is below its maximum. Returns <paramref name="old"/> itself if no
+    /// chest changed, and <see langword="null"/> if the result is the base scenario. The unbalanced links are dropped, because they belong to
+    /// the old amounts; the next analysis checks the scenario again.
     /// </summary>
     private ChestScenario? WithCurrentChests(ChestScenario old) {
         if (!old.IsStale()) {
             return old;
         }
 
-        HashSet<ProductionLink> variable = [.. VariableChests()];
+        List<ProductionLink> variable = [.. VariableChests()];
         List<ProductionLink> full = [.. old.fullChests.Where(variable.Contains)];
+        List<ProductionLink> requesting = [.. variable.Except(full)];
+        ProductionLink? chestAtMax = requesting is [var alone] && alone.rangeFullLoad < alone.amount && old.GotMaximum(alone) ? alone : null;
 
-        return full.Count == 0 ? null : new ChestScenario(full, CurrentChests(), []);
+        return full.Count == 0 && chestAtMax == null ? null : new ChestScenario(full, chestAtMax, CurrentChests(), []);
     }
 
     /// <summary>
@@ -691,7 +716,7 @@ match:
         if (rangeAnalysisEnabled) {
             foreach (var link in links) {
                 if (link.amount > 0) {
-                    model.chests.Add(new SolverModel.Chest(((IProductionLink)link).solverIndex, link.rangeMin, link.amount, link));
+                    model.chests.Add(new SolverModel.Chest(((IProductionLink)link).solverIndex, link.rangeMin, link.rangeFullLoad, link.amount, link));
                 }
             }
         }

@@ -102,20 +102,25 @@ public class SizingSearchTests {
     }
 
     /// <summary>
-    /// For up to five chests, the simple states (at most two chests changed from "all requesting" or from "all full") are all the states, so
-    /// the search must find the same maxima and deadlocks as brute force.
+    /// For up to five chests, the simple states (at most two chests changed from "all requesting" or from "all full") and the states with one
+    /// chest alone at its maximum are all the states, so the search must find the same maxima and deadlocks as brute force.
     /// </summary>
     [Theory]
-    [InlineData(1)]
-    [InlineData(2)]
-    [InlineData(3)]
-    [InlineData(4)]
-    [InlineData(5)]
-    public void Search_EqualsBruteForce_WhenTheSimpleStatesAreAllStates(int seed) {
+    [InlineData(1, false)]
+    [InlineData(2, false)]
+    [InlineData(3, false)]
+    [InlineData(4, false)]
+    [InlineData(5, false)]
+    [InlineData(6, true)]
+    [InlineData(7, true)]
+    [InlineData(8, true)]
+    [InlineData(9, true)]
+    public void Search_EqualsBruteForce_WhenTheSimpleStatesAreAllStates(int seed, bool fullLoad) {
         Random random = new(seed);
+        int compared = 0;
 
         for (int sheet = 0; sheet < 8; sheet++) {
-            RangeModel random1 = RangeModelBuilder.Random(random, Threshold, general: sheet % 2 == 1);
+            RangeModel random1 = RangeModelBuilder.Random(random, Threshold, general: sheet % 2 == 1, fullLoad);
 
             if (random1.chests.Length > 5) {
                 continue;
@@ -128,11 +133,10 @@ public class SizingSearchTests {
 
             double[] maximum = Enumerable.Repeat(double.NegativeInfinity, model.columnCount).ToArray();
             bool anyDeadlock = false;
-            int n = model.chests.Length;
+            compared += !fullLoad || model.chests.Any(c => c.hasExcess) ? 1 : 0;
             using StateEvaluator evaluator = new(model);
 
-            for (int mask = 0; mask < 1 << n; mask++) {
-                ChestState state = new([.. Enumerable.Range(0, n).Select(i => (mask & (1 << i)) != 0)]);
+            foreach (ChestState state in RangeModelBuilder.AllStates(model)) {
                 StateResult result = evaluator.Evaluate(model.ChestAmounts(state));
                 Assert.NotEqual(StateClass.Unknown, result.status);
                 anyDeadlock |= result.status == StateClass.Deadlock;
@@ -155,6 +159,8 @@ public class SizingSearchTests {
                 }
             }
         }
+
+        Assert.True(compared >= 2, $"Only {compared} models compared.");
     }
 
     [Fact]

@@ -963,6 +963,35 @@ public class ProductionLink(ProductionTable group, IObjectWithQuality<Goods> goo
     /// <see cref="amount"/>. Desired ingredients (negative amounts) have no range, so this is their <see cref="amount"/>.
     /// </summary>
     public float rangeMin => amount <= 0 ? amount : Math.Clamp(amountMin ?? 0, 0, amount);
+
+    /// <summary>
+    /// The full-load speed of this desired product in the range analysis mode, from 0 to 1, overriding the sheet's
+    /// <see cref="ProductionTable.fullLoadSpeed"/>; <see langword="null"/> means the sheet's value. Like <see cref="amountMin"/>, it is ignored
+    /// when the mode is off, but kept. Use <see cref="rangeFullLoadSpeed"/> to read the value in effect.
+    /// </summary>
+    public float? fullLoadSpeed { get; set; }
+
+    /// <summary>The full-load speed in effect, from 0 to 1: <see cref="fullLoadSpeed"/>, or the sheet's if it is not set.</summary>
+    public float rangeFullLoadSpeed => fullLoadSpeed is float speed && float.IsFinite(speed) ? Math.Clamp(speed, 0, 1) : owner.rootFullLoadSpeed;
+
+    /// <summary>
+    /// The full-load amount of this desired product in the range analysis mode: what its chest requests when all chests request at
+    /// once, <see cref="rangeMin"/> plus <see cref="rangeFullLoadSpeed"/> of the range up to <see cref="amount"/> (exactly <see cref="amount"/>
+    /// at 100%). Desired ingredients have no range, so this is their <see cref="amount"/>.
+    /// </summary>
+    public float rangeFullLoad {
+        get {
+            float speed = rangeFullLoadSpeed;
+
+            if (amount <= 0 || speed >= 1) {
+                return amount;
+            }
+
+            float min = rangeMin;
+
+            return Math.Clamp(min + (speed * (amount - min)), min, amount);
+        }
+    }
     public UnitOfMeasure flowUnitOfMeasure => goods.target.flowUnitOfMeasure;
 
     // computed variables
