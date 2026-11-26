@@ -45,15 +45,15 @@ public sealed class RangeSizing {
         design = data.design; // Never modified: the accumulator replaces it.
         designComplete = data.designComplete;
         designFromClean = data.designFromClean;
-        hasDesignValues = model.chests.Length > 1 || model.chests.Any(c => c.hasExcess);
+        hasDesignValues = model.chests.Any(c => c.hasExcess);
     }
 
     /// <summary><see langword="true"/> if the search finished; otherwise the maxima may still grow.</summary>
     public bool isFinished { get; private set; }
 
     /// <summary>
-    /// <see langword="true"/> if the design values can differ from the nominal values: there are several chests, or a chest has a
-    /// full-load speed below 100%.
+    /// <see langword="true"/> if the design values can differ from the nominal values: a chest has a full-load speed below 100%. At
+    /// 100% the nominal values are the design target, so the sheet does not offer the design values.
     /// </summary>
     public bool hasDesignValues { get; }
 
