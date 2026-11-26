@@ -404,6 +404,9 @@ goodsHaveNoProduction:;
             }
 
             Click click;
+            var rowMaximum = view.RowMaximum(recipe);
+            float? designCount = rowMaximum?.maximum.design is double designRate ? recipe.BuildingCountAt(designRate) : null;
+
             using (var group = gui.EnterGroup(default, RectAllocator.Stretch, spacing: 0f)) {
                 group.SetWidth(3f);
                 if (recipe is { fixedBuildings: > 0, fixedFuel: false, fixedIngredient: null, fixedProduct: null, hierarchyEnabled: true }) {
@@ -418,11 +421,13 @@ goodsHaveNoProduction:;
                     click = (Click)evt;
                 }
                 else {
-                    click = gui.BuildFactorioObjectWithAmount(recipe.entity, recipe.buildingCount, ButtonDisplayStyle.ProductionTableUnscaled);
+                    click = gui.BuildFactorioObjectWithAmount(recipe.entity, view.MainAmount(recipe.buildingCount, designCount),
+                        ButtonDisplayStyle.ProductionTableUnscaled, prefix: view.AmountPrefix(designCount));
                 }
 
-                if (view.RowMaximum(recipe) is (RangeSizing sizing, RangeMaximum maximum)) {
-                    view.BuildRangeMaximum(gui, recipe, sizing, recipe.buildingCount, recipe.BuildingCountAt(maximum.value), maximum, UnitOfMeasure.None, false);
+                if (rowMaximum is (RangeSizing sizing, RangeMaximum maximum)) {
+                    view.BuildRangeMaximum(gui, recipe, sizing, recipe.buildingCount, designCount, recipe.BuildingCountAt(maximum.value), maximum,
+                        UnitOfMeasure.None, false);
                 }
 
                 if (recipe.builtBuildings != null) {
@@ -472,14 +477,15 @@ goodsHaveNoProduction:;
             gui.AllocateSpacing(0.5f);
             if (recipe.fuel != Database.voidEnergy || recipe.entity == null || recipe.entity.target.energy.type != EntityEnergyType.Void) {
                 var (fuel, fuelAmount, fuelLink, _) = recipe.FuelInformation;
-                var rowMaximum = view.RowMaximum(recipe);
+                float? designFuel = rowMaximum?.maximum.design is double fuelRate ? recipe.FuelInformationAt(fuelRate).Amount : null;
 
                 using (var group = gui.EnterGroup(default, RectAllocator.Stretch, spacing: 0f)) {
                     group.SetWidth(3f);
-                    view.BuildGoodsIcon(gui, fuel, fuelLink, fuelAmount, ProductDropdownType.Fuel, recipe, recipe.linkRoot, HintLocations.OnProducingRecipes);
+                    view.BuildGoodsIcon(gui, fuel, fuelLink, view.MainAmount(fuelAmount, designFuel), ProductDropdownType.Fuel, recipe, recipe.linkRoot,
+                        HintLocations.OnProducingRecipes, amountPrefix: view.AmountPrefix(designFuel));
 
                     if (rowMaximum is (_, var maximum)) {
-                        view.BuildRowGoodsMaximum(gui, recipe, rowMaximum, fuel, fuelAmount, recipe.FuelInformationAt(maximum.value).Amount);
+                        view.BuildRowGoodsMaximum(gui, recipe, rowMaximum, fuel, fuelAmount, designFuel, recipe.FuelInformationAt(maximum.value).Amount);
                     }
                 }
             }
@@ -495,18 +501,23 @@ goodsHaveNoProduction:;
             Quality accumulatorQuality = recipe.GetVariant(Database.qualities.all.OrderBy(q => q.level).ToArray());
             float requiredAccumulators = RequiredAccumulators(recipe, recipe.buildingCount, accumulator, accumulatorQuality);
             IObjectWithQuality<Entity> accumulatorWithQuality = accumulator.With(accumulatorQuality);
+            var rowMaximum = view.RowMaximum(recipe);
+            float? designAccumulators = rowMaximum?.maximum.design is double designRate
+                ? RequiredAccumulators(recipe, recipe.BuildingCountAt(designRate), accumulator, accumulatorQuality) : null;
 
             using (var group = gui.EnterGroup(default, RectAllocator.Stretch, spacing: 0f)) {
                 group.SetWidth(3f);
 
-                if (gui.BuildFactorioObjectWithAmount(accumulatorWithQuality, requiredAccumulators, ButtonDisplayStyle.ProductionTableUnscaled) == Click.Left) {
+                if (gui.BuildFactorioObjectWithAmount(accumulatorWithQuality, view.MainAmount(requiredAccumulators, designAccumulators),
+                    ButtonDisplayStyle.ProductionTableUnscaled, prefix: view.AmountPrefix(designAccumulators)) == Click.Left) {
+
                     ShowAccumulatorDropdown(gui, recipe, accumulator, accumulatorQuality);
                 }
 
                 // The accumulators of the row depend only on its building count, so the worst case is the count at its worst building count.
-                if (view.RowMaximum(recipe) is (RangeSizing sizing, RangeMaximum maximum)) {
+                if (rowMaximum is (RangeSizing sizing, RangeMaximum maximum)) {
                     float worst = RequiredAccumulators(recipe, recipe.BuildingCountAt(maximum.value), accumulator, accumulatorQuality);
-                    view.BuildRangeMaximum(gui, recipe, sizing, requiredAccumulators, worst, maximum, UnitOfMeasure.None, false,
+                    view.BuildRangeMaximum(gui, recipe, sizing, requiredAccumulators, designAccumulators, worst, maximum, UnitOfMeasure.None, false,
                         LSs.RangeAnalysisMaximumAccumulatorsHint);
                 }
             }
@@ -779,13 +790,16 @@ goodsHaveNoProduction:;
             else if (recipe.recipe != null) {
                 var rowMaximum = view.RowMaximum(recipe);
                 using var maxima = rowMaximum is (_, var maximum) ? recipe.IngredientsAt(maximum.value).GetEnumerator() : null;
+                using var designs = rowMaximum?.maximum.design is double designRate ? recipe.IngredientsAt(designRate).GetEnumerator() : null;
 
                 foreach (var (goods, amount, link, variants) in recipe.Ingredients) {
                     grid.Next();
-                    view.BuildGoodsIcon(gui, goods, link, amount, ProductDropdownType.Ingredient, recipe, recipe.linkRoot, HintLocations.OnProducingRecipes, variants);
+                    float? design = designs?.MoveNext() == true ? designs.Current.Amount : null;
+                    view.BuildGoodsIcon(gui, goods, link, view.MainAmount(amount, design), ProductDropdownType.Ingredient, recipe, recipe.linkRoot,
+                        HintLocations.OnProducingRecipes, variants, amountPrefix: view.AmountPrefix(design));
 
                     if (maxima?.MoveNext() == true) {
-                        view.BuildRowGoodsMaximum(gui, recipe, rowMaximum, goods, amount, maxima.Current.Amount);
+                        view.BuildRowGoodsMaximum(gui, recipe, rowMaximum, goods, amount, design, maxima.Current.Amount);
                     }
                 }
             }
@@ -802,35 +816,38 @@ goodsHaveNoProduction:;
             else if (recipe.recipe != null) {
                 var rowMaximum = view.RowMaximum(recipe);
                 using var maxima = rowMaximum is (_, var maximum) ? recipe.ProductsAt(maximum.value).GetEnumerator() : null;
+                using var designs = rowMaximum?.maximum.design is double designRate ? recipe.ProductsAt(designRate).GetEnumerator() : null;
 
                 foreach (var (goods, amount, link, percentSpoiled) in recipe.Products) {
                     grid.Next();
+                    float? design = designs?.MoveNext() == true ? designs.Current.Amount : null;
+                    float main = view.MainAmount(amount, design);
                     // Spoilage only makes sense for perishable products; non-spoilable items have no freshness to report.
                     if (goods?.target is not Item { spoilResult: not null }) {
-                        view.BuildGoodsIcon(gui, goods, link, amount, ProductDropdownType.Product, recipe, recipe.linkRoot, HintLocations.OnConsumingRecipes);
+                        view.BuildGoodsIcon(gui, goods, link, main, ProductDropdownType.Product, recipe, recipe.linkRoot, HintLocations.OnConsumingRecipes, amountPrefix: view.AmountPrefix(design));
                     }
                     else if (recipe.recipe.target is Recipe { preserveProducts: true }) {
-                        view.BuildGoodsIcon(gui, goods, link, amount, ProductDropdownType.Product, recipe, recipe.linkRoot, new() {
+                        view.BuildGoodsIcon(gui, goods, link, main, ProductDropdownType.Product, recipe, recipe.linkRoot, new() {
                             HintLocations = HintLocations.OnConsumingRecipes,
                             ExtraSpoilInformation = gui => gui.BuildText(LSs.ProductionTableOutputPreservedInMachine, TextBlockDisplayStyle.WrappedText)
-                        });
+                        }, amountPrefix: view.AmountPrefix(design));
                     }
                     else if (percentSpoiled == null) {
-                        view.BuildGoodsIcon(gui, goods, link, amount, ProductDropdownType.Product, recipe, recipe.linkRoot, HintLocations.OnConsumingRecipes);
+                        view.BuildGoodsIcon(gui, goods, link, main, ProductDropdownType.Product, recipe, recipe.linkRoot, HintLocations.OnConsumingRecipes, amountPrefix: view.AmountPrefix(design));
                     }
                     else if (percentSpoiled == 0) {
-                        view.BuildGoodsIcon(gui, goods, link, amount, ProductDropdownType.Product, recipe, recipe.linkRoot,
-                            new() { HintLocations = HintLocations.OnConsumingRecipes, ExtraSpoilInformation = gui => gui.BuildText(LSs.ProductionTableOutputAlwaysFresh) });
+                        view.BuildGoodsIcon(gui, goods, link, main, ProductDropdownType.Product, recipe, recipe.linkRoot,
+                            new() { HintLocations = HintLocations.OnConsumingRecipes, ExtraSpoilInformation = gui => gui.BuildText(LSs.ProductionTableOutputAlwaysFresh) }, amountPrefix: view.AmountPrefix(design));
                     }
                     else {
-                        view.BuildGoodsIcon(gui, goods, link, amount, ProductDropdownType.Product, recipe, recipe.linkRoot, new() {
+                        view.BuildGoodsIcon(gui, goods, link, main, ProductDropdownType.Product, recipe, recipe.linkRoot, new() {
                             HintLocations = HintLocations.OnConsumingRecipes,
                             ExtraSpoilInformation = gui => gui.BuildText(LSs.ProductionTableOutputFixedSpoilage.L(DataUtils.FormatAmount(percentSpoiled.Value, UnitOfMeasure.Percent)))
-                        });
+                        }, amountPrefix: view.AmountPrefix(design));
                     }
 
                     if (maxima?.MoveNext() == true) {
-                        view.BuildRowGoodsMaximum(gui, recipe, rowMaximum, goods, amount, maxima.Current.Amount);
+                        view.BuildRowGoodsMaximum(gui, recipe, rowMaximum, goods, amount, design, maxima.Current.Amount);
                     }
                 }
             }
@@ -1278,9 +1295,14 @@ goodsHaveNoProduction:;
                         model.ShowChestToggled(link);
                     }
 
-                    // With one chest that can be full, it requests alone in the nominal state.
-                    if (model.VariableChests().Skip(1).Any()
-                        && gui.BuildButton(LSs.RangeAnalysisShowAlone).WithTooltip(gui, LSs.RangeAnalysisShowAloneHint) && gui.CloseDropdown()) {
+                    // This chest alone: it requests its maximum while all other chests are full. When its full-load amount is below its maximum,
+                    // this is one of the scenarios of the design values, and the button says that the chest is at its maximum. With one
+                    // chest at 100%, it is the base scenario.
+                    bool aboveFullLoad = link.rangeFullLoad < link.amount;
+
+                    if ((aboveFullLoad || model.VariableChests().Skip(1).Any())
+                        && gui.BuildButton(aboveFullLoad ? LSs.RangeAnalysisShowAtMaximum : LSs.RangeAnalysisShowAlone)
+                            .WithTooltip(gui, aboveFullLoad ? LSs.RangeAnalysisShowAtMaximumHint : LSs.RangeAnalysisShowAloneHint) && gui.CloseDropdown()) {
 
                         model.ShowChestAlone(link);
                     }
@@ -1562,14 +1584,40 @@ goodsHaveNoProduction:;
     /// <summary>
     /// Builds the worst case under the amount of an ingredient, product or fuel of a recipe row (<see cref="BuildRangeMaximum"/>).
     /// </summary>
-    /// <param name="shown">The amount that the sheet shows.</param>
+    /// <param name="shown">The amount in the plan that the sheet solved (the nominal state or a scenario).</param>
+    /// <param name="design">The amount at the design recipes per second of the row, or <see langword="null"/>.</param>
     /// <param name="maximum">The amount at the largest recipes per second of the row.</param>
     private void BuildRowGoodsMaximum(ImGui gui, RecipeRow recipe, (RangeSizing sizing, RangeMaximum maximum)? rowMaximum, IObjectWithQuality<Goods>? goods, float shown,
-        float maximum) {
+        float? design, float maximum) {
 
         if (goods != null && rowMaximum is var (sizing, source)) {
-            BuildRangeMaximum(gui, recipe, sizing, shown, maximum, source, goods.target.flowUnitOfMeasure, false);
+            BuildRangeMaximum(gui, recipe, sizing, shown, design, maximum, source, goods.target.flowUnitOfMeasure, false);
         }
+    }
+
+    /// <summary>
+    /// <see langword="true"/> if the sheet shows the design values of the range analysis as its main numbers, instead of the plan.
+    /// </summary>
+    private bool designView => model.showDesignValues && model.scenario == null && rangeSizing is { hasDesignValues: true };
+
+    /// <summary>Returns the main number of an amount: its design value in the design view, otherwise the amount of the plan.</summary>
+    private float MainAmount(float shown, float? design) => designView && design is float value ? value : shown;
+
+    /// <summary>Returns "~" for an amount that shows its design value (<see cref="MainAmount"/>), otherwise <see langword="null"/>.</summary>
+    private string? AmountPrefix(float? design) => designView && design != null ? "~" : null;
+
+    /// <summary>
+    /// Returns <see langword="true"/> if a worst case is far above its design value: more than 1.5 times, and for counts (buildings,
+    /// accumulators) only if the player would have to build one more; a worst case above a design value of 0 counts too, unless it is numerical
+    /// noise.
+    /// </summary>
+    private static bool DeviatesFromDesign(float design, float maximum, UnitOfMeasure unit) {
+        if (maximum <= design * 1.5f) {
+            return false;
+        }
+
+        // A small margin, so that a count that is whole up to the precision of the solver does not round up.
+        return unit == UnitOfMeasure.None ? MathF.Ceiling(maximum - 1e-4f) > MathF.Ceiling(design - 1e-4f) : maximum > MinimumShownMaximum;
     }
 
     /// <summary>
@@ -1581,20 +1629,31 @@ goodsHaveNoProduction:;
     /// <param name="owner">The recipe row or the table that shows the amount. When the player clicks the worst case, it stays at the same place
     /// on the screen while the sheet switches to the state (<see cref="MaximumAnchor"/>).</param>
     /// <param name="sizing">The sizing that gives the value.</param>
-    /// <param name="shown">The amount that the sheet shows.</param>
+    /// <param name="shown">The amount in the plan that the sheet solved: the nominal state or a scenario.</param>
+    /// <param name="design">The design value of the amount, or <see langword="null"/> if it is not known.</param>
     /// <param name="maximum">The worst case.</param>
     /// <param name="source">The maximum of the analysis, with the state that produced it.</param>
     /// <param name="unit">The unit of the amounts.</param>
     /// <param name="isTotal"><see langword="true"/> if the amount is a total over rows, such as the flow of a table.</param>
     /// <param name="hint">If not <see langword="null"/>, a line of the tooltip that says how the worst case is computed.</param>
-    private void BuildRangeMaximum(ImGui gui, object owner, RangeSizing sizing, float shown, float maximum, RangeMaximum source, UnitOfMeasure unit,
-        bool isTotal, string? hint = null) {
+    /// <remarks>
+    /// When the sheet has design values, outside a scenario, the worst case is compared with the design value instead of the shown amount, and it
+    /// is orange when it is far above it; its tooltip gives the nominal and the design value.
+    /// </remarks>
+    private void BuildRangeMaximum(ImGui gui, object owner, RangeSizing sizing, float shown, float? design, float maximum, RangeMaximum source,
+        UnitOfMeasure unit, bool isTotal, string? hint = null) {
 
-        float value = model.scenario == null ? MathF.Max(maximum, shown) : maximum;
+        bool withDesign = model.scenario == null && sizing.hasDesignValues && design != null;
+        float compared = withDesign ? design!.Value : shown; // null-forgiving: withDesign checks it.
+        float value = model.scenario == null ? MathF.Max(maximum, compared) : maximum;
         bool running = !sizing.isFinished || model.rangeAnalysis?.result.sizing != sizing;
         string amount = DataUtils.FormatAmount(value, unit);
-        // A worst case that equals the shown amount is faint (light grey); a larger one is dark grey, so it stands out.
-        SchemeColor color = amount == DataUtils.FormatAmount(shown, unit) ? SchemeColor.GreyAlt : SchemeColor.BackgroundIconAlt;
+        bool deviates = withDesign && DeviatesFromDesign(compared, value, unit);
+        // A worst case that equals the compared amount is faint (light grey); a larger one is dark grey, so it stands out; one far above the
+        // design value is orange.
+        // The darker orange of the warnings stands out better on the light theme, the brighter one on the dark theme.
+        SchemeColor orange = Preferences.Instance.darkMode ? SchemeColor.WarningIcon : SchemeColor.WarningAlt;
+        SchemeColor color = deviates ? orange : amount == DataUtils.FormatAmount(compared, unit) ? SchemeColor.GreyAlt : SchemeColor.BackgroundIconAlt;
         gui.BuildText("^" + amount + (running ? "…" : ""), TextBlockDisplayStyle.Centered with { Color = color });
         int occurrence = maximumOccurrences.GetValueOrDefault(owner);
         maximumOccurrences[owner] = occurrence + 1;
@@ -1623,6 +1682,25 @@ goodsHaveNoProduction:;
 
             if (hint != null) {
                 tooltip += "\n" + hint;
+            }
+
+            if (withDesign) {
+                // The three values in increasing order, each in its own paragraph: nominal, design value, worst case.
+                string designText = LSs.RangeAnalysisDesignValue.L(DataUtils.FormatAmount(compared, unit));
+
+                if (!sizing.designComplete && sizing.isFinished) {
+                    designText += "\n" + LSs.RangeAnalysisDesignIncomplete;
+                }
+
+                if (!sizing.designFromShares) {
+                    designText += "\n" + LSs.RangeAnalysisDesignWithoutShares;
+                }
+
+                if (deviates) {
+                    tooltip += "\n" + LSs.RangeAnalysisMaximumDeviates;
+                }
+
+                tooltip = LSs.RangeAnalysisNominalValue.L(DataUtils.FormatAmount(shown, unit)) + "\n\n" + designText + "\n\n" + tooltip + "\n";
             }
 
             gui.ShowTooltip(gui.lastRect, tooltip + "\n" + LSs.RangeAnalysisMaximumClick, 20f);
@@ -1787,10 +1865,12 @@ goodsHaveNoProduction:;
     /// <param name="variants">If not <see langword="null"/>, the fluid variants (temperatures) that are valid for this particular ingredient.
     /// This may exclude some fluid temperatures that aren't acceptable for the current <paramref name="recipe"/>. This is always
     /// <see cref="null"/> if <paramref name="recipe"/> is <see cref="null"/>.</param>
+    /// <param name="amountPrefix">If not <see langword="null"/>, a text before the amount, such as "~" for a design value.</param>
     /// <param name="produced"><see langword="false"/> if the icon is a product that the shown state does not make (in the range analysis mode, a
     /// goods listed for its worst case), so it is not overproduced either, even when the flags of its link say so (a degenerate basis).</param>
     private void BuildGoodsIcon(ImGui gui, IObjectWithQuality<Goods>? goods, IProductionLink? link, float amount, ProductDropdownType dropdownType,
-        RecipeRow? recipe, ProductionTable context, ObjectTooltipOptions tooltipOptions, Goods[]? variants = null, bool produced = true) {
+        RecipeRow? recipe, ProductionTable context, ObjectTooltipOptions tooltipOptions, Goods[]? variants = null, string? amountPrefix = null,
+        bool produced = true) {
 
         SchemeColor iconColor;
         bool drawTransparent = false;
@@ -1853,7 +1933,7 @@ goodsHaveNoProduction:;
         }
         else {
             evt = (GoodsWithAmountEvent)gui.BuildFactorioObjectWithAmount(goods, displayAmount, ButtonDisplayStyle.ProductionTableScaled(iconColor, drawTransparent),
-                TextBlockDisplayStyle.Centered with { Color = textColor }, tooltipOptions: tooltipOptions);
+                TextBlockDisplayStyle.Centered with { Color = textColor }, tooltipOptions: tooltipOptions, prefix: amountPrefix);
         }
 
         switch (evt) {
@@ -1921,11 +2001,12 @@ goodsHaveNoProduction:;
             initializeDrawArea = null;
 
             grid.Next();
-            BuildGoodsIcon(gui, flow[i].goods, flow[i].link, amt, ProductDropdownType.Product, null, context, HintLocations.OnConsumingRecipes,
-                produced: produced);
+            float? design = maximum?.design is double designAmount ? MathF.Max((float)designAmount, 0) : null;
+            BuildGoodsIcon(gui, flow[i].goods, flow[i].link, MainAmount(amt, design), ProductDropdownType.Product, null, context,
+                HintLocations.OnConsumingRecipes, amountPrefix: AmountPrefix(design), produced: produced);
 
             if (sizing != null && maximum is RangeMaximum max) {
-                BuildRangeMaximum(gui, table, sizing, amt, (float)max.value, max, flow[i].goods.target.flowUnitOfMeasure, true);
+                BuildRangeMaximum(gui, table, sizing, amt, design, (float)max.value, max, flow[i].goods.target.flowUnitOfMeasure, true);
             }
         }
     }
@@ -2076,11 +2157,13 @@ goodsHaveNoProduction:;
             }
 
             float shown = MathF.Max(-flow.amount, 0);
+            float? design = maximum?.design is double designAmount ? MathF.Max((float)designAmount, 0) : null;
             grid.Next();
-            BuildGoodsIcon(gui, flow.goods, flow.link, shown, ProductDropdownType.Ingredient, null, context, HintLocations.OnProducingRecipes);
+            BuildGoodsIcon(gui, flow.goods, flow.link, MainAmount(shown, design), ProductDropdownType.Ingredient, null, context,
+                HintLocations.OnProducingRecipes, amountPrefix: AmountPrefix(design));
 
             if (sizing != null && maximum is RangeMaximum max) {
-                BuildRangeMaximum(gui, table, sizing, shown, (float)max.value, max, flow.goods.target.flowUnitOfMeasure, true);
+                BuildRangeMaximum(gui, table, sizing, shown, design, (float)max.value, max, flow.goods.target.flowUnitOfMeasure, true);
             }
         }
     }
@@ -2128,6 +2211,11 @@ goodsHaveNoProduction:;
         ChestScenario? witness = finished?.witness;
         bool updating = model.rangeAnalysis?.result.isRunning ?? true;
         (string label, Action action) backToBase = (LSs.RangeAnalysisBackToNominal, model.ShowNominal);
+
+        if (designView) {
+            BuildRangeAnalysisBanner(gui, SchemeColor.Primary, SchemeColor.PrimaryText, updating, LSs.RangeAnalysisShowingDesignValues,
+                LSs.RangeAnalysisDesignValuesHint, null, backToBase);
+        }
 
         if (shown != null) {
             // While the analysis runs again after an edit, the scenario keeps the imbalances of the previous analysis.
@@ -2462,6 +2550,12 @@ goodsHaveNoProduction:;
                 table.RecordUndo().fullLoadSpeed = Math.Clamp(speed.Value, 0, 1);
                 gui.Rebuild();
             }
+        }
+
+        // The design values differ from the nominal values with several chests or below 100%. The banner of the design view explains
+        // them.
+        if (!designView && rangeSizing is { hasDesignValues: true } && gui.BuildLink(LSs.RangeAnalysisShowDesignValues)) {
+            table.ShowDesignValues();
         }
     }
 

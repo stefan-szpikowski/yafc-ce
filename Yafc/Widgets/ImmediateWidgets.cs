@@ -328,8 +328,9 @@ public static class ImmediateWidgets {
     /// <param name="goods">Draw the icon for this object, or an empty box if this is <see langword="null"/>.</param>
     /// <param name="amount">Display this value and unit.</param>
     /// <param name="useScale">If <see langword="true"/>, this icon will be displayed at <see cref="ProjectPreferences.iconScale"/>, instead of at 100% scale.</param>
+    /// <param name="prefix">If not <see langword="null"/>, a text before the amount.</param>
     public static Click BuildFactorioObjectWithAmount(this ImGui gui, IFactorioObjectWrapper? goods, DisplayAmount amount, ButtonDisplayStyle buttonDisplayStyle,
-        TextBlockDisplayStyle? textDisplayStyle = null, ObjectTooltipOptions tooltipOptions = default) {
+        TextBlockDisplayStyle? textDisplayStyle = null, ObjectTooltipOptions tooltipOptions = default, string? prefix = null) {
         textDisplayStyle ??= new(Alignment: RectAlignment.Middle);
         using (gui.EnterFixedPositioning(buttonDisplayStyle.Size, buttonDisplayStyle.Size, default)) {
             gui.allocator = RectAllocator.Stretch;
@@ -337,7 +338,7 @@ public static class ImmediateWidgets {
             Click clicked = gui.BuildFactorioObjectButton(goods, buttonDisplayStyle, tooltipOptions);
 
             if (goods != null) {
-                gui.BuildText(DataUtils.FormatAmount(amount.Value, amount.Unit), textDisplayStyle);
+                gui.BuildText(prefix + DataUtils.FormatAmount(amount.Value, amount.Unit), textDisplayStyle);
                 if (InputSystem.Instance.control && gui.BuildButton(gui.lastRect, SchemeColor.None, SchemeColor.Grey) == ButtonEvent.MouseOver) {
                     ShowPrecisionValueTooltip(gui, amount, goods);
                 }
