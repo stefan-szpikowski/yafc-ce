@@ -1,0 +1,209 @@
+﻿using System;
+
+namespace Yafc.Model;
+
+/// <summary>
+/// The largest value of a quantity over the chest states that the range analysis sized, and the state that produced it.
+/// </summary>
+public readonly struct RangeMaximum {
+    internal RangeMaximum(double value, bool[] state) {
+        this.value = value;
+        this.state = state;
+    }
+
+    /// <summary>The largest value found.</summary>
+    public double value { get; }
+
+    /// <summary>The state that produced <see cref="value"/>: for each chest of the analysed model, <see langword="true"/> if it requests.</summary>
+    internal bool[] state { get; }
+}
+
+/// <summary>
+/// An immutable snapshot of the sizing of the range analysis (Stage B): the largest recipes per second of every row, and the largest
+/// flows of the tables and links, over the states analysed so far. The values are lower bounds of the true maxima ("worst case found").
+/// </summary>
+public sealed class RangeSizing {
+    private readonly RangeModel model;
+    private readonly double[] columnMax;
+    private readonly bool[]?[] columnState;
+    private readonly double[] productionMax;
+    private readonly bool[]?[] productionState;
+    private readonly double[] surplusMax;
+    private readonly bool[]?[] surplusState;
+    private readonly double[] consumptionMax;
+    private readonly bool[]?[] consumptionState;
+    private readonly double[] linkMax;
+    private readonly bool[]?[] linkState;
+
+    internal RangeSizing(RangeModel model, SizingAccumulator data, bool isFinished) {
+        this.model = model;
+        this.isFinished = isFinished;
+        stateCount = data.stateCount;
+        columnMax = [.. data.columnMax];
+        columnState = [.. data.columnState];
+        productionMax = [.. data.productionMax];
+        productionState = [.. data.productionState];
+        surplusMax = [.. data.surplusMax];
+        surplusState = [.. data.surplusState];
+        consumptionMax = [.. data.consumptionMax];
+        consumptionState = [.. data.consumptionState];
+        linkMax = [.. data.linkMax];
+        linkState = [.. data.linkState];
+    }
+
+    /// <summary><see langword="true"/> if the search finished; otherwise the maxima may still grow.</summary>
+    public bool isFinished { get; private set; }
+
+    /// <summary>Returns this snapshot marked as final, when the search stopped early (it failed).</summary>
+    internal RangeSizing AsFinished() {
+        RangeSizing copy = (RangeSizing)MemberwiseClone(); // The arrays are never modified, so they can be shared.
+        copy.isFinished = true;
+
+        return copy;
+    }
+
+    /// <summary>The number of chest states that were sized.</summary>
+    public int stateCount { get; }
+
+    /// <summary>Returns the largest recipes per second of a recipe row, or <see langword="null"/> if the row was not analysed.</summary>
+    public RangeMaximum? RecipesPerSecond(RecipeRow row) {
+        int column = model.flowLayout?.Column(row) ?? -1;
+
+        return column < 0 ? null : ColumnMaximum(column);
+    }
+
+    /// <summary>Returns the largest recipes per second of a column, or <see langword="null"/> if no state was sized.</summary>
+    internal RangeMaximum? ColumnMaximum(int column) => Maximum(columnMax, columnState, column);
+
+    /// <summary>
+    /// Returns the largest production minus consumption of a goods in the flow of a table, or <see langword="null"/>.
+    /// </summary>
+    /// <param name="table">The table.</param>
+    /// <param name="goods">The goods.</param>
+    /// <param name="summary"><see langword="true"/> for the summary of the table, which subtracts the amount of the goods' link (the requested
+    /// amount of a desired product), like the sheet does.</param>
+    public RangeMaximum? TableProduction(ProductionTable table, IObjectWithQuality<Goods> goods, bool summary) {
+        int entry = model.flowLayout?.Entry(table, goods) ?? -1;
+
+        return entry < 0 ? null : summary ? Maximum(surplusMax, surplusState, entry) : Maximum(productionMax, productionState, entry);
+    }
+
+    /// <summary>Returns the largest consumption minus production of a goods in the flow of a table, or <see langword="null"/>.</summary>
+    public RangeMaximum? TableConsumption(ProductionTable table, IObjectWithQuality<Goods> goods) {
+        int entry = model.flowLayout?.Entry(table, goods) ?? -1;
+
+        return entry < 0 ? null : Maximum(consumptionMax, consumptionState, entry);
+    }
+
+    /// <summary>Returns the largest production of the goods of a link by the rows that use the link, or <see langword="null"/>.</summary>
+    public RangeMaximum? LinkProduction(IProductionLink link) {
+        int row = model.RowOf(link);
+
+        return row < 0 ? null : Maximum(linkMax, linkState, row);
+    }
+
+    /// <summary>
+    /// Creates the scenario of the state that produced a maximum, for the scenario view. Only balanced states are sized.
+    /// </summary>
+    public ChestScenario CreateScenario(RangeMaximum maximum) => RangeAnalysis.BalancedScenario(model, maximum.state);
+
+    private static RangeMaximum? Maximum(double[] values, bool[]?[] states, int index)
+        => states[index] is bool[] state ? new RangeMaximum(values[index], state) : null;
+}
+
+/// <summary>
+/// Collects the maxima of Stage B on its background thread. <see cref="RangeSizing"/> takes immutable snapshots of it.
+/// </summary>
+internal sealed class SizingAccumulator {
+    private readonly RangeModel model;
+    private readonly double[] flows;
+
+    public SizingAccumulator(RangeModel model) {
+        this.model = model;
+        int entries = model.flowLayout?.entryCount ?? 0;
+        columnMax = new double[model.columnCount];
+        columnState = new bool[]?[model.columnCount];
+        productionMax = new double[entries];
+        productionState = new bool[]?[entries];
+        surplusMax = new double[entries];
+        surplusState = new bool[]?[entries];
+        consumptionMax = new double[entries];
+        consumptionState = new bool[]?[entries];
+        linkMax = new double[model.rowCount];
+        linkState = new bool[]?[model.rowCount];
+        flows = new double[entries];
+    }
+
+    public double[] columnMax { get; }
+    public bool[]?[] columnState { get; }
+    public double[] productionMax { get; }
+    public bool[]?[] productionState { get; }
+    public double[] surplusMax { get; }
+    public bool[]?[] surplusState { get; }
+    public double[] consumptionMax { get; }
+    public bool[]?[] consumptionState { get; }
+    public double[] linkMax { get; }
+    public bool[]?[] linkState { get; }
+    public int stateCount { get; private set; }
+
+    /// <summary>
+    /// Records the solution of a balanced state. Returns <see langword="true"/> if it raised the maximum of a column.
+    /// </summary>
+    public bool Record(bool[] state, double[] chestAmounts, double[] recipesPerSecond) {
+        stateCount++;
+        bool improved = false;
+
+        for (int column = 0; column < recipesPerSecond.Length; column++) {
+            improved |= Update(columnMax, columnState, column, recipesPerSecond[column], state);
+        }
+
+        if (model.flowLayout is RangeFlowLayout layout) {
+            layout.Evaluate(recipesPerSecond, flows);
+
+            for (int entry = 0; entry < flows.Length; entry++) {
+                var (chest, amount) = layout.entryLinkAmounts[entry];
+                double linkAmount = chest >= 0 ? chestAmounts[chest] : amount;
+                _ = Update(productionMax, productionState, entry, flows[entry], state);
+                _ = Update(surplusMax, surplusState, entry, flows[entry] - linkAmount, state);
+                _ = Update(consumptionMax, consumptionState, entry, -flows[entry], state);
+            }
+        }
+
+        double[] production = new double[model.rowCount];
+
+        for (int column = 0; column < recipesPerSecond.Length; column++) {
+            double value = recipesPerSecond[column];
+
+            if (value == 0) {
+                continue;
+            }
+
+            foreach (var (row, amount) in model.columnEntries[column]) {
+                if (amount > 0) {
+                    production[row] += amount * value;
+                }
+            }
+        }
+
+        for (int row = 0; row < production.Length; row++) {
+            if (model.rowKinds[row] != RangeRowKind.Free) {
+                _ = Update(linkMax, linkState, row, production[row], state);
+            }
+        }
+
+        return improved;
+    }
+
+    private static bool Update(double[] values, bool[]?[] states, int index, double value, bool[] state) {
+        if (states[index] != null && value <= values[index]) {
+            return false;
+        }
+
+        // Count only real improvements, so that numerical noise does not keep the search going.
+        bool improved = states[index] == null || value > values[index] + (1e-9 * (1 + Math.Abs(values[index])));
+        values[index] = value;
+        states[index] = state;
+
+        return improved;
+    }
+}

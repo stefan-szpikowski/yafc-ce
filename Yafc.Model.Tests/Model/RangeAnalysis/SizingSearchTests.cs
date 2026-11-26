@@ -1,0 +1,160 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using Xunit;
+
+namespace Yafc.Model.Tests.Model;
+
+public class SizingSearchTests {
+    private const double Threshold = 1e-3;
+
+    /// <summary>
+    /// Recipe A makes the product A and the by-product W; recipe B makes the product B from W; recipe B-alt makes B from nothing.
+    /// With chest B full and chest A requesting, nothing consumes W. With chest A full and chest B requesting, B-alt has to make B.
+    /// </summary>
+    private static RangeModel WasteConsumer() {
+        RangeModelBuilder builder = new();
+        int a = builder.Chest(0, 1);
+        int b = builder.Chest(0, 1);
+        int waste = builder.Row();
+        builder.Column((a, 1), (waste, 1));
+        builder.Column((waste, -1), (b, 1));
+        builder.Column((b, 1));
+
+        // B-alt costs more, so the nominal state uses W.
+        return RangeModelBuilder.WithCosts(builder.Build(Threshold), [1, 1, 5]);
+    }
+
+    private static RangeSizing Search(RangeModel model, Action<StageAResult> deadlockFound = null) {
+        using SizingSearch search = new(model, null, null, deadlockFound, CancellationToken.None);
+
+        return search.Run();
+    }
+
+    private static bool[] AllRequesting(RangeModel model) => [.. model.chests.Select(_ => true)];
+
+    [Fact]
+    public void Search_FindsTheWorstCaseAndTheDeadlock() {
+        RangeModel model = WasteConsumer();
+        List<StageAResult> deadlocks = [];
+
+        RangeSizing sizing = Search(model, deadlocks.Add);
+
+        Assert.True(sizing.isFinished);
+        // All four states were evaluated; one of them deadlocks, so three were sized.
+        Assert.Equal(3, sizing.stateCount);
+        StageAResult deadlock = Assert.Single(deadlocks);
+        Assert.Equal(StageAStatus.Deadlock, deadlock.status);
+        Assert.Equal([true, false], deadlock.witness);
+        // B-alt runs only when chest A is full.
+        Assert.Equal(1, MaximumOf(sizing, 2).value, 6);
+        Assert.Equal([false, true], MaximumOf(sizing, 2).state);
+        Assert.Equal(1, MaximumOf(sizing, 0).value, 6);
+    }
+
+    private static RangeMaximum MaximumOf(RangeSizing sizing, int column) => sizing.ColumnMaximum(column)!.Value;
+
+    [Fact]
+    public void ShownScenario_IsInTheFirstPublishedMaxima() {
+        // The player shows the state "chest A full", in which B-alt runs; the first snapshot must already have that maximum.
+        RangeModel model = WasteConsumer();
+        List<RangeSizing> snapshots = [];
+        using SizingSearch search = new(model, [[false, true]], snapshots.Add, null, CancellationToken.None);
+
+        _ = search.Run();
+
+        RangeSizing first = snapshots[0];
+        Assert.Equal(2, first.stateCount); // The nominal state and the shown one.
+        Assert.Equal(1, first.ColumnMaximum(2)!.Value.value, 6);
+    }
+
+    [Fact]
+    public void SmallImbalance_IsSizedWithTheSmallestImbalance() {
+        // A by-product of 0.5 per run that nothing consumes is below the tolerance of 1, so the state is sized, not reported as a deadlock. The
+        // normal LP cannot solve it (its tolerance is 0.1), so the LP with the imbalance limit sizes it.
+        RangeModelBuilder builder = new();
+        int a = builder.Chest(0, 1);
+        int waste = builder.Row();
+        builder.Column((a, 1), (waste, 0.5));
+        RangeModel model = RangeModelBuilder.WithCosts(builder.Build(1), [1]);
+        using StateEvaluator evaluator = new(model);
+
+        StateResult result = evaluator.Evaluate([1]);
+
+        Assert.Equal(StateClass.Balanced, result.status);
+        // The cheapest solution may use the small margin of the imbalance limit (a relative 1e-6) to produce a little less.
+        Assert.Equal(1, result.recipesPerSecond![0], 5);
+        Assert.Equal(0.5, result.phase1!.imbalance, 6);
+        Assert.Equal(1, evaluator.statistics.limited + evaluator.statistics.strictLimited);
+    }
+
+    [Fact]
+    public void Nominal_IsSolvedFirst_LikeTheNormalSolve() {
+        RangeModel model = WasteConsumer();
+        using CostLp normal = new(model);
+        double[] expected = normal.Solve(model.ChestAmounts(AllRequesting(model)))!;
+
+        RangeSizing sizing = Search(model);
+
+        for (int column = 0; column < model.columnCount; column++) {
+            Assert.True(MaximumOf(sizing, column).value >= expected[column] - 1e-9);
+        }
+    }
+
+    /// <summary>
+    /// For up to five chests, the simple states (at most two chests changed from "all requesting" or from "all full") are all the states, so
+    /// the search must find the same maxima and deadlocks as brute force.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(5)]
+    public void Search_EqualsBruteForce_WhenTheSimpleStatesAreAllStates(int seed) {
+        Random random = new(seed);
+
+        for (int sheet = 0; sheet < 8; sheet++) {
+            RangeModel random1 = RangeModelBuilder.Random(random, Threshold, general: sheet % 2 == 1);
+
+            if (random1.chests.Length > 5) {
+                continue;
+            }
+
+            // Distinct costs make the optimum of each state unique, so the order of the solves does not matter.
+            RangeModel model = RangeModelBuilder.WithCosts(random1, [.. random1.columnNames.Select(_ => 0.5 + random.NextDouble())]);
+            List<StageAResult> deadlocks = [];
+            RangeSizing sizing = Search(model, deadlocks.Add);
+
+            double[] maximum = Enumerable.Repeat(double.NegativeInfinity, model.columnCount).ToArray();
+            bool anyDeadlock = false;
+            int n = model.chests.Length;
+            using StateEvaluator evaluator = new(model);
+
+            for (int mask = 0; mask < 1 << n; mask++) {
+                bool[] state = [.. Enumerable.Range(0, n).Select(i => (mask & (1 << i)) != 0)];
+                StateResult result = evaluator.Evaluate(model.ChestAmounts(state));
+                Assert.NotEqual(StateClass.Unknown, result.status);
+                anyDeadlock |= result.status == StateClass.Deadlock;
+
+                if (result.recipesPerSecond is double[] solution) {
+                    for (int column = 0; column < solution.Length; column++) {
+                        maximum[column] = Math.Max(maximum[column], solution[column]);
+                    }
+                }
+            }
+
+            Assert.Equal(anyDeadlock, deadlocks.Count > 0);
+
+            for (int column = 0; column < model.columnCount; column++) {
+                if (double.IsNegativeInfinity(maximum[column])) {
+                    Assert.Null(sizing.ColumnMaximum(column));
+                }
+                else {
+                    Assert.Equal(maximum[column], sizing.ColumnMaximum(column)!.Value.value, 4);
+                }
+            }
+        }
+    }
+}
