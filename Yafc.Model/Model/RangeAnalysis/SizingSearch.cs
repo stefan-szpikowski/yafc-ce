@@ -16,8 +16,8 @@ namespace Yafc.Model;
 /// <list type="number">
 /// <item>The nominal state (all chests requesting their full-load amounts), solved cold like the normal solve, then the states that the player
 /// viewed (the shown scenario first), so the first published maxima already cover them.</item>
-/// <item>The states of the design values: each chest alone at its maximum (all other chests full), and the shares of the chests in
-/// the plan with all chests at their maximum.</item>
+/// <item>The states of the design values: each chest alone at its maximum (all other chests full), and the clean plan of each chest
+/// (the same scenario solved with the intermediate links allowed to overflow).</item>
 /// <item>The simple states: every state that differs from "all requesting" or from "all full" in at most two chests that switch between full
 /// and requesting.</item>
 /// <item>The Jacobian-guided search: at the state that produced the maximum of a column, each chest is moved a little within its range, which
@@ -39,6 +39,7 @@ internal sealed class SizingSearch : IDisposable {
 
     private readonly RangeModel model;
     private readonly StateEvaluator evaluator;
+    private readonly CostLp overflow;
     private readonly SizingAccumulator accumulator;
     private readonly HashSet<ChestState> visited = [];
     private readonly Action<RangeSizing>? progress;
@@ -63,6 +64,7 @@ internal sealed class SizingSearch : IDisposable {
         this.deadlockFound = deadlockFound;
         this.token = token;
         evaluator = new StateEvaluator(model);
+        overflow = new CostLp(model, allowOverflow: true);
         accumulator = new SizingAccumulator(model);
     }
 
@@ -85,7 +87,7 @@ internal sealed class SizingSearch : IDisposable {
             _ = Evaluate(state);
         }
 
-        ComputeShares();
+        ComputeCleanPlans();
 
         foreach (ChestState start in new[] { ChestState.AllRequesting(n), ChestState.AllFull(n) }) {
             EvaluateChanges(start, 2, 0);
@@ -117,34 +119,19 @@ internal sealed class SizingSearch : IDisposable {
     }
 
     /// <summary>
-    /// Computes the share of each chest in the plan with all chests at their maximum: Δ times the derivative of the plan with respect
-    /// to the chest's amount, from a point 1% of its range below its maximum. Records that the shares are unknown if a point is not balanced.
+    /// Computes the clean plan of each chest for the design values: the plan of the chest alone at its maximum (all other chests full),
+    /// but with the intermediate links allowed to overflow, so an unavoidable surplus is discarded instead of forcing a disposal recipe. That
+    /// leaves out what the chest needs only because the other chests are full. A chest whose overflow LP fails gets a null plan.
     /// </summary>
-    private void ComputeShares() {
-        token.ThrowIfCancellationRequested();
-        double[] amounts = [.. model.chests.Select(chest => chest.max)];
+    private void ComputeCleanPlans() {
+        double[]?[] clean = new double[]?[model.chests.Length];
 
-        if (evaluator.Evaluate(amounts, null) is not { status: StateClass.Balanced, recipesPerSecond: double[] plan }) {
-            accumulator.RecordShares(null, null);
-
-            return;
+        for (int i = 0; i < clean.Length; i++) {
+            token.ThrowIfCancellationRequested();
+            clean[i] = overflow.Solve(model.ChestAmounts(accumulator.designStates[i]), null);
         }
 
-        double[][] shares = new double[model.chests.Length][];
-
-        for (int i = 0; i < shares.Length; i++) {
-            RangeChest chest = model.chests[i];
-
-            if (Derivative(amounts, null, plan, i, -0.01 * chest.delta) is not double[] derivative) {
-                accumulator.RecordShares(null, null);
-
-                return;
-            }
-
-            shares[i] = [.. derivative.Select(value => value * chest.delta)];
-        }
-
-        accumulator.RecordShares(plan, shares);
+        accumulator.RecordCleanPlans(clean);
     }
 
     private void RunJacobianSearch() {
@@ -296,5 +283,8 @@ internal sealed class SizingSearch : IDisposable {
         return improved;
     }
 
-    public void Dispose() => evaluator.Dispose();
+    public void Dispose() {
+        evaluator.Dispose();
+        overflow.Dispose();
+    }
 }

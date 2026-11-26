@@ -1692,8 +1692,8 @@ goodsHaveNoProduction:;
                     designText += "\n" + LSs.RangeAnalysisDesignIncomplete;
                 }
 
-                if (!sizing.designFromShares) {
-                    designText += "\n" + LSs.RangeAnalysisDesignWithoutShares;
+                if (!sizing.designFromClean) {
+                    designText += "\n" + LSs.RangeAnalysisDesignWithoutClean;
                 }
 
                 if (deviates) {

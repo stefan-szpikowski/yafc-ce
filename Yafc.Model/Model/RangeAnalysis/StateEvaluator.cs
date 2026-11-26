@@ -111,13 +111,18 @@ internal sealed class StateEvaluator : IDisposable {
 /// The normal linear program of a sheet (minimum cost, the relaxed tolerance of the normal solve), built exactly like
 /// <see cref="SolverModel.Solve"/> builds it, for the states of the chests. The columns with a limit may run between 0 and the limit.
 /// </summary>
+/// <remarks>
+/// With <paramref name="allowOverflow"/>, the intermediate links (the rows that are not chests, with the kind <see cref="RangeRowKind.Equal"/>) may
+/// overflow: their production may exceed their consumption at no cost, so an unavoidable surplus is discarded instead of forcing a disposal recipe.
+/// It gives the plan of a chest "without what it needs only because the other chests are full" for the design values.
+/// </remarks>
 internal sealed class CostLp : IDisposable {
     private readonly RangeModel model;
     private readonly Solver solver;
     private readonly Variable[] vars;
     private readonly Constraint[] constraints;
 
-    public CostLp(RangeModel model) {
+    public CostLp(RangeModel model, bool allowOverflow = false) {
         this.model = model;
         // The parameters of the normal solve (DataUtils.CreateSolver), with the iteration limit of the analysis.
         solver = Phase1Lp.CreateGlop(dualSimplex: false, Phase1Lp.IterationLimit(model), relaxedTolerance: true);
@@ -140,6 +145,11 @@ internal sealed class CostLp : IDisposable {
 
         for (int row = 0; row < constraints.Length; row++) {
             var (min, max) = RangeModel.Bounds(model.rowKinds[row], model.RowAmount(row, nominal, false));
+
+            if (allowOverflow && model.rowKinds[row] == RangeRowKind.Equal && model.chestOfRow[row] < 0) {
+                max = double.PositiveInfinity; // The surplus of an intermediate link overflows instead of forcing a disposal recipe.
+            }
+
             constraints[row] = solver.MakeConstraint(min, max, model.rowNames[row]);
         }
 

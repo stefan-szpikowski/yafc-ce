@@ -44,7 +44,7 @@ public sealed class RangeSizing {
         all = data.all.Copy();
         design = data.design; // Never modified: the accumulator replaces it.
         designComplete = data.designComplete;
-        designFromShares = data.designFromShares;
+        designFromClean = data.designFromClean;
         hasDesignValues = model.chests.Length > 1 || model.chests.Any(c => c.hasExcess);
     }
 
@@ -58,17 +58,17 @@ public sealed class RangeSizing {
     public bool hasDesignValues { get; }
 
     /// <summary>
-    /// <see langword="true"/> if the design values are exact: the base scenario, each chest alone at its maximum, and the shares of the chests
+    /// <see langword="true"/> if the design values are exact: the base scenario, each chest alone at its maximum, and the clean plans of the chests
     /// were computed. If the search finished and this is <see langword="false"/>, some of the scenarios with a chest alone at its maximum
     /// deadlock.
     /// </summary>
     public bool designComplete { get; }
 
     /// <summary>
-    /// <see langword="false"/> if the plan with all chests at their maximum could not be balanced, so the design values use the plans of the
-    /// chests alone at their maximum without removing what they need only because the other chests are full.
+    /// <see langword="false"/> if the clean plan of a chest could not be computed, so the design values use the plans of the chests alone at their
+    /// maximum without removing what they need only because the other chests are full.
     /// </summary>
-    public bool designFromShares { get; }
+    public bool designFromClean { get; }
 
     /// <summary>Returns this snapshot marked as final, when the search stopped early (it failed).</summary>
     internal RangeSizing AsFinished() {
@@ -304,9 +304,9 @@ internal sealed class SizingMaxima {
 /// </summary>
 /// <remarks>
 /// The design value of a quantity is max(base, maxᵢ min(cleanᵢ, aloneᵢ)): base is its value in the base scenario, aloneᵢ in the scenario with
-/// chest i alone at its maximum, and cleanᵢ in the plan with all chests at their maximum without the shares of the other chests, that is, the
-/// plan of chest i alone without what it needs only because the other chests are full. The share of chest j is Δⱼ times the derivative of the
-/// plan with all chests at their maximum with respect to the amount of j.
+/// chest i alone at its maximum, and cleanᵢ in the clean plan of chest i, the same scenario solved with the intermediate links allowed to overflow.
+/// The clean plan is the plan of chest i alone without what it needs only because the other chests are full: an unavoidable surplus overflows
+/// instead of forcing a disposal recipe. The minimum with aloneᵢ keeps the design value at or below the worst case.
 /// </remarks>
 internal sealed class SizingAccumulator {
     private readonly RangeModel model;
@@ -318,7 +318,7 @@ internal sealed class SizingAccumulator {
     private readonly SizingMaxima?[] aloneValues;
     private SizingMaxima? baseValues;
     private SizingMaxima?[]? cleanValues;
-    private bool sharesComputed;
+    private bool cleanComputed;
 
     public SizingAccumulator(RangeModel model) {
         this.model = model;
@@ -345,15 +345,16 @@ internal sealed class SizingAccumulator {
     public SizingMaxima design { get; private set; }
 
     /// <summary>
-    /// <see langword="true"/> if the base scenario, each chest alone at its maximum, and the shares of the chests (successfully or not) were
+    /// <see langword="true"/> if the base scenario, each chest alone at its maximum, and the clean plans of the chests (successfully or not) were
     /// computed.
     /// </summary>
-    public bool designComplete => baseValues != null && sharesComputed && Array.TrueForAll(aloneValues, values => values != null);
+    public bool designComplete => baseValues != null && cleanComputed && Array.TrueForAll(aloneValues, values => values != null);
 
     /// <summary>
-    /// <see langword="false"/> if the shares of the chests could not be computed (the plan with all chests at their maximum is not balanced).
+    /// <see langword="false"/> if the clean plan of a chest could not be computed, so its design value uses the plan of the chest alone at its
+    /// maximum without removing what it needs only because the other chests are full.
     /// </summary>
-    public bool designFromShares => !sharesComputed || cleanValues != null;
+    public bool designFromClean => !cleanComputed || Array.TrueForAll(cleanValues!, values => values != null);
 
     /// <summary>The states that produced the maxima of the columns, over all sized states.</summary>
     public ChestState?[] columnState => all.columnState;
@@ -391,34 +392,20 @@ internal sealed class SizingAccumulator {
     }
 
     /// <summary>
-    /// Records the shares of the chests in the plan with all chests at their maximum, or that they could not be computed.
+    /// Records the clean plan of each chest: the plan of the chest alone at its maximum, solved with the intermediate links allowed to
+    /// overflow, so a forced disposal is left out. A chest whose plan is <see langword="null"/> (its overflow LP failed) uses its plan alone.
     /// </summary>
-    /// <param name="plan">The recipes per second of the plan with all chests at their maximum, or <see langword="null"/>.</param>
-    /// <param name="shares">For each chest, its share of each column, or <see langword="null"/>.</param>
-    public void RecordShares(double[]? plan, double[][]? shares) {
-        sharesComputed = true;
+    /// <param name="clean">For each chest, the recipes per second of its clean plan, or <see langword="null"/>.</param>
+    public void RecordCleanPlans(double[]?[] clean) {
+        cleanComputed = true;
+        cleanValues = new SizingMaxima?[clean.Length];
 
-        if (plan != null && shares != null) {
-            double[] others = new double[plan.Length];
-            cleanValues = new SizingMaxima?[aloneStates.Length];
-
-            for (int i = 0; i < aloneStates.Length; i++) {
-                for (int column = 0; column < plan.Length; column++) {
-                    double sum = 0;
-
-                    for (int j = 0; j < shares.Length; j++) {
-                        if (j != i) {
-                            sum += shares[j][column];
-                        }
-                    }
-
-                    others[column] = plan[column] - sum;
-                }
-
+        for (int i = 0; i < clean.Length; i++) {
+            if (clean[i] is double[] recipesPerSecond) {
                 double[] chestAmounts = model.ChestAmounts(aloneStates[i]);
-                double[] production = Evaluate(chestAmounts, others);
+                double[] production = Evaluate(chestAmounts, recipesPerSecond);
                 SizingMaxima values = Empty();
-                _ = values.Record(aloneStates[i], others, flows, linkAmounts, production, model);
+                _ = values.Record(aloneStates[i], recipesPerSecond, flows, linkAmounts, production, model);
                 cleanValues[i] = values;
             }
         }
@@ -427,7 +414,7 @@ internal sealed class SizingAccumulator {
     }
 
     /// <summary>
-    /// Recomputes the design values from what is known: the base scenario, raised by each chest alone at its maximum once the shares are known.
+    /// Recomputes the design values from what is known: the base scenario, raised by each chest alone at its maximum once the clean plans are known.
     /// </summary>
     private void UpdateDesign() {
         if (baseValues == null) {
@@ -436,7 +423,7 @@ internal sealed class SizingAccumulator {
 
         SizingMaxima result = baseValues.Copy();
 
-        for (int i = 0; i < aloneValues.Length && sharesComputed; i++) {
+        for (int i = 0; i < aloneValues.Length && cleanComputed; i++) {
             if (aloneValues[i] is SizingMaxima alone) {
                 result.Raise(cleanValues?[i] is SizingMaxima clean ? SizingMaxima.Min(clean, alone) : alone);
             }
