@@ -75,6 +75,22 @@ public sealed class RangeAnalysisResult {
     public ChestScenario? baseScenario { get; init; }
     /// <summary>For <see cref="RangeAnalysisStatus.Failed"/>: the error message.</summary>
     public string? error { get; init; }
+    /// <summary>
+    /// The sizing (Stage B) so far, or <see langword="null"/> before its first results. It continues after the search for unbalanced scenarios
+    /// has finished, until <see cref="RangeSizing.isFinished"/>.
+    /// </summary>
+    public RangeSizing? sizing { get; init; }
+
+    /// <summary>Returns this result with another <see cref="sizing"/>.</summary>
+    internal RangeAnalysisResult With(RangeSizing? newSizing) => new(status, isRunning) {
+        witness = witness,
+        noStallProven = noStallProven,
+        stallingGoals = stallingGoals,
+        shown = shown,
+        baseScenario = baseScenario,
+        error = error,
+        sizing = newSizing,
+    };
 }
 
 /// <summary>
@@ -192,6 +208,18 @@ public sealed class RangeAnalysis {
     /// </summary>
     public RangeAnalysisResult? finishedResult { get; private set; }
 
+    /// <summary>
+    /// The latest sizing: of the running analysis, or, until it has one, of the previous analysis (then it may be out of date). It is
+    /// <see langword="null"/> before the first one.
+    /// </summary>
+    public RangeSizing? latestSizing => result.sizing ?? previousSizing;
+
+    /// <summary>
+    /// The latest sizing that any analysis of this sheet published. A finished search for unbalanced scenarios of a restarted analysis can come
+    /// before its first sizing; without this, the sheet would lose its worst cases (and change its layout) until then.
+    /// </summary>
+    private RangeSizing? previousSizing;
+
     /// <summary>The running analysis, for tests.</summary>
     internal Task task { get; private set; } = Task.CompletedTask;
 
@@ -277,6 +305,7 @@ public sealed class RangeAnalysis {
         Cancel();
         result = RangeAnalysisResult.waiting;
         finishedResult = null;
+        previousSizing = null;
     }
 
     private void Cancel() {
@@ -294,55 +323,109 @@ public sealed class RangeAnalysis {
         generation++;
     }
 
+    /// <summary>
+    /// Runs Stage A (the search for unbalanced scenarios) and Stage B (the sizing) in parallel, and publishes their results on the model thread.
+    /// </summary>
     private async Task RunAsync(RangeModel model, List<bool[]> recheck, bool[]? shownState, ProductionTable table, ProjectPage page,
         int currentGeneration, CancellationToken token) {
 
         IModelThreadSwitcher switcher = page.owner.modelThreadSwitcher;
-        RangeAnalysisResult final;
-
         // The best witness so far, kept until progressDelay has passed (late).
         object gate = new();
         RangeAnalysisResult? pending = null;
         bool late = false;
+        // Only used on the model thread.
+        RangeSizing? sizing = null;
 
         try {
             await Task.Delay(debounce, token);
             await Publish(new RangeAnalysisResult(RangeAnalysisStatus.Analysing));
             _ = PublishAfterDelay();
-            final = await Task.Run(() => CreateResult(model, BalanceProver.Run(model, recheck, token, Progress), shownState), token);
+            Task<RangeSizing> stageB = Task.Run(() => {
+                using SizingSearch search = new(model, recheck, s => _ = PublishSizing(s), null, token);
+
+                return search.Run();
+            }, token);
+
+            RangeAnalysisResult stageA;
+
+            try {
+                stageA = await Task.Run(() => CreateResult(model, BalanceProver.Run(model, recheck, token, Progress), shownState), token);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) {
+                logger.Error(ex, "The search for unbalanced scenarios failed");
+                stageA = new RangeAnalysisResult(RangeAnalysisStatus.Failed) { error = ex.Message };
+            }
+
+            await FinishStageA(stageA);
+            RangeSizing finalSizing;
+
+            try {
+                finalSizing = await stageB;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) {
+                logger.Error(ex, "The sizing of the range analysis failed");
+                await switcher.SwitchToForeground();
+                finalSizing = (sizing ?? new RangeSizing(model, new SizingAccumulator(model), false)).AsFinished();
+            }
+
+            await PublishSizing(finalSizing);
         }
         catch (OperationCanceledException) {
             return;
         }
-        catch (Exception ex) {
-            logger.Error(ex, "The range analysis failed");
-            final = new RangeAnalysisResult(RangeAnalysisStatus.Failed) { error = ex.Message };
-        }
-
-        await switcher.SwitchToForeground();
-
-        if (currentGeneration != generation) {
-            return;
-        }
-
-        result = final;
-        finishedResult = final;
-        stallingGoals = final.stallingGoals;
-        table.ApplyRangeAnalysisResult(final);
-        page.ContentChanged(true);
 
         async Task Publish(RangeAnalysisResult progress) {
             await switcher.SwitchToForeground();
 
             if (currentGeneration == generation && result.isRunning) {
-                result = progress;
+                result = progress.With(sizing);
 
                 if (progress.witness != null) {
-                    finishedResult = progress;
+                    finishedResult = result;
                 }
 
                 page.ContentChanged(true);
             }
+        }
+
+        async Task PublishSizing(RangeSizing newSizing) {
+            await switcher.SwitchToForeground();
+
+            // Snapshots may arrive out of order; keep the latest one.
+            if (currentGeneration != generation || sizing?.isFinished == true || (!newSizing.isFinished && newSizing.stateCount < sizing?.stateCount)) {
+                return;
+            }
+
+            sizing = newSizing;
+            previousSizing = newSizing;
+            RangeAnalysisResult updated = result.With(sizing);
+
+            if (finishedResult == result) {
+                finishedResult = updated;
+            }
+
+            result = updated;
+
+            if (newSizing.isFinished) {
+                table.ApplyRangeSizing();
+            }
+
+            page.ContentChanged(true);
+        }
+
+        async Task FinishStageA(RangeAnalysisResult final) {
+            await switcher.SwitchToForeground();
+
+            if (currentGeneration != generation) {
+                return;
+            }
+
+            result = final.With(sizing);
+            finishedResult = result;
+            stallingGoals = final.stallingGoals;
+            table.ApplyRangeAnalysisResult(final);
+            page.ContentChanged(true);
         }
 
         // Called on the thread of the analysis.
@@ -435,20 +518,7 @@ public sealed class RangeAnalysis {
     /// and not <see cref="ChestScenario.analysed"/> if the solver failed.
     /// </summary>
     private static ChestScenario Scenario(RangeModel model, bool[] state, StateDescription description) {
-        List<ProductionLink> full = [];
-        List<(ProductionLink link, float min, float max)> chests = [];
-
-        for (int i = 0; i < model.chests.Length; i++) {
-            // The amounts come from the model, not from the links: this runs on a background thread.
-            if (model.chests[i].link is ProductionLink link) {
-                chests.Add((link, (float)model.chests[i].min, (float)model.chests[i].max));
-
-                if (!state[i]) {
-                    full.Add(link);
-                }
-            }
-        }
-
+        var (full, chests) = ScenarioChests(model, state);
         StateSolution solution = description.solution;
 
         if (solution.status != StateClass.Unbalanced) {
@@ -463,6 +533,34 @@ public sealed class RangeAnalysis {
             share = description.share,
             slowestGoals = [.. description.slowestGoals.Select(row => model.rowLinks[row]).OfType<IProductionLink>()],
         };
+    }
+
+    /// <summary>Returns a state that Stage B sized as a scenario of the sheet: balanced, and <see cref="ChestScenario.analysed"/>.</summary>
+    internal static ChestScenario BalancedScenario(RangeModel model, bool[] state) {
+        var (full, chests) = ScenarioChests(model, state);
+
+        return new ChestScenario(full, chests, [], analysed: true);
+    }
+
+    /// <summary>
+    /// Returns the full chests of a state and all chests with their amounts, for a <see cref="ChestScenario"/>. Runs on any thread: the amounts
+    /// come from the model, not from the links.
+    /// </summary>
+    private static (List<ProductionLink> full, List<(ProductionLink link, float min, float max)> chests) ScenarioChests(RangeModel model, bool[] state) {
+        List<ProductionLink> full = [];
+        List<(ProductionLink link, float min, float max)> chests = [];
+
+        for (int i = 0; i < model.chests.Length; i++) {
+            if (model.chests[i].link is ProductionLink link) {
+                chests.Add((link, (float)model.chests[i].min, (float)model.chests[i].max));
+
+                if (!state[i]) {
+                    full.Add(link);
+                }
+            }
+        }
+
+        return (full, chests);
     }
 
     /// <summary>

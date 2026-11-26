@@ -46,6 +46,19 @@ internal sealed class RangeModelBuilder {
         [.. chests],
         threshold);
 
+    /// <summary>Returns the same model with another deadlock threshold.</summary>
+    public static RangeModel WithThreshold(RangeModel model, double threshold) => With(model, threshold, model.columnCosts);
+
+    /// <summary>Returns the same model with other costs of the columns.</summary>
+    public static RangeModel WithCosts(RangeModel model, double[] columnCosts) => With(model, model.threshold, columnCosts);
+
+    private static RangeModel With(RangeModel model, double threshold, double[] columnCosts) => new(model.columnNames,
+        model.columnLimits, model.rowNames, model.rowKinds, model.rowAmounts, model.rowWeights, model.columnEntries, model.chests, threshold,
+        model.rowLinks) {
+
+        columnCosts = columnCosts,
+    };
+
     /// <summary>
     /// Returns the largest smallest imbalance Φ over all 2^N chest states, or NaN if the solver failed for a state.
     /// </summary>

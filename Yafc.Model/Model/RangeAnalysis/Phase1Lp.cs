@@ -90,12 +90,13 @@ internal sealed class Phase1Lp : IDisposable {
     }
 
     /// <summary>
-    /// Creates a GLOP solver with its default (strict) tolerances, which stops after <paramref name="iterationLimit"/> simplex iterations
-    /// (<see cref="IterationLimit"/>).
+    /// Creates a GLOP solver with its default (strict) tolerances, or with the relaxed tolerance of the normal solve
+    /// (<see cref="DataUtils.CreateSolver"/>), which stops after <paramref name="iterationLimit"/> simplex iterations (<see cref="IterationLimit"/>).
     /// </summary>
-    internal static Solver CreateGlop(bool dualSimplex, long iterationLimit) {
+    internal static Solver CreateGlop(bool dualSimplex, long iterationLimit, bool relaxedTolerance = false) {
         Solver solver = Solver.CreateSolver("GLOP_LINEAR_PROGRAMMING");
-        string parameters = (dualSimplex ? "use_dual_simplex:true " : "") + "max_number_of_iterations:" + iterationLimit.ToString(CultureInfo.InvariantCulture);
+        string parameters = (relaxedTolerance ? "solution_feasibility_tolerance:1e-1 " : "") + (dualSimplex ? "use_dual_simplex:true " : "")
+            + "max_number_of_iterations:" + iterationLimit.ToString(CultureInfo.InvariantCulture);
         _ = solver.SetSolverSpecificParametersAsString(parameters);
 
         return solver;
@@ -106,7 +107,7 @@ internal sealed class Phase1Lp : IDisposable {
     /// 3 × rows + columns (about the number of rows and columns of its largest linear programs, such as the phase-1 LP), and at least 10 000.
     /// On the sample sheets the linear programs needed at most about 1 iteration per row and column, also without a warm start, so the limit grows
     /// with the sheet and only stops a solver that stalls: GLOP once ran for minutes on one phase-1 LP. A stopped solve is handled like a failed
-    /// one: it is retried with the other simplex, or the state is unknown.
+    /// one: it is retried with the other simplex or replaced by the next linear program of the evaluator, or the state is unknown.
     /// </summary>
     internal static long IterationLimit(RangeModel model) => Math.Max(10_000, 10L * ((3L * model.rowCount) + model.columnCount));
 
