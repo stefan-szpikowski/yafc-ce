@@ -273,6 +273,100 @@ public class ProductionTableRangeTests {
     }
 
     [Fact]
+    public async Task Sizing_ReportsTheWorstCaseOfEachRow() {
+        Sheet sheet = CreateSheet();
+        RecipeRow makeBAlt = sheet.table.recipes.Single(r => r.recipe.target.name == "make-b-alt");
+        makeBAlt.builtBuildings = 0;
+
+        RangeAnalysisResult result = await SolveAndAnalyse(sheet);
+
+        RangeSizing sizing = Assert.IsType<RangeSizing>(result.sizing);
+        Assert.True(sizing.isFinished);
+
+        foreach (RecipeRow row in sheet.table.recipes) {
+            // The nominal state is one of the analysed states.
+            Assert.True(sizing.RecipesPerSecond(row)!.Value.value >= row.recipesPerSecond - 1e-9);
+        }
+
+        // make-b-alt does not run in the nominal state, but it makes b when the chest of a is full, because then nothing makes the waste.
+        Assert.Equal(0, makeBAlt.recipesPerSecond, 6);
+        RangeMaximum maximum = sizing.RecipesPerSecond(makeBAlt)!.Value;
+        Assert.Equal(1, maximum.value, 4);
+        Assert.Equal([sheet.a], sizing.CreateScenario(maximum).fullChests);
+        Assert.Equal(1, makeBAlt.BuildingCountAt(maximum.value), 4);
+        Assert.Equal(1, sizing.LinkProduction(sheet.waste)!.Value.value, 4);
+        // The built count is compared with the worst case.
+        Assert.True(makeBAlt.warningFlags.HasFlags(WarningFlags.ExceedsBuiltCount));
+    }
+
+    [Fact]
+    public async Task DeadlockOfStageB_StopsTheProofOfStageA() {
+        // Chests a and b each make 0.6 θ of waste, which only c consumes (1.2 θ). Alone, each chest is balanced within the tolerance, so Stage A
+        // needs its full proof; Stage B meets the deadlock "c full" in its simple states.
+        const double threshold = 1e-3;
+        RangeModelBuilder builder = new();
+        int a = builder.Chest(0, 1), b = builder.Chest(0, 1), c = builder.Chest(0, 1);
+        int waste = builder.Row();
+        builder.Column((a, 1), (waste, 0.6 * threshold));
+        builder.Column((b, 1), (waste, 0.6 * threshold));
+        builder.Column((c, 1), (waste, -1.2 * threshold));
+        builder.Column((c, 1));
+        RangeModel model = builder.Build(threshold);
+        Sheet sheet = CreateSheet();
+        bool stopped = false;
+        // Stage A waits at the start of its proof until Stage B stops it.
+        RangeAnalysis.proofStarting = token => stopped = token.WaitHandle.WaitOne(TimeSpan.FromSeconds(30));
+
+        try {
+            RangeAnalysis analysis = new();
+            analysis.Update(model, sheet.table, sheet.page);
+            await analysis.task;
+
+            Assert.True(stopped);
+            Assert.Equal(RangeAnalysisStatus.DeadlockFound, analysis.result.status);
+            Assert.True(analysis.result.sizing!.isFinished);
+        }
+        finally {
+            RangeAnalysis.proofStarting = null;
+        }
+    }
+
+    [Fact]
+    public async Task Sizing_ReportsTheSurplusOfAnOverproductionLink() {
+        Sheet sheet = CreateSheet();
+        sheet.waste.algorithm = LinkAlgorithm.AllowOverProduction;
+
+        RangeAnalysisResult result = await SolveAndAnalyse(sheet);
+
+        // With the chest of b full, the waste of make-a is a surplus of 1/s, which the summary shows as an extra product.
+        Assert.Equal(1, result.sizing!.TableProduction(sheet.table, sheet.waste.goods, summary: true)!.Value.value, 4);
+    }
+
+    [Fact]
+    public async Task Sizing_CoversEveryFlowOfTheSheet() {
+        // A nested table: make-b-alt with make-a inside, whose waste leaves the nested table and is consumed by make-b.
+        Sheet sheet = CreateSheet();
+        RecipeRow makeBAlt = sheet.table.recipes.Single(r => r.recipe.target.name == "make-b-alt");
+        makeBAlt.subgroup = new ProductionTable(makeBAlt);
+        makeBAlt.subgroup.AddRecipe(Database.recipes.all.Single(r => r.name == "make-a").With(Quality.Normal), DataUtils.DeterministicComparer);
+        sheet.waste.algorithm = LinkAlgorithm.AllowOverProduction;
+
+        RangeAnalysisResult result = await SolveAndAnalyse(sheet);
+
+        RangeSizing sizing = result.sizing!;
+
+        foreach (ProductionTable table in new[] { sheet.table, makeBAlt.subgroup }) {
+            Assert.NotEmpty(table.flow);
+
+            foreach (ProductionTableFlow flow in table.flow) {
+                // The nominal state is one of the analysed states, so the worst case is at least the flow that the sheet shows.
+                RangeMaximum? maximum = flow.amount < 0 ? sizing.TableConsumption(table, flow.goods) : sizing.TableProduction(table, flow.goods, false);
+                Assert.True(maximum?.value >= Math.Abs(flow.amount) - 1e-6, $"{flow.goods.QualityName()} in {table.owner}");
+            }
+        }
+    }
+
+    [Fact]
     public async Task FixedBuildings_AreALimitInTheRangeMode() {
         Sheet sheet = CreateSheet();
         sheet.waste.algorithm = LinkAlgorithm.AllowOverProduction;

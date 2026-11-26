@@ -750,7 +750,7 @@ match:
 
         if (rangeAnalysisEnabled) {
             rangeAnalysis ??= new RangeAnalysis();
-            rangeAnalysis.Update(RangeModel.Create(model), this, page);
+            rangeAnalysis.Update(RangeModel.Create(model, page.owner.settings, this), this, page);
         }
         else {
             rangeAnalysis?.Stop();
@@ -904,13 +904,25 @@ match:
         || (row.recipe?.target.ingredients.Any(i => i.goods == goods.target) ?? false)
         || (row.recipe?.target.products.Any(p => p.goods == goods.target) ?? false)));
 
+    /// <summary>
+    /// Applies the final sizing of the <see cref="rangeAnalysis"/>: the built building counts are compared with the worst cases.
+    /// </summary>
+    internal void ApplyRangeSizing() => _ = CheckBuiltCountExceeded();
+
     private bool CheckBuiltCountExceeded() {
         bool builtCountExceeded = false;
+        // In the range analysis mode, the built count is compared with the worst case found.
+        RangeSizing? sizing = rootTable.rangeAnalysisEnabled ? rootTable.rangeAnalysis?.latestSizing : null;
 
         for (int i = 0; i < recipes.Count; i++) {
             var recipe = recipes[i];
+            float required = recipe.buildingCount;
 
-            if (recipe.buildingCount > recipe.builtBuildings) {
+            if (sizing?.RecipesPerSecond(recipe) is RangeMaximum maximum) {
+                required = MathF.Max(required, recipe.BuildingCountAt(maximum.value));
+            }
+
+            if (required > recipe.builtBuildings) {
                 recipe.parameters.warningFlags |= WarningFlags.ExceedsBuiltCount;
                 builtCountExceeded = true;
             }

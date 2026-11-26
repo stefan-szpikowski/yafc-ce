@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace Yafc.Model;
 
@@ -104,7 +105,39 @@ internal sealed class RangeModel {
         foreach (double? limit in columnLimits) {
             isHomogeneous &= limit == null;
         }
+
+        rowOfLink = [];
+
+        for (int row = 0; row < this.rowLinks.Length; row++) {
+            if (this.rowLinks[row] is IProductionLink link) {
+                rowOfLink[link] = row;
+            }
+        }
+
+        columnCosts = new double[columnNames.Length];
+        List<SolverModel.Coefficient> coefficients = [];
+
+        for (int column = 0; column < columnEntries.Length; column++) {
+            foreach (var (row, amount) in columnEntries[column]) {
+                coefficients.Add(new SolverModel.Coefficient(row, column, (float)amount));
+            }
+        }
+
+        solverCoefficients = [.. coefficients];
     }
+
+    /// <summary>The cost of each column per recipe run per second: the objective of the normal solve, which Stage B uses.</summary>
+    public double[] columnCosts { get; init; }
+
+    /// <summary>
+    /// The entries of the constraint matrix, one for each row and column, in the order of <see cref="SolverModel.coefficients"/>, also on the
+    /// free rows, so that Stage B can build the normal linear program exactly (the nominal state is solved like the normal solve).
+    /// By default, the <see cref="columnEntries"/>.
+    /// </summary>
+    public SolverModel.Coefficient[] solverCoefficients { get; init; }
+
+    /// <summary>How the flows that the sheet shows depend on the columns, or <see langword="null"/> in models that are not built from a sheet.</summary>
+    public RangeFlowLayout? flowLayout { get; init; }
 
     public string[] columnNames { get; }
     public double?[] columnLimits { get; }
@@ -126,6 +159,11 @@ internal sealed class RangeModel {
 
     /// <summary>For each row, the index of its chest, or -1.</summary>
     public int[] chestOfRow { get; }
+
+    private readonly Dictionary<IProductionLink, int> rowOfLink;
+
+    /// <summary>Returns the row of a link, or -1.</summary>
+    public int RowOf(IProductionLink link) => rowOfLink.TryGetValue(link, out int row) ? row : -1;
 
     /// <summary>
     /// <see langword="true"/> if every row that is not a chest has the amount 0, no column has a limit, and every chest has the minimum 0.
@@ -283,14 +321,21 @@ internal sealed class RangeModel {
             }
         }
 
-        return true;
+        if (!columnCosts.SequenceEqual(other.columnCosts) || !solverCoefficients.SequenceEqual(other.solverCoefficients)) {
+
+            return false;
+        }
+
+        return flowLayout == null ? other.flowLayout == null : other.flowLayout != null && flowLayout.SameAs(other.flowLayout);
     }
 
     /// <summary>
     /// Creates the range analysis model of a sheet from the linear program of its normal solve.
     /// </summary>
     /// <param name="model">The linear program, built in the range analysis mode (with its <see cref="SolverModel.chests"/>).</param>
-    public static RangeModel Create(SolverModel model) {
+    /// <param name="settings">The settings with the deadlock tolerances.</param>
+    /// <param name="root">The root table of the sheet, for the flows that the sizing reports; <see langword="null"/> to skip them.</param>
+    public static RangeModel Create(SolverModel model, ProjectSettings settings, ProductionTable? root = null) {
         int columns = model.recipes.Count;
         int rows = model.links.Count;
         RangeRowKind[] kinds = new RangeRowKind[rows];
@@ -345,8 +390,13 @@ internal sealed class RangeModel {
         }
 
         RangeChest[] chestArray = [.. chests];
-        double threshold = NoiseShare * AmountScale(kinds, amounts, chestArray);
 
-        return new RangeModel([.. model.columnNames], limits, [.. model.rowNames], kinds, amounts, columnEntries, chestArray, threshold, [.. model.links]);
+        return new RangeModel([.. model.columnNames], limits, [.. model.rowNames], kinds, amounts, weights, columnEntries, chestArray, itemTolerance,
+            [.. model.links]) {
+
+            columnCosts = [.. model.columnCosts],
+            solverCoefficients = [.. model.coefficients],
+            flowLayout = root == null ? null : RangeFlowLayout.Create(root, model, chestArray),
+        };
     }
 }

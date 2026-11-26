@@ -49,6 +49,20 @@ public sealed class RangeAnalysisResult {
     public ChestScenario? witness { get; init; }
     /// <summary>For <see cref="RangeAnalysisStatus.Failed"/>: the error message.</summary>
     public string? error { get; init; }
+    /// <summary>
+    /// The sizing (Stage B) so far, or <see langword="null"/> before its first results. It continues after the deadlock search has
+    /// finished, until <see cref="RangeSizing.isFinished"/>.
+    /// </summary>
+    public RangeSizing? sizing { get; init; }
+
+    /// <summary>Returns this result with another <see cref="sizing"/>.</summary>
+    internal RangeAnalysisResult With(RangeSizing? newSizing) => new(status, step) {
+        witness = witness,
+        boundFactor = boundFactor,
+        proofSolverUnavailable = proofSolverUnavailable,
+        error = error,
+        sizing = newSizing,
+    };
 }
 
 /// <summary>
@@ -122,6 +136,14 @@ public sealed class RangeAnalysis {
 
     /// <summary>How long the sheet must stay unchanged before the analysis starts.</summary>
     internal static TimeSpan debounce { get; set; } = TimeSpan.FromMilliseconds(300);
+    /// <summary>The time budget of the full proof (the deadlock MILP).</summary>
+    internal static TimeSpan proofTimeLimit { get; set; } = TimeSpan.FromSeconds(60);
+    /// <summary>
+    /// For tests: called on the thread of Stage A when its full proof starts, with the token that stops Stage A when Stage B finds a deadlock.
+    /// </summary>
+    internal static Action<CancellationToken>? proofStarting { get; set; }
+    /// <summary>The smallest weighted imbalance of a link that the result reports, as a fraction of the tolerance.</summary>
+    private const double ReportedImbalance = 1e-3;
     /// <summary>
     /// The margin of an imbalance that the normal solve of a deadlocked scenario allows, as a fraction of the scale of its link: the production
     /// plus the consumption, plus the imbalance (see <see cref="SolveImbalances"/>). The model stores the coefficients as float (about 6e-8
@@ -139,6 +161,18 @@ public sealed class RangeAnalysis {
     /// The latest finished result, also while a new analysis runs after an edit (then it may be out of date), or <see langword="null"/>.
     /// </summary>
     public RangeAnalysisResult? finishedResult { get; private set; }
+
+    /// <summary>
+    /// The latest sizing: of the running analysis, or, until it has one, of the previous analysis (then it may be out of date). It is
+    /// <see langword="null"/> before the first one.
+    /// </summary>
+    public RangeSizing? latestSizing => result.sizing ?? previousSizing;
+
+    /// <summary>
+    /// The latest sizing that any analysis of this sheet published. A finished deadlock search of a restarted analysis can come before its first
+    /// sizing; without this, the sheet would lose its worst cases (and change its layout) until then.
+    /// </summary>
+    private RangeSizing? previousSizing;
 
     /// <summary>The running analysis, for tests.</summary>
     internal Task task { get; private set; } = Task.CompletedTask;
@@ -172,6 +206,7 @@ public sealed class RangeAnalysis {
         Cancel();
         result = RangeAnalysisResult.waiting;
         finishedResult = null;
+        previousSizing = null;
     }
 
     private void Cancel() {
@@ -186,71 +221,170 @@ public sealed class RangeAnalysis {
         generation++;
     }
 
+    /// <summary>
+    /// Runs Stage A (the deadlock search) and Stage B (the sizing) in parallel, and publishes their results on the model thread. A
+    /// deadlock that Stage B meets is reported if Stage A finds none, and it stops the full proof of Stage A, which may take long.
+    /// </summary>
     private async Task RunAsync(RangeModel model, List<bool[]> recheck, ProductionTable table, ProjectPage page, int currentGeneration,
         CancellationToken token) {
 
         IModelThreadSwitcher switcher = page.owner.modelThreadSwitcher;
-        RangeAnalysisResult final;
+        // Shared with the background threads, under the lock.
+        Lock gate = new();
+        RangeAnalysisResult? sizingDeadlock = null;
+        bool stageAInProof = false;
+        bool stageAFinished = false;
+        CancellationTokenSource stopStageA = CancellationTokenSource.CreateLinkedTokenSource(token);
+        // Only used on the model thread.
+        RangeAnalysisResult? deadlockResult = null;
+        RangeSizing? sizing = null;
 
         try {
             await Task.Delay(debounce, token);
             await Publish(new RangeAnalysisResult(RangeAnalysisStatus.Analysing));
-            StageAResult stageA = await Task.Run(() => DeadlockProver.Run(model, recheck, token), token);
-            final = CreateResult(model, stageA);
+            Task<RangeSizing> stageB = Task.Run(() => {
+                using SizingSearch search = new(model, recheck, s => _ = PublishSizing(s), OnSizingDeadlock, token);
+
+                return search.Run();
+            }, token);
+
+            RangeAnalysisResult stageA;
+
+            try {
+                stageA = await Task.Run(() => CreateResult(model, DeadlockProver.Run(model, proofTimeLimit, recheck, OnStageAStep, stopStageA.Token)),
+                    stopStageA.Token);
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested) {
+                stageA = sizingDeadlock!; // null-forgiving: Stage A is only stopped after Stage B found a deadlock.
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) {
+                logger.Error(ex, "The deadlock search of the range analysis failed");
+                stageA = new RangeAnalysisResult(RangeAnalysisStatus.Failed) { error = ex.Message };
+            }
+
+            lock (gate) {
+                stageAFinished = true;
+
+                if (stageA.status is not (RangeAnalysisStatus.DeadlockFound or RangeAnalysisStatus.Failed) && sizingDeadlock != null) {
+                    stageA = sizingDeadlock;
+                }
+            }
+
+            await FinishDeadlockSearch(stageA);
+            RangeSizing finalSizing;
+
+            try {
+                finalSizing = await stageB;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) {
+                logger.Error(ex, "The sizing of the range analysis failed");
+                await switcher.SwitchToForeground();
+                finalSizing = (sizing ?? new RangeSizing(model, new SizingAccumulator(model), false)).AsFinished();
+            }
+
+            await PublishSizing(finalSizing);
         }
         catch (OperationCanceledException) {
             return;
         }
-        catch (Exception ex) {
-            logger.Error(ex, "The range analysis failed");
-            final = new RangeAnalysisResult(RangeAnalysisStatus.Failed) { error = ex.Message };
-        }
-
-        await switcher.SwitchToForeground();
-
-        if (currentGeneration != generation) {
-            return;
-        }
-
-        result = final;
-        finishedResult = final;
-        table.ApplyRangeAnalysisResult(final);
-        page.ContentChanged(true);
 
         async Task Publish(RangeAnalysisResult progress) {
             await switcher.SwitchToForeground();
 
-            if (currentGeneration == generation && result.isRunning) {
-                result = progress;
+            if (currentGeneration == generation && deadlockResult == null) {
+                result = progress.With(sizing);
                 page.ContentChanged(true);
+            }
+        }
+
+        async Task PublishSizing(RangeSizing newSizing) {
+            await switcher.SwitchToForeground();
+
+            // Snapshots may arrive out of order; keep the latest one.
+            if (currentGeneration != generation || sizing?.isFinished == true || (!newSizing.isFinished && newSizing.stateCount < sizing?.stateCount)) {
+                return;
+            }
+
+            sizing = newSizing;
+            previousSizing = newSizing;
+            result = result.With(sizing);
+
+            if (deadlockResult != null) {
+                finishedResult = result;
+            }
+
+            if (newSizing.isFinished) {
+                table.ApplyRangeSizing();
+            }
+
+            page.ContentChanged(true);
+        }
+
+        async Task FinishDeadlockSearch(RangeAnalysisResult final) {
+            await switcher.SwitchToForeground();
+
+            if (currentGeneration != generation || deadlockResult?.status == RangeAnalysisStatus.DeadlockFound) {
+                return;
+            }
+
+            deadlockResult = final;
+            result = final.With(sizing);
+            finishedResult = result;
+            table.ApplyRangeAnalysisResult(final);
+            page.ContentChanged(true);
+        }
+
+        void OnStageAStep(RangeAnalysisStep step) {
+            lock (gate) {
+                if (step == RangeAnalysisStep.Proof) {
+                    stageAInProof = true;
+
+                    if (sizingDeadlock != null) {
+                        stopStageA.Cancel();
+                    }
+                }
+            }
+
+            _ = Publish(new RangeAnalysisResult(RangeAnalysisStatus.Analysing, step));
+
+            if (step == RangeAnalysisStep.Proof) {
+                proofStarting?.Invoke(stopStageA.Token);
+            }
+        }
+
+        void OnSizingDeadlock(StageAResult deadlock) {
+            RangeAnalysisResult found = CreateResult(model, deadlock);
+            bool lateDeadlock;
+
+            lock (gate) {
+                sizingDeadlock = found;
+                lateDeadlock = stageAFinished;
+
+                if (stageAInProof && !stageAFinished) {
+                    stopStageA.Cancel();
+                }
+            }
+
+            if (lateDeadlock) {
+                _ = FinishDeadlockSearch(found);
             }
         }
     }
 
+    /// <summary>
+    /// Creates the result of Stage A for the UI. Runs on a background thread.
+    /// </summary>
     private static RangeAnalysisResult CreateResult(RangeModel model, StageAResult stageA) {
         switch (stageA.status) {
             case StageAStatus.Deadlock:
                 // null-forgiving: a deadlock always has a witness and its solution.
-                bool[] witness = stageA.witness!;
-                List<ProductionLink> full = [];
-                List<(ProductionLink link, float min, float max)> chests = [];
-
-                for (int i = 0; i < model.chests.Length; i++) {
-                    // The amounts come from the model, not from the links: this runs on a background thread.
-                    if (model.chests[i].link is ProductionLink link) {
-                        chests.Add((link, (float)model.chests[i].min, (float)model.chests[i].max));
-
-                        if (!witness[i]) {
-                            full.Add(link);
-                        }
-                    }
-                }
-
-                List<RangeRowImbalance> rows = ReportedImbalances(model, stageA.witnessSolution!);
+                // The solution has numerical noise in many rows (about 1e-9 per hour); report only the imbalances that matter.
+                List<RangeRowImbalance> rows = [.. Phase1Lp.Imbalances(model, stageA.witnessSolution!)
+                    .Where(i => i.weightedAmount >= model.threshold * ReportedImbalance && model.rowLinks[i.row] != null)];
                 List<RangeImbalance> imbalances = [.. rows.Select(i => new RangeImbalance(model.rowLinks[i.row]!, (float)i.amount))];
 
                 return new RangeAnalysisResult(RangeAnalysisStatus.DeadlockFound) {
-                    witness = new ChestScenario(full, chests, imbalances, SolveImbalances(model, rows)),
+                    witness = CreateScenario(model, stageA.witness!, imbalances, SolveImbalances(model, rows)),
                 };
             case StageAStatus.Proven:
                 return new RangeAnalysisResult(RangeAnalysisStatus.NoDeadlockProven);
@@ -289,5 +423,31 @@ public sealed class RangeAnalysis {
         }
 
         return imbalances;
+    }
+
+    /// <summary>
+    /// Creates the scenario of a state of <paramref name="model"/>. Runs on any thread: the amounts come from the model, not from the links.
+    /// </summary>
+    /// <param name="state">For each chest, <see langword="true"/> if it requests.</param>
+    /// <param name="imbalances">For a deadlock: the links that the sheet cannot balance in this state.</param>
+    /// <param name="solveImbalances">For a deadlock: the imbalances that the normal solve of the scenario allows, or <see langword="null"/> for
+    /// exactly the <paramref name="imbalances"/>.</param>
+    internal static ChestScenario CreateScenario(RangeModel model, bool[] state, IReadOnlyList<RangeImbalance> imbalances,
+        IReadOnlyList<RangeImbalance>? solveImbalances = null) {
+
+        List<ProductionLink> full = [];
+        List<(ProductionLink link, float min, float max)> chests = [];
+
+        for (int i = 0; i < model.chests.Length; i++) {
+            if (model.chests[i].link is ProductionLink link) {
+                chests.Add((link, (float)model.chests[i].min, (float)model.chests[i].max));
+
+                if (!state[i]) {
+                    full.Add(link);
+                }
+            }
+        }
+
+        return new ChestScenario(full, chests, imbalances, solveImbalances);
     }
 }
