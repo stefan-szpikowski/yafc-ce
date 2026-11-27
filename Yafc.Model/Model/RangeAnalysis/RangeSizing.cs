@@ -45,17 +45,17 @@ public sealed class RangeSizing {
         design = data.design; // Never modified: the accumulator replaces it.
         designComplete = data.designComplete;
         designFromClean = data.designFromClean;
-        hasDesignValues = model.chests.Any(c => c.hasExcess);
+        offersDesignView = model.chests.Any(c => c.hasExcess);
     }
 
     /// <summary><see langword="true"/> if the search finished; otherwise the maxima may still grow.</summary>
     public bool isFinished { get; private set; }
 
     /// <summary>
-    /// <see langword="true"/> if the design values can differ from the nominal values: a chest has a full-load speed below 100%. At
-    /// 100% the nominal values are the design target, so the sheet does not offer the design values.
+    /// <see langword="true"/> if the sheet offers the design view: a chest has a full-load speed below 100%. At 100% the design values
+    /// almost equal the nominal values, so there is nothing to show as main numbers; they are still computed, for the orange worst cases.
     /// </summary>
-    public bool hasDesignValues { get; }
+    public bool offersDesignView { get; }
 
     /// <summary>
     /// <see langword="true"/> if the design values are exact: the base scenario, each chest alone at its maximum, and the clean plans of the chests

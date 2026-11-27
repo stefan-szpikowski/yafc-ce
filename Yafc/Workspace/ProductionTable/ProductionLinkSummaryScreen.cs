@@ -65,8 +65,8 @@ public class ProductionLinkSummaryScreen : PseudoScreen, INavigationTarget, ICom
             string amount = DataUtils.FormatAmount(MathF.Max((float)maximum.value, totalInput), link.flowUnitOfMeasure);
             gui.BuildText(LSs.LinkSummaryProductionMaximum.L(amount, sizing.stateCount), TextBlockDisplayStyle.HintText);
 
-            // When the sheet has design values, also the design value.
-            if (sizing.hasDesignValues && maximum.design is double design) {
+            // Also the design value, as in the tooltip of the worst case.
+            if (maximum.design is double design) {
                 gui.BuildText(LSs.LinkSummaryDesignValue.L(DataUtils.FormatAmount((float)design, link.flowUnitOfMeasure)), TextBlockDisplayStyle.HintText);
             }
         }

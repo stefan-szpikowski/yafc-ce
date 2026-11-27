@@ -289,7 +289,7 @@ public class SizingSearchTests {
 
             bool fromClean = clean.All(plan => plan != null);
             bool complete = nominal != null && alone.All(solution => solution != null);
-            Assert.Equal(model.chests.Any(c => c.hasExcess), sizing.hasDesignValues);
+            Assert.Equal(model.chests.Any(c => c.hasExcess), sizing.offersDesignView);
             Assert.Equal(complete, sizing.designComplete);
             Assert.Equal(fromClean, sizing.designFromClean);
 
@@ -346,7 +346,7 @@ public class SizingSearchTests {
 
         RangeSizing sizing = Search(model);
 
-        Assert.Equal(fullLoad < 1, sizing.hasDesignValues); // At 100% the nominal plan is the design; the values are still computed for the test.
+        Assert.Equal(fullLoad < 1, sizing.offersDesignView); // At 100% the design values are computed (for the orange worst cases), but no design view.
         Assert.True(sizing.designComplete);
         Assert.True(sizing.designFromClean);
         Assert.Equal(1, MaximumOf(sizing, 3).value, 6);
@@ -389,7 +389,7 @@ public class SizingSearchTests {
         // still computed, because the surplus overflows.
         RangeSizing sizing = Search(WasteConsumer());
 
-        Assert.False(sizing.hasDesignValues); // Both chests at 100%: the design values are not offered, but still computed for the test.
+        Assert.False(sizing.offersDesignView); // Both chests at 100%: no design view, but the design values are computed (orange worst cases).
         Assert.True(sizing.designFromClean);
         Assert.False(sizing.designComplete);
         Assert.Equal(1, MaximumOf(sizing, 2).design!.Value, 6); // B-alt makes B while chest B is alone.

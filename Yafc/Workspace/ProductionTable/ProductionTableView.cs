@@ -1598,7 +1598,7 @@ goodsHaveNoProduction:;
     /// <summary>
     /// <see langword="true"/> if the sheet shows the design values of the range analysis as its main numbers, instead of the plan.
     /// </summary>
-    private bool designView => model.showDesignValues && model.scenario == null && rangeSizing is { hasDesignValues: true };
+    private bool designView => model.showDesignValues && model.scenario == null && rangeSizing is { offersDesignView: true };
 
     /// <summary>Returns the main number of an amount: its design value in the design view, otherwise the amount of the plan.</summary>
     private float MainAmount(float shown, float? design) => designView && design is float value ? value : shown;
@@ -1637,23 +1637,25 @@ goodsHaveNoProduction:;
     /// <param name="isTotal"><see langword="true"/> if the amount is a total over rows, such as the flow of a table.</param>
     /// <param name="hint">If not <see langword="null"/>, a line of the tooltip that says how the worst case is computed.</param>
     /// <remarks>
-    /// When the sheet has design values, outside a scenario, the worst case is compared with the design value instead of the shown amount, and it
-    /// is orange when it is far above it; its tooltip gives the nominal and the design value.
+    /// Outside a scenario, once the design values are known (also at 100%), the worst case is orange when it is far above the design value,
+    /// and its tooltip gives the nominal and the design value.
     /// </remarks>
     private void BuildRangeMaximum(ImGui gui, object owner, RangeSizing sizing, float shown, float? design, float maximum, RangeMaximum source,
         UnitOfMeasure unit, bool isTotal, string? hint = null) {
 
-        bool withDesign = model.scenario == null && sizing.hasDesignValues && design != null;
-        float compared = withDesign ? design!.Value : shown; // null-forgiving: withDesign checks it.
-        float value = model.scenario == null ? MathF.Max(maximum, compared) : maximum;
+        bool withDesign = model.scenario == null && design != null;
+        float designValue = design ?? shown;
+        // The number that the sheet shows above the worst case: the plan, or the design value in the design view.
+        float above = MainAmount(shown, design);
+        float value = model.scenario == null ? MathF.Max(maximum, withDesign ? MathF.Max(above, designValue) : above) : maximum;
         bool running = !sizing.isFinished || model.rangeAnalysis?.result.sizing != sizing;
         string amount = DataUtils.FormatAmount(value, unit);
-        bool deviates = withDesign && DeviatesFromDesign(compared, value, unit);
-        // A worst case that equals the compared amount is faint (light grey); a larger one is dark grey, so it stands out; one far above the
+        bool deviates = withDesign && DeviatesFromDesign(designValue, value, unit);
+        // A worst case that equals the number above it is faint (light grey); a larger one is dark grey, so it stands out; one far above the
         // design value is orange.
         // The darker orange of the warnings stands out better on the light theme, the brighter one on the dark theme.
         SchemeColor orange = Preferences.Instance.darkMode ? SchemeColor.WarningIcon : SchemeColor.WarningAlt;
-        SchemeColor color = deviates ? orange : amount == DataUtils.FormatAmount(compared, unit) ? SchemeColor.GreyAlt : SchemeColor.BackgroundIconAlt;
+        SchemeColor color = deviates ? orange : amount == DataUtils.FormatAmount(above, unit) ? SchemeColor.GreyAlt : SchemeColor.BackgroundIconAlt;
         gui.BuildText("^" + amount + (running ? "…" : ""), TextBlockDisplayStyle.Centered with { Color = color });
         int occurrence = maximumOccurrences.GetValueOrDefault(owner);
         maximumOccurrences[owner] = occurrence + 1;
@@ -1686,7 +1688,7 @@ goodsHaveNoProduction:;
 
             if (withDesign) {
                 // The three values in increasing order, each in its own paragraph: nominal, design value, worst case.
-                string designText = LSs.RangeAnalysisDesignValue.L(DataUtils.FormatAmount(compared, unit));
+                string designText = LSs.RangeAnalysisDesignValue.L(DataUtils.FormatAmount(designValue, unit));
 
                 if (!sizing.designComplete && sizing.isFinished) {
                     designText += "\n" + LSs.RangeAnalysisDesignIncomplete;
@@ -2582,9 +2584,9 @@ goodsHaveNoProduction:;
             }
         }
 
-        // The design values differ from the nominal values with several chests or below 100%. The banner of the design view explains
-        // them. Only in the base scenario: in another scenario the link would also switch the sheet back to the base scenario, which is not clear.
-        if (model.scenario == null && !designView && rangeSizing is { hasDesignValues: true } && gui.BuildLink(LSs.RangeAnalysisShowDesignValues)) {
+        // The design view only below 100%: at 100% the design values almost equal the nominal values. The banner of the design view
+        // explains them. Only in the base scenario: in another scenario the link would also switch the sheet back to the base scenario, which is not clear.
+        if (model.scenario == null && !designView && rangeSizing is { offersDesignView: true } && gui.BuildLink(LSs.RangeAnalysisShowDesignValues)) {
             table.ShowDesignValues();
         }
     }

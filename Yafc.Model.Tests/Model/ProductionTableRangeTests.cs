@@ -553,7 +553,7 @@ public class ProductionTableRangeTests {
         Assert.Equal(1, makeA.recipesPerSecond, 4);
 
         // The design value of make-a: a alone at its maximum.
-        Assert.True(result.sizing.hasDesignValues);
+        Assert.True(result.sizing.offersDesignView);
         Assert.True(result.sizing.designComplete);
         Assert.Equal(1, maximum.design!.Value, 4);
 
