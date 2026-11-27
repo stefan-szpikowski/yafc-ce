@@ -156,14 +156,26 @@ public class ProductionTableRangeTests {
     }
 
     [Fact]
-    public async Task EditingAChest_EndsTheScenarioAndForgetsIt() {
+    public async Task EditingAChest_KeepsTheScenarioWithTheNewAmounts() {
         Sheet sheet = CreateSheet();
         ChestScenario shown = await AnalyseAndShowDeadlock(sheet);
 
+        // The player tries to fix the deadlock with a minimum for b: make-b now consumes half of the waste, so half of it is still a surplus.
         sheet.b.amountMin = 0.5f;
-        _ = await SolveAndAnalyse(sheet);
+        RangeAnalysisResult result = await SolveAndAnalyse(sheet);
 
         Assert.True(shown.IsStale());
+        Assert.Equal([sheet.b], sheet.table.scenario!.fullChests);
+        Assert.Equal(0.5f, sheet.table.ShownAmount(sheet.b));
+        Assert.True(sheet.table.scenario.SameState(Assert.Single(sheet.table.scenarioHistory)));
+        // The analysis checked the shown scenario first, and the sheet shows its new imbalance.
+        Assert.True(result.witness!.SameState(sheet.table.scenario));
+        Assert.Equal(0.5, Assert.Single(sheet.table.scenario.imbalances).amount, 4);
+
+        // A full chest that becomes a fixed target can no longer be full: the scenario is the base scenario.
+        sheet.b.amountMin = 1;
+        _ = await SolveAndAnalyse(sheet);
+
         Assert.Null(sheet.table.scenario);
         Assert.Empty(sheet.table.scenarioHistory);
     }

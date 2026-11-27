@@ -134,7 +134,28 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
             return;
         }
 
-        ShowScenario(new ChestScenario(full, links.Where(l => l.amount > 0).Select(l => (l, l.rangeMin, l.amount)), []));
+        ShowScenario(new ChestScenario(full, CurrentChests(), []));
+    }
+
+    /// <summary>Returns the chests of this table with their current amounts, for a new <see cref="ChestScenario"/>.</summary>
+    private IEnumerable<(ProductionLink link, float min, float max)> CurrentChests()
+        => links.Where(l => l.amount > 0).Select(l => (l, l.rangeMin, l.amount));
+
+    /// <summary>
+    /// Returns <paramref name="old"/> for the current chests, after the player edited them: the same chests are full, with their new
+    /// amounts, but a chest that was removed or became a fixed target is no longer full. Returns <paramref name="old"/> itself if no chest
+    /// changed, and <see langword="null"/> if no chest is full any more (the base scenario). The unbalanced links are dropped, because they
+    /// belong to the old amounts; the next analysis checks the scenario again.
+    /// </summary>
+    private ChestScenario? WithCurrentChests(ChestScenario old) {
+        if (!old.IsStale()) {
+            return old;
+        }
+
+        HashSet<ProductionLink> variable = [.. VariableChests()];
+        List<ProductionLink> full = [.. old.fullChests.Where(variable.Contains)];
+
+        return full.Count == 0 ? null : new ChestScenario(full, CurrentChests(), []);
     }
 
     /// <summary>
@@ -605,12 +626,22 @@ match:
             history.Clear();
         }
         else {
-            // Editing a chest ends the scenario view, and the scenarios with the old chest amounts are forgotten.
-            if (scenario?.IsStale() == true) {
-                scenario = null;
+            // An edit never switches the view: after an edit of the chests, the shown and the viewed scenarios keep their full chests,
+            // with the new amounts.
+            if (scenario != null) {
+                scenario = WithCurrentChests(scenario);
             }
 
-            _ = history.RemoveAll(s => s.IsStale());
+            List<ChestScenario> viewed = [];
+
+            foreach (ChestScenario old in history) {
+                if (WithCurrentChests(old) is ChestScenario current && !viewed.Exists(current.SameState)) {
+                    viewed.Add(current.SameState(scenario) ? scenario! : current); // null-forgiving: SameState(null) is false.
+                }
+            }
+
+            history.Clear();
+            history.AddRange(viewed);
         }
 
         for (int i = 0; i < allRecipes.Count; i++) {
