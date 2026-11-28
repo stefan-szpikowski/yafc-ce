@@ -757,8 +757,10 @@ match:
                     int row = ((IProductionLink)link).solverIndex;
                     model.chests.Add(new SolverModel.Chest(row, link.rangeMin, link.rangeFullLoad, link.amount, link));
 
-                    // A requesting chest below its maximum takes a surplus that the factory cannot avoid.
-                    if (scenario?.IsFull(link) != true && ShownAmount(link) < link.amount) {
+                    // A requesting chest below its maximum takes a surplus that the factory cannot avoid. Like in the analysis
+                    // (RangeModel.ChestLimits), only on an exact link: a link that allows overproduction has no upper limit, and the analysis
+                    // keeps the upper limit of a link that allows overconsumption.
+                    if (link.algorithm == LinkAlgorithm.Match && scenario?.IsFull(link) != true && ShownAmount(link) < link.amount) {
                         model.rowRelaxedMax[row] = link.amount;
                     }
                 }
