@@ -1,6 +1,6 @@
 # Output chest mode: the mathematics explained
 
-This document explains, step by step, the mathematics behind YAFC's *Output chest mode* (proposal #⟨issue of the output chest mode⟩). It is written for players and other curious readers who have no background in optimisation; school algebra is enough.
+This document explains, step by step, the mathematics behind YAFC's *Output chest mode* (proposal #792). It is written for players and other curious readers who have no background in optimisation; school algebra is enough.
 
 What you will meet on the way: linear programming (how YAFC plans a factory), convex functions (why a few scenarios stand for all of them), duality (how to *prove* that something is impossible), integer programming (how to search billions of scenarios without trying them), and a heuristic search for worst cases. All of them are standard tools of operations research, the field that plans refineries, airline schedules and power grids.
 
