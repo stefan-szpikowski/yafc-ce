@@ -188,6 +188,11 @@ internal static class DeadlockProver {
             return new StageAResult(StageAStatus.NotProven, null, null, bound, true);
         }
 
+        // A witness whose phase-1 LP failed is excluded from the search without being checked, so the MILP no longer covers it: then neither
+        // the infeasibility nor the bound of the MILP proves anything, and only the bound of the single chests remains (a failed LP never means
+        // "no deadlock").
+        bool excludedUnknown = false;
+
         using (solver) {
             var (lower, upper) = DualBounds(model, token);
             DeadlockMilp milp = new(solver, model, lower, upper);
@@ -205,13 +210,17 @@ internal static class DeadlockProver {
                 token.ThrowIfCancellationRequested();
 
                 if (status == Solver.ResultStatus.INFEASIBLE) {
+                    if (excludedUnknown) {
+                        break;
+                    }
+
                     return new StageAResult(StageAStatus.Proven, null, null, Math.Min(bound, model.threshold), false);
                 }
 
                 if (status is not (Solver.ResultStatus.OPTIMAL or Solver.ResultStatus.FEASIBLE)) {
                     double dualBound = solver.Objective().BestBound();
 
-                    if (double.IsFinite(dualBound)) {
+                    if (double.IsFinite(dualBound) && !excludedUnknown) {
                         bound = Math.Min(bound, dualBound);
                     }
 
@@ -227,8 +236,13 @@ internal static class DeadlockProver {
                 }
 
                 // SCIP's tolerances can accept a state that the phase-1 LP does not confirm. Exclude it and search on.
+                excludedUnknown |= check.status == StateClass.Unknown;
                 milp.Exclude(candidate);
             }
+        }
+
+        if (excludedUnknown) {
+            logger.Information("A witness of the deadlock MILP could not be checked, so only the bound of the single chests is reported");
         }
 
         if (bound <= model.threshold) {
