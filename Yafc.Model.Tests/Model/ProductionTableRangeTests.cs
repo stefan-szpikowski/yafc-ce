@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Xunit;
+using Yafc.I18n;
 
 namespace Yafc.Model.Tests.Model;
 
@@ -297,6 +298,39 @@ public class ProductionTableRangeTests {
         Assert.Equal(1, sizing.LinkProduction(sheet.waste)!.Value.value, 4);
         // The built count is compared with the worst case.
         Assert.True(makeBAlt.warningFlags.HasFlags(WarningFlags.ExceedsBuiltCount));
+    }
+
+    [Fact]
+    public async Task FinishedSizing_UpdatesTheBuiltCountWarningOfThePage() {
+        Sheet sheet = CreateSheet();
+        RecipeRow makeBAlt = sheet.table.recipes.Single(r => r.recipe.target.name == "make-b-alt");
+        makeBAlt.builtBuildings = 1;
+        sheet.b.amount = 2;
+        // Each solve must finish before its analysis, as in the app.
+        RangeAnalysis.debounce = TimeSpan.FromSeconds(1);
+
+        try {
+            // As ProjectPage.RunSolveJob does. The nominal state needs one make-b-alt, and there is no sizing yet.
+            sheet.page.modelError = await sheet.table.Solve(sheet.page);
+            Assert.Null(sheet.page.modelError);
+            await sheet.table.rangeAnalysis!.task;
+
+            // The worst case (the chest of a full) needs two.
+            Assert.Equal(LSs.ProductionTableRequiresMoreBuildings, sheet.page.modelError);
+            Assert.True(makeBAlt.warningFlags.HasFlags(WarningFlags.ExceedsBuiltCount));
+
+            // The solve compares with the previous sizing until the new one finishes; its worst case needs only one.
+            sheet.b.amount = 1;
+            sheet.page.modelError = await sheet.table.Solve(sheet.page);
+            Assert.Equal(LSs.ProductionTableRequiresMoreBuildings, sheet.page.modelError);
+            await sheet.table.rangeAnalysis.task;
+        }
+        finally {
+            RangeAnalysis.debounce = TimeSpan.Zero;
+        }
+
+        Assert.Null(sheet.page.modelError);
+        Assert.False(makeBAlt.warningFlags.HasFlags(WarningFlags.ExceedsBuiltCount));
     }
 
     [Fact]

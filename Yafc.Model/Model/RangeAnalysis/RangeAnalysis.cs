@@ -320,7 +320,7 @@ public sealed class RangeAnalysis {
             }
 
             if (newSizing.isFinished) {
-                table.ApplyRangeSizing();
+                table.ApplyRangeSizing(page);
             }
 
             page.ContentChanged(true);

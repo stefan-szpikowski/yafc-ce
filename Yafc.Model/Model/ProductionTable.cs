@@ -911,9 +911,24 @@ match:
         || (row.recipe?.target.products.Any(p => p.goods == goods.target) ?? false)));
 
     /// <summary>
-    /// Applies the final sizing of the <see cref="rangeAnalysis"/>: the built building counts are compared with the worst cases.
+    /// Applies the final sizing of the <see cref="rangeAnalysis"/>: the built building counts are compared with the worst cases, and
+    /// <paramref name="page"/> shows whether the sheet requires more buildings.
     /// </summary>
-    internal void ApplyRangeSizing() => _ = CheckBuiltCountExceeded();
+    internal void ApplyRangeSizing(ProjectPage page) {
+        // The warnings of an earlier sizing may be out of date.
+        foreach (RecipeRow recipe in GetAllRecipes()) {
+            if (recipe.parameters.warningFlags.HasFlags(WarningFlags.ExceedsBuiltCount)) {
+                recipe.parameters.warningFlags &= ~WarningFlags.ExceedsBuiltCount;
+            }
+        }
+
+        bool builtCountExceeded = CheckBuiltCountExceeded();
+
+        // Like the solve, the page shows this warning only if it has no other error.
+        if (page.modelError == null || page.modelError == LSs.ProductionTableRequiresMoreBuildings) {
+            page.modelError = builtCountExceeded ? LSs.ProductionTableRequiresMoreBuildings : null;
+        }
+    }
 
     private bool CheckBuiltCountExceeded() {
         bool builtCountExceeded = false;
