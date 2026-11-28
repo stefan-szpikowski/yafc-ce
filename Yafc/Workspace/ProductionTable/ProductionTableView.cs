@@ -1543,6 +1543,11 @@ goodsHaveNoProduction:;
                 tooltip += "\n" + LSs.RangeAnalysisMaximumRunning;
             }
 
+            if (model.rangeAnalysis?.finishedResult?.witness != null) {
+                // The sizing leaves deadlocked scenarios out (it has no plan for them).
+                tooltip += "\n" + LSs.RangeAnalysisMaximumDeadlockHint;
+            }
+
             if (isTotal) {
                 tooltip += "\n" + LSs.RangeAnalysisMaximumTotalHint;
             }
@@ -2054,9 +2059,11 @@ goodsHaveNoProduction:;
         if (shown != null) {
             // While the analysis runs again after an edit, the scenario keeps the imbalances of the previous analysis.
             if (witness?.SameState(shown) ?? shown.imbalances.Count > 0) {
-                // The kind of the deadlock (with some chests full, or with all chests requesting) is the first line of the tooltip.
+                // The kind of the deadlock (with some chests full, or with all chests requesting) is the first line of the tooltip. The sizing
+                // leaves deadlocked scenarios out, so the numbers of this one may be above the worst cases; the tooltip says why.
                 BuildRangeAnalysisBanner(gui, SchemeColor.Error, SchemeColor.ErrorText, updating, LSs.RangeAnalysisShowingScenario,
-                    DeadlockText(shown) + "\n" + DeadlockDetails(shown), LSs.RangeAnalysisConversionHint, backToBase);
+                    DeadlockText(shown) + "\n" + DeadlockDetails(shown) + "\n\n" + LSs.RangeAnalysisShowingScenarioHint, LSs.RangeAnalysisConversionHint,
+                    backToBase);
             }
             else if (witness != null) {
                 BuildRangeAnalysisBanner(gui, SchemeColor.Warning, SchemeColor.WarningText, updating,
