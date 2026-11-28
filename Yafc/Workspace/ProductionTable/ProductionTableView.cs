@@ -1547,6 +1547,11 @@ goodsHaveNoProduction:;
                 tooltip += "\n" + LSs.RangeAnalysisMaximumRunning;
             }
 
+            if (model.rangeAnalysis?.finishedResult?.witness != null) {
+                // The sizing leaves unbalanced scenarios out (it has no plan for them).
+                tooltip += "\n" + LSs.RangeAnalysisMaximumUnbalancedHint;
+            }
+
             if (isTotal) {
                 tooltip += "\n" + LSs.RangeAnalysisMaximumTotalHint;
             }
@@ -2104,8 +2109,10 @@ goodsHaveNoProduction:;
 
         if (unbalanced && described != null) {
             // The shown scenario, or the base scenario, is unbalanced: the first row describes it, and each link has a row of its own, with
-            // the description of its target. The details of the shown scenario are the tooltip of the first row.
-            List<BannerRow> rows = [new(UnbalancedText(described, shown != null), UnbalancedDetails(described), back)];
+            // the description of its target. The details of the shown scenario are the tooltip of the first row. The sizing leaves unbalanced
+            // scenarios out, so the numbers of a shown one may be above the worst cases; its tooltip says why.
+            string details = UnbalancedDetails(described) + (shown != null ? "\n\n" + LSs.RangeAnalysisShowingScenarioHint : "");
+            List<BannerRow> rows = [new(UnbalancedText(described, shown != null), details, back)];
             rows.AddRange(links.Select(l => new BannerRow(l.worse ? WorseScenarioText(l.scenario) : OtherScenarioText(l.scenario), UnbalancedDetails(l.scenario),
                 [l.button])));
             // An imbalance of unknown kind may be a stall.
