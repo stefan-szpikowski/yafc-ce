@@ -1,6 +1,6 @@
 # [Feature Design] Output chest mode: full-load speed, sizing a factory for one chest at a time
 
-**Status:** a working implementation exists in a fork as PR 4, on top of the three PRs of the *Output chest mode* proposal (#⟨issue of the output chest mode⟩); not yet submitted, and open to discussion. At the default setting, 100%, the analysis is the one of that proposal; the sheet only adds orange worst cases (§5.2).
+**Status:** a working implementation exists in a fork as PR 4, on top of the three PRs of the *Output chest mode* proposal (#792); not yet submitted, and open to discussion. At the default setting, 100%, the analysis is the one of that proposal; the sheet only adds orange worst cases (§5.2).
 
 **Prerequisite:** the *Output chest mode* proposal. Its terms (chest, full, requesting, scenario, base scenario, nominal value, worst case `^max`, imbalance, deadlock) are used here without repeating them.
 
