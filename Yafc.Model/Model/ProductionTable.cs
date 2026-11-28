@@ -677,12 +677,10 @@ match:
         if (scenario != null) {
             // Show the imbalance of the banner: without it, the solve would either accept it within its tolerance or, if it has no solution,
             // the diagnostics would describe it by other links (they weigh the imbalance by the cost of the goods).
-            HashSet<IProductionLink> builtLinks = [.. allLinks];
-
             foreach (var imbalance in scenario.imbalances) {
                 // The links of the scenario come from an earlier build; implicit links are created again by each build.
-                if (builtLinks.Contains(imbalance.link)) {
-                    model.rowAllowedImbalance[imbalance.link.solverIndex] = imbalance.amount;
+                if (FindSameLink(allLinks, imbalance.link) is IProductionLink link) {
+                    model.rowAllowedImbalance[link.solverIndex] = imbalance.amount;
                 }
             }
         }
@@ -840,13 +838,13 @@ match:
     /// </summary>
     private static void ApplyScenarioImbalances(SolverModel model, ChestScenario scenario) {
         List<IProductionLink> linkList = [];
-        HashSet<IProductionLink> modelLinks = [.. model.links];
 
         foreach (var imbalance in scenario.imbalances) {
             // The links of the scenario come from an earlier build; implicit links are created again by each build.
-            if (modelLinks.Contains(imbalance.link)) {
-                imbalance.link.notMatchedFlow = imbalance.amount;
-                linkList.Add(imbalance.link);
+            if (FindSameLink(model.links, imbalance.link) is IProductionLink link) {
+                // Added to what the infeasibility diagnostics found, if the solve needed them in addition to the allowed imbalance.
+                link.notMatchedFlow += imbalance.amount;
+                linkList.Add(link);
             }
         }
 
