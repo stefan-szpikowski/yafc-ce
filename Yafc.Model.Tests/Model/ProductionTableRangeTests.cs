@@ -628,6 +628,25 @@ public class ProductionTableRangeTests {
         Assert.Equal(0, sheet.b.chestSurplus);
     }
 
+    [Fact]
+    public async Task SurplusIntoARequestingChest_IsTakenOnlyOnAnExactLink() {
+        // As in SurplusIntoARequestingChest_IsTakenOnlyWhenNeeded, but the link of b allows overconsumption. The analysis keeps the upper limit
+        // of such a link, so b cannot take the surplus of waste: the nominal state deadlocks, and the normal solve must not balance it either.
+        Sheet sheet = CreateSheet();
+        sheet.b.fullLoadSpeed = 0.5f;
+        sheet.b.algorithm = LinkAlgorithm.AllowOverConsumption;
+        RecipeRow makeB = sheet.table.recipes.Single(r => r.recipe.target.name == "make-b");
+
+        RangeAnalysisResult result = await SolveAndAnalyse(sheet);
+        string error = await sheet.table.Solve(sheet.page);
+
+        Assert.Equal(RangeAnalysisStatus.DeadlockFound, result.status);
+        Assert.Empty(result.witness!.fullChests);
+        // No solution (the test data has no costs, so the infeasibility diagnostics fail too).
+        Assert.NotNull(error);
+        Assert.NotEqual(1, makeB.recipesPerSecond, 4);
+    }
+
     [Theory]
     [InlineData(1f, null, 0f, 1f)] // 100% is exactly the amount.
     [InlineData(0.25f, null, 0.2f, 0.4f)] // The minimum plus 25% of the range.
