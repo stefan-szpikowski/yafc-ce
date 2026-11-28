@@ -392,6 +392,29 @@ public class ProductionTableRangeTests {
     }
 
     [Fact]
+    public async Task Flow_KeepsTheGoodsOfABalancedOverproductionLink() {
+        Sheet sheet = CreateSheet();
+        sheet.waste.algorithm = LinkAlgorithm.AllowOverProduction;
+        sheet.a.algorithm = LinkAlgorithm.AllowOverProduction;
+        sheet.a.amount = 0;
+        _ = sheet.table.recipes.Remove(sheet.table.recipes.Single(r => r.recipe.target.name == "make-b-alt"));
+
+        _ = await SolveAndAnalyse(sheet);
+
+        // make-a runs only for the waste that make-b needs, so the waste link is balanced and its constraint limits the plan: the solve does not
+        // mark it as unmatched. The waste stays in the flow, because the sheet lists a goods of such a link when another state leaves a surplus.
+        Assert.Equal(1, sheet.table.recipes.Single(r => r.recipe.target.name == "make-a").recipesPerSecond, 4);
+        Assert.False(sheet.waste.flags.HasFlags(ProductionLink.Flags.LinkNotMatched));
+        ProductionTableFlow waste = Assert.Single(sheet.table.flow, f => f.goods == sheet.waste.goods);
+        Assert.Equal(0, waste.amount, 4);
+
+        sheet.table.rangeAnalysisEnabled = false;
+        _ = await sheet.table.Solve(sheet.page);
+
+        Assert.DoesNotContain(sheet.table.flow, f => f.goods == sheet.waste.goods);
+    }
+
+    [Fact]
     public async Task Sizing_CoversEveryFlowOfTheSheet() {
         // A nested table: make-b-alt with make-a inside, whose waste leaves the nested table and is consumed by make-b.
         Sheet sheet = CreateSheet();

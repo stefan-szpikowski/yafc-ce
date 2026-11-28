@@ -1817,23 +1817,25 @@ goodsHaveNoProduction:;
         }
 
         RangeSizing? sizing = rangeSizing;
-        int first = firstProduct;
 
-        // In the range analysis mode, also the goods that the shown state does not produce, if another state does.
-        while (sizing != null && first > 0 && flow[first - 1].amount >= -ZeroFlow) {
-            first--;
-        }
-
-        for (int i = first; i < flow.Length; i++) {
+        for (int i = 0; i < flow.Length; i++) {
             float amt = flow[i].amount;
 
             if (isForSummary && flow[i].link is IProductionLink link) {
                 amt -= table.ShownAmount(link);
             }
 
+            // In the range analysis mode, also the goods that the shown state does not produce (with a flow of numerical noise around 0), if
+            // another state does. The sort of the flows scales the fluids, so these goods are not always next to each other, and all flows are checked.
+            bool unused = sizing != null && IsZeroFlow(amt, flow[i].amount);
+
+            if (i < firstProduct && !unused) {
+                continue;
+            }
+
             RangeMaximum? maximum = sizing?.TableProduction(table, flow[i].goods, isForSummary);
 
-            if ((i < firstProduct || amt <= 0f) && !(maximum?.value > MinimumShownMaximum)) {
+            if ((i < firstProduct || amt <= 0f || unused) && !(maximum?.value > MinimumShownMaximum)) {
                 continue;
             }
 
@@ -1850,8 +1852,17 @@ goodsHaveNoProduction:;
         }
     }
 
-    /// <summary>A flow of a table whose absolute value is at most this, per second, is not used in the shown state.</summary>
-    private const float ZeroFlow = 1e-9f;
+    /// <summary>
+    /// In the range analysis mode, a flow of a table whose absolute value is at most this, per second (relative to the flow above 1/s), counts as
+    /// not used in the shown state: it is numerical noise around 0. Then the sheet lists the goods only for its worst case.
+    /// </summary>
+    private const float ZeroFlow = 1e-6f;
+
+    /// <summary>Returns <see langword="true"/> if <paramref name="amount"/> is a flow of <see cref="ZeroFlow"/> noise.</summary>
+    /// <param name="amount">The amount that the sheet would show.</param>
+    /// <param name="flow">The flow of the table that the amount was computed from, if it is not the amount itself (the summary subtracts the
+    /// requested amount of a desired product), which sets the scale of the noise.</param>
+    private static bool IsZeroFlow(float amount, float flow = 0) => MathF.Abs(amount) <= ZeroFlow * MathF.Max(1, MathF.Abs(flow));
 
     /// <summary>
     /// The smallest worst case, per second, for which a goods that the shown state does not use is listed in the flows of a table (below it, the
@@ -1960,22 +1971,29 @@ goodsHaveNoProduction:;
     private bool HasTableIngredients(ProductionTable table) {
         RangeSizing? sizing = rangeSizing;
 
-        return table.flow.Any(f => f.amount < 0
-            || (sizing != null && f.amount <= ZeroFlow && sizing.TableConsumption(table, f.goods)?.value > MinimumShownMaximum));
+        return table.flow.Any(f => IsListedIngredient(table, f, sizing, out _));
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> if <see cref="BuildTableIngredients"/> lists a flow of a table: a goods that the table consumes, or, in the
+    /// range analysis mode, a goods that it consumes in another state.
+    /// </summary>
+    /// <param name="maximum">The worst case of the consumption, or <see langword="null"/>.</param>
+    private static bool IsListedIngredient(ProductionTable table, ProductionTableFlow flow, RangeSizing? sizing, out RangeMaximum? maximum) {
+        maximum = sizing?.TableConsumption(table, flow.goods);
+
+        if (sizing != null && IsZeroFlow(flow.amount)) {
+            return maximum?.value > MinimumShownMaximum;
+        }
+
+        return flow.amount < 0f;
     }
 
     private void BuildTableIngredients(ImGui gui, ProductionTable table, ProductionTable context, ref ImGuiUtils.InlineGridBuilder grid) {
         RangeSizing? sizing = rangeSizing;
 
         foreach (var flow in table.flow) {
-            RangeMaximum? maximum = sizing?.TableConsumption(table, flow.goods);
-
-            // In the range analysis mode, also the goods that the shown state does not consume, if another state does.
-            if (flow.amount >= 0f && (sizing == null || flow.amount > ZeroFlow)) {
-                break;
-            }
-
-            if (flow.amount >= 0f && !(maximum?.value > MinimumShownMaximum)) {
+            if (!IsListedIngredient(table, flow, sizing, out RangeMaximum? maximum)) {
                 continue;
             }
 

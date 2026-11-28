@@ -558,7 +558,14 @@ match:
             (double prod, double cons) flowParams;
 
             if (!link.flags.HasFlagAny(ProductionLink.Flags.LinkNotMatched)) {
-                _ = flowDict.Remove(link.goods, out flowParams);
+                // In the range analysis mode, a balanced link that allows overproduction or overconsumption keeps its goods in the flow (like
+                // RangeFlowLayout), because the sheet lists the goods when another state leaves a surplus or a shortage on the link.
+                if (rootTable.rangeAnalysisEnabled && link.algorithm != LinkAlgorithm.Match) {
+                    _ = flowDict.TryGetValue(link.goods, out flowParams);
+                }
+                else {
+                    _ = flowDict.Remove(link.goods, out flowParams);
+                }
             }
             else {
                 _ = flowDict.TryGetValue(link.goods, out flowParams);
@@ -575,7 +582,15 @@ match:
 
         foreach (var (k, (prod, cons)) in flowDict) {
             _ = FindLink(k, out var link);
-            flowArr[index++] = new ProductionTableFlow(k, (float)(prod - cons), link);
+            double amount = prod - cons;
+
+            // In the range analysis mode, a flow within the rounding error of its production and consumption is 0 (balanced links of the shown
+            // state stay in the flow, and their noise is up to about 1e-7 of their throughput): the sheet lists the goods only for its worst case.
+            if (rootTable.rangeAnalysisEnabled && Math.Abs(amount) <= 1e-6 * Math.Max(prod, cons)) {
+                amount = 0;
+            }
+
+            flowArr[index++] = new ProductionTableFlow(k, (float)amount, link);
         }
 
         Array.Sort(flowArr, 0, flowArr.Length, this);
@@ -584,7 +599,8 @@ match:
         bool shouldBeReported(ProductionTableFlow flow) {
             // In the range analysis mode, a goods that the shown state does not use stays in the flow, because the sheet lists it when another
             // state uses it (with its worst case). The check below would remove it when the rows outside this table that use it are idle too.
-            if (rootTable.rangeAnalysisEnabled && MathF.Abs(flow.amount) <= 1e-9f) {
+            // The limit allows for numerical noise around 0, like the sheet (ProductionTableView.ZeroFlow).
+            if (rootTable.rangeAnalysisEnabled && MathF.Abs(flow.amount) <= 1e-6f) {
                 return true;
             }
 
