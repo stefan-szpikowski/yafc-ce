@@ -185,7 +185,12 @@ public sealed class RangeAnalysis {
     }
 
     private void Cancel() {
-        cancellation?.Cancel();
+        if (cancellation is CancellationTokenSource source) {
+            source.Cancel();
+            // The background work may still read the token until it stops, so the source is disposed after it.
+            _ = task.ContinueWith(_ => source.Dispose(), TaskScheduler.Default);
+        }
+
         cancellation = null;
         model = null;
         generation++;
