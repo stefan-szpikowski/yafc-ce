@@ -135,25 +135,32 @@ internal static class DeadlockProver {
 
     /// <summary>
     /// Moves the full chests of a deadlocked state back to requesting (Max, the nominal state) one by one, in the order of the chests, keeping each
-    /// change while the state still deadlocks.
+    /// change while the state still deadlocks. The passes repeat until nothing changes, because the imbalance is not monotonic in the full chests:
+    /// a chest that had to stay full can become movable after a later change. Then no single full chest of the result can be moved back.
     /// </summary>
     internal static StageAResult Minimise(RangeModel model, Phase1Lp real, bool[] witness, StateSolution solution, CancellationToken token) {
         bool[] state = (bool[])witness.Clone();
+        bool changed = true;
 
-        for (int i = 0; i < state.Length; i++) {
-            if (state[i]) {
-                continue;
-            }
+        while (changed) {
+            changed = false;
 
-            token.ThrowIfCancellationRequested();
-            state[i] = true;
-            StateSolution candidate = real.Evaluate(model.ChestAmounts(state));
+            for (int i = 0; i < state.Length; i++) {
+                if (state[i]) {
+                    continue;
+                }
 
-            if (candidate.status == StateClass.Deadlock) {
-                solution = candidate;
-            }
-            else {
-                state[i] = false;
+                token.ThrowIfCancellationRequested();
+                state[i] = true;
+                StateSolution candidate = real.Evaluate(model.ChestAmounts(state));
+
+                if (candidate.status == StateClass.Deadlock) {
+                    solution = candidate;
+                    changed = true;
+                }
+                else {
+                    state[i] = false;
+                }
             }
         }
 

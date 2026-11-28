@@ -217,6 +217,31 @@ public class DeadlockProverTests {
         Assert.True(compared >= 10, $"Only {compared} models compared.");
     }
 
+    [Fact]
+    public void Minimise_RepeatsUntilNoFullChestCanBeMovedBack() {
+        // Recipe C makes the product C and 1 W, recipe B makes B and 0.5 W, and recipe A makes A from 1 W. With C requesting and A, B full, W has
+        // a surplus of 1. Requesting A balances it, so the first pass keeps A full; requesting B raises the surplus to 1.5, so B is moved. With B
+        // requesting, requesting A too leaves a surplus of 0.5, so only a second pass moves A.
+        RangeModelBuilder builder = new();
+        int a = builder.Chest(0, 1);
+        int b = builder.Chest(0, 1);
+        int c = builder.Chest(0, 1);
+        int w = builder.Row();
+        builder.Column((a, 1), (w, -1));
+        builder.Column((b, 1), (w, 0.5));
+        builder.Column((c, 1), (w, 1));
+        RangeModel model = builder.Build(Threshold);
+        bool[] witness = [false, false, true];
+        using Phase1Lp real = new(model, homogeneousCopy: false);
+        StateSolution solution = real.Evaluate(model.ChestAmounts(witness));
+        Assert.Equal(StateClass.Deadlock, solution.status);
+
+        StageAResult result = DeadlockProver.Minimise(model, real, witness, solution, CancellationToken.None);
+
+        Assert.Equal([true, true, true], result.witness);
+        AssertMinimalWitness(model, result);
+    }
+
     /// <summary>
     /// Checks that the witness deadlocks, and that no full chest of it can be moved back to requesting.
     /// </summary>
