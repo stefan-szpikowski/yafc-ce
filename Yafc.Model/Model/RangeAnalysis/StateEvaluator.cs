@@ -82,7 +82,6 @@ internal sealed class StateEvaluator : IDisposable {
 
         if (limited.Solve(chestAmounts, budget, chestLimits) is double[] sized
             && model.Imbalance(sized, chestAmounts, chestLimits, false) <= model.threshold) {
-
             statistics.limited++;
 
             return new StateResult(StateClass.Balanced, sized, phase1Solution);

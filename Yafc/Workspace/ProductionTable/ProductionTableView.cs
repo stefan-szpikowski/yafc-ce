@@ -2627,7 +2627,6 @@ goodsHaveNoProduction:;
         Padding pad = new Padding(1f, 0.2f);
         using (gui.EnterGroup(pad)) {
             gui.BuildText(LSs.ProductionTableDesiredProducts);
-
             using var grid = gui.EnterInlineGrid(3f, 1f, elementsPerRow);
             foreach (var link in table.links.ToList()) {
                 if (link.amount != 0f) {
