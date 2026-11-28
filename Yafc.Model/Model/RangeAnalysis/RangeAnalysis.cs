@@ -240,15 +240,17 @@ public sealed class RangeAnalysis {
         RangeAnalysisResult? sizingDeadlock = null;
         bool stageAInProof = false;
         bool stageAFinished = false;
-        CancellationTokenSource stopStageA = CancellationTokenSource.CreateLinkedTokenSource(token);
+        using CancellationTokenSource stopStageA = CancellationTokenSource.CreateLinkedTokenSource(token);
         // Only used on the model thread.
         RangeAnalysisResult? deadlockResult = null;
         RangeSizing? sizing = null;
+        Task<RangeSizing>? stageB = null;
+        bool stageBObserved = false;
 
         try {
             await Task.Delay(debounce, token);
             await Publish(new RangeAnalysisResult(RangeAnalysisStatus.Analysing));
-            Task<RangeSizing> stageB = Task.Run(() => {
+            stageB = Task.Run(() => {
                 using SizingSearch search = new(model, recheck, s => _ = PublishSizing(s), OnSizingDeadlock, token);
 
                 return search.Run();
@@ -278,6 +280,7 @@ public sealed class RangeAnalysis {
 
             await FinishDeadlockSearch(stageA);
             RangeSizing finalSizing;
+            stageBObserved = true;
 
             try {
                 finalSizing = await stageB;
@@ -292,6 +295,21 @@ public sealed class RangeAnalysis {
         }
         catch (OperationCanceledException) {
             return;
+        }
+        finally {
+            // A cancellation stops Stage B too, but this method does not wait for it otherwise. Wait for it, so that its failure is not lost, and
+            // so that it does not use stopStageA after it is disposed.
+            if (stageB != null && !stageBObserved) {
+                try {
+                    _ = await stageB;
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException) {
+                    logger.Error(ex, "The sizing of the range analysis failed");
+                }
+                catch (OperationCanceledException) {
+                    // Stage B stopped at the cancellation.
+                }
+            }
         }
 
         async Task Publish(RangeAnalysisResult progress) {
