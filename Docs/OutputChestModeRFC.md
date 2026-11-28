@@ -1,6 +1,6 @@
 # [Feature Design] Output chest mode: find deadlocks and worst-case sizes when output chests fill up
 
-**Status:** a working implementation exists in a fork, as three stacked pull requests, not yet submitted: PR 1 (a refactor of the solve, no behaviour change), PR 2 (the mode and the deadlock search), PR 3 (the worst cases). The design, the scope and the split into PRs are open to discussion, and parts can be left out (§8). A follow-up proposal, *Full-load speed* (#⟨issue of the follow-up⟩), builds on this one.
+**Status:** a working implementation exists in a fork, as three stacked pull requests, not yet submitted: PR 1 (a refactor of the solve, no behaviour change), PR 2 (the mode and the deadlock search), PR 3 (the worst cases). The design, the scope and the split into PRs are open to discussion, and parts can be left out (§8). A follow-up proposal, *Full-load speed* (not yet published), builds on this one.
 
 **Target:** YAFC-CE, projects `Yafc.Model` and `Yafc`. No new dependency: the MILP solver SCIP is part of the Google OR-Tools package that YAFC already uses.
 
