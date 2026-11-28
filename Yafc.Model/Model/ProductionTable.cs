@@ -758,22 +758,31 @@ match:
             model.rowNames[i] = link.goods.QualityName() + "_recipe";
             link.solverIndex = i;
             link.flags = link.amount > 0 ? ProductionLink.Flags.HasConsumption : link.amount < 0 ? ProductionLink.Flags.HasProduction : 0;
-        }
 
-        foreach (var link in links) {
-            link.chestSurplus = 0;
+            if (link is ProductionLink productionLink) {
+                productionLink.surplus = 0;
+
+                // A desired product takes a surplus up to its overproduction limit, but only when the factory cannot avoid it.
+                if (productionLink.overproductionLimitInEffect is float limit) {
+                    model.rowOverproductionLimit[i] = limit;
+                    model.rowRelaxedMax[i] = limit;
+                }
+            }
         }
 
         if (rangeAnalysisEnabled) {
             foreach (var link in links) {
                 if (link.amount > 0) {
                     int row = ((IProductionLink)link).solverIndex;
-                    model.chests.Add(new SolverModel.Chest(row, link.rangeMin, link.rangeFullLoad, link.amount, link));
+                    model.chests.Add(new SolverModel.Chest(row, link.rangeMin, link.rangeFullLoad, link.amount, link, link.overproductionLimitInEffect));
 
-                    // A requesting chest below its maximum takes a surplus that the factory cannot avoid. Like in the analysis
-                    // (RangeModel.ChestLimits), only on an exact link: a link that allows overproduction has no upper limit, and the analysis
-                    // keeps the upper limit of a link that allows overconsumption.
-                    if (link.algorithm == LinkAlgorithm.Match && scenario?.IsFull(link) != true && ShownAmount(link) < link.amount) {
+                    if (scenario?.IsFull(link) == true) {
+                        model.rowRelaxedMax[row] = double.NaN; // A full chest takes exactly its minimum, also with an overproduction limit.
+                    }
+                    else if (link.algorithm == LinkAlgorithm.Match && ShownAmount(link) < link.amount && !(model.rowRelaxedMax[row] > link.amount)) {
+                        // A requesting chest below its maximum takes a surplus that the factory cannot avoid. Like in the analysis
+                        // (RangeModel.ChestLimits), only on an exact link: a link that allows overproduction has no upper limit, and the analysis
+                        // keeps the upper limit of a link that allows overconsumption.
                         model.rowRelaxedMax[row] = link.amount;
                     }
                 }
@@ -903,7 +912,7 @@ match:
             model.recipes[i].recipesPerSecond = solution.recipesPerSecond[i];
         }
 
-        ApplyChestSurplus(model, solution);
+        ApplySurplus(model, solution);
 
         bool builtCountExceeded = CheckBuiltCountExceeded();
 
@@ -919,15 +928,25 @@ match:
     }
 
     /// <summary>
-    /// In the range analysis mode, sets the <see cref="ProductionLink.chestSurplus"/> of each chest: the production of its desired product above
-    /// the amount of the shown state.
+    /// Sets the <see cref="ProductionLink.surplus"/> of each chest (in the range analysis mode) and of each desired product with an overproduction
+    /// limit: the production of the desired product above the amount of the shown state.
     /// </summary>
-    private static void ApplyChestSurplus(SolverModel model, SolverModel.Solution solution) {
-        if (model.chests.Count == 0) {
-            return;
+    private static void ApplySurplus(SolverModel model, SolverModel.Solution solution) {
+        Dictionary<int, double> production = [];
+
+        foreach (var chest in model.chests) {
+            production[chest.row] = 0;
         }
 
-        Dictionary<int, double> production = model.chests.ToDictionary(c => c.row, _ => 0d);
+        for (int row = 0; row < model.links.Count; row++) {
+            if (!double.IsNaN(model.rowOverproductionLimit[row])) {
+                production[row] = 0;
+            }
+        }
+
+        if (production.Count == 0) {
+            return;
+        }
 
         foreach (var (row, column, amount) in model.coefficients) {
             if (production.TryGetValue(row, out double sum)) {
@@ -935,9 +954,11 @@ match:
             }
         }
 
-        foreach (var chest in model.chests) {
-            double surplus = production[chest.row] - model.rowMin[chest.row]; // A row without a lower bound has no surplus (-infinity).
-            chest.link.chestSurplus = double.IsFinite(surplus) && surplus > 1e-6 * Math.Max(1, chest.max) ? (float)surplus : 0;
+        foreach (var (row, made) in production) {
+            if (model.links[row] is ProductionLink link) {
+                double surplus = made - model.rowMin[row]; // A row without a lower bound has no surplus (-infinity).
+                link.surplus = double.IsFinite(surplus) && surplus > 1e-6 * Math.Max(1, link.amount) ? (float)surplus : 0;
+            }
         }
     }
 

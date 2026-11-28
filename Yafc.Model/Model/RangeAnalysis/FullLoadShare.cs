@@ -53,20 +53,32 @@ internal static class FullLoadShare {
             constraints[row] = constraint;
         }
 
+        // The rows with an overproduction limit that are not chests may take a surplus up to that limit, like in the states with limits.
+        foreach (int row in model.surplusRows) {
+            constraints[row]!.SetUb(model.rowSurplusLimits[row] * factor); // null-forgiving: surplus rows are exact, never free.
+        }
+
         foreach (RangeChest chest in model.chests) {
+            Constraint constraint = constraints[chest.row]!; // null-forgiving: chest rows are never free.
+
             if (!chest.hasExcess) {
+                if (chest.takesSurplus && model.rowKinds[chest.row] == RangeRowKind.Equal) {
+                    constraint.SetUb(chest.surplusLimit * factor); // At its maximum, but with an overproduction limit.
+                }
+
                 continue;
             }
 
-            // The row gets g + λ (Max - g) + t, where the surplus t ≥ 0 keeps the total at most Max: t + λ (Max - g) ≤ Max - g.
-            Constraint constraint = constraints[chest.row]!; // null-forgiving: chest rows are never free.
+            // The row gets g + λ (Max - g) + t, where the surplus t ≥ 0 keeps the total at most the surplus limit S (Max, or the overproduction
+            // limit): t + λ (Max - g) ≤ S - g.
             double excess = (chest.max - chest.fullLoad) * factor;
             constraint.SetCoefficient(share, -excess);
 
             if (model.rowKinds[chest.row] == RangeRowKind.Equal) {
-                Variable surplus = solver.MakeNumVar(0, excess, "t" + chest.row);
+                double room = (chest.surplusLimit - chest.fullLoad) * factor;
+                Variable surplus = solver.MakeNumVar(0, room, "t" + chest.row);
                 constraint.SetCoefficient(surplus, -1);
-                Constraint limit = solver.MakeConstraint(double.NegativeInfinity, excess, "limit" + chest.row);
+                Constraint limit = solver.MakeConstraint(double.NegativeInfinity, room, "limit" + chest.row);
                 limit.SetCoefficient(surplus, 1);
                 limit.SetCoefficient(share, excess);
             }

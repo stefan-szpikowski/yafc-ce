@@ -971,6 +971,21 @@ public class ProductionLink(ProductionTable group, IObjectWithQuality<Goods> goo
     /// </summary>
     public float? fullLoadSpeed { get; set; }
 
+    /// <summary>
+    /// The largest amount of this desired product that the factory may make when it cannot avoid making more than <see cref="amount"/> (for
+    /// example, to use up a by-product); <see langword="null"/> means no surplus. The surplus is never required: the solve makes exactly the
+    /// amount when it can. In the range analysis mode, a full chest takes no surplus. It is kept, but ignored, when the link allows
+    /// overproduction (no upper limit). Use <see cref="overproductionLimitInEffect"/> to read the value in effect.
+    /// </summary>
+    public float? overproductionLimit { get; set; }
+
+    /// <summary>
+    /// The <see cref="overproductionLimit"/> in effect: <see langword="null"/> if it is not set, not above the <see cref="amount"/>, or if this is
+    /// not a desired product of an exact link.
+    /// </summary>
+    public float? overproductionLimitInEffect => amount > 0 && algorithm == LinkAlgorithm.Match && overproductionLimit is float limit
+        && float.IsFinite(limit) && limit > amount ? limit : null;
+
     /// <summary>The full-load speed in effect, from 0 to 1: <see cref="fullLoadSpeed"/>, or the sheet's if it is not set.</summary>
     public float rangeFullLoadSpeed => fullLoadSpeed is float speed && float.IsFinite(speed) ? Math.Clamp(speed, 0, 1) : owner.rootFullLoadSpeed;
 
@@ -1002,10 +1017,10 @@ public class ProductionLink(ProductionTable group, IObjectWithQuality<Goods> goo
     public float linkFlow { get; internal set; }
     public float notMatchedFlow { get; internal set; }
     /// <summary>
-    /// In the range analysis mode, the production of this desired product above the amount of its chest in the shown state: a surplus that the
-    /// factory cannot avoid, which the requesting chest takes. 0 otherwise.
+    /// The production of this desired product above its amount (in the range analysis mode, the amount of its chest in the shown state): a
+    /// surplus that the factory cannot avoid, which a requesting chest or the <see cref="overproductionLimit"/> allows. 0 otherwise.
     /// </summary>
-    public float chestSurplus { get; internal set; }
+    public float surplus { get; internal set; }
     /// <inheritdoc/>
     public HashSet<ISolverRow> capturedRecipes { get; } = [];
 

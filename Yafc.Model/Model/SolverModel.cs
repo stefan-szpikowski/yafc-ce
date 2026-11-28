@@ -31,7 +31,9 @@ internal sealed class SolverModel(List<ISolverRow> recipes, List<IProductionLink
     /// <paramref name="fullLoad"/>, and requests <paramref name="max"/> when it is alone at its maximum, with all other chests full.
     /// </summary>
     /// <param name="row">The row of the desired product's link.</param>
-    internal readonly record struct Chest(int row, double min, double fullLoad, double max, ProductionLink link);
+    /// <param name="overproductionLimit">The largest amount that the chest takes while it is not full, if the factory cannot avoid a surplus
+    /// (<see cref="ProductionLink.overproductionLimitInEffect"/>), or <see langword="null"/>.</param>
+    internal readonly record struct Chest(int row, double min, double fullLoad, double max, ProductionLink link, double? overproductionLimit = null);
 
     internal sealed class Solution(Solver.ResultStatus status, bool diagnosticsRan) {
         /// <summary>
@@ -118,10 +120,16 @@ internal sealed class SolverModel(List<ISolverRow> recipes, List<IProductionLink
     /// </summary>
     public double[] rowAllowedImbalance { get; } = new double[links.Count];
     /// <summary>
-    /// For each row, NaN, or a larger upper bound that the solve uses only if the model has no solution with <see cref="rowMax"/>. In the range
-    /// analysis mode, a requesting chest takes a surplus up to its maximum this way, but only when the factory cannot avoid it.
+    /// For each row, NaN, or a larger upper bound that the solve uses only if the model has no solution with <see cref="rowMax"/>. This way a
+    /// desired product takes a surplus up to its overproduction limit, and in the range analysis mode a requesting chest takes a surplus up to
+    /// its maximum, but only when the factory cannot avoid it.
     /// </summary>
     public double[] rowRelaxedMax { get; } = CreateFilledArray(links.Count, double.NaN);
+    /// <summary>
+    /// For each row, NaN, or the overproduction limit of its desired product (<see cref="ProductionLink.overproductionLimitInEffect"/>). Unlike
+    /// <see cref="rowRelaxedMax"/>, this does not depend on the shown scenario, so the range analysis reads it.
+    /// </summary>
+    public double[] rowOverproductionLimit { get; } = CreateFilledArray(links.Count, double.NaN);
     /// <summary>
     /// The entries of the constraint matrix, with one entry for each row and column, in the order in which <see cref="AddCoefficient"/> first
     /// received the row and column. An entry can be 0, if the amounts for its row and column cancel each other.

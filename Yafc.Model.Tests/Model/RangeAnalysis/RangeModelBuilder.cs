@@ -13,22 +13,26 @@ internal sealed class RangeModelBuilder {
     private readonly List<double> amounts = [];
     private readonly List<(double? limit, (int row, double amount)[] entries)> columns = [];
     private readonly List<RangeChest> chests = [];
+    private readonly List<double> surplusLimits = [];
 
     /// <summary>Adds a row that is not a chest, and returns its index.</summary>
-    public int Row(RangeRowKind kind = RangeRowKind.Equal, double amount = 0) {
+    /// <param name="surplusLimit">The largest production minus consumption of an exact row, if the factory cannot avoid a surplus (an
+    /// overproduction limit), or NaN.</param>
+    public int Row(RangeRowKind kind = RangeRowKind.Equal, double amount = 0, double surplusLimit = double.NaN) {
         kinds.Add(kind);
         amounts.Add(amount);
+        surplusLimits.Add(surplusLimit);
 
         return kinds.Count - 1;
     }
 
     /// <summary>
     /// Adds a chest with its own row, and returns the index of the row. <paramref name="fullLoad"/> is the amount of the requesting chest,
-    /// by default its maximum.
+    /// by default its maximum. <paramref name="surplusLimit"/> is the largest amount that it takes while it is not full, by default its maximum.
     /// </summary>
-    public int Chest(double min, double max, RangeRowKind kind = RangeRowKind.Equal, double? fullLoad = null) {
+    public int Chest(double min, double max, RangeRowKind kind = RangeRowKind.Equal, double? fullLoad = null, double? surplusLimit = null) {
         int row = Row(kind, 0);
-        chests.Add(new RangeChest(row, min, max, null) { fullLoad = fullLoad ?? max });
+        chests.Add(new RangeChest(row, min, max, null) { fullLoad = fullLoad ?? max, surplusLimit = surplusLimit ?? max });
 
         return row;
     }
@@ -46,7 +50,9 @@ internal sealed class RangeModelBuilder {
         [.. amounts],
         [.. columns.Select(c => c.entries)],
         [.. chests],
-        threshold);
+        threshold,
+        null,
+        [.. surplusLimits]);
 
     /// <summary>Returns the same model with another deadlock threshold.</summary>
     public static RangeModel WithThreshold(RangeModel model, double threshold) => With(model, threshold, model.columnCosts, model.rowCosts);
@@ -57,7 +63,7 @@ internal sealed class RangeModelBuilder {
 
     private static RangeModel With(RangeModel model, double threshold, double[] columnCosts, double[] rowCosts) => new(model.columnNames,
         model.columnLimits, model.rowNames, model.rowKinds, model.rowAmounts, model.columnEntries, model.chests, threshold,
-        model.rowLinks) {
+        model.rowLinks, model.rowSurplusLimits) {
 
         columnCosts = columnCosts,
         rowCosts = rowCosts,
@@ -111,9 +117,10 @@ internal sealed class RangeModelBuilder {
     /// <summary>
     /// Creates a random model: each column produces and consumes a few random rows. With <paramref name="general"/>, the model also has chest
     /// minimums above 0, rows with constant amounts and columns with limits. With <paramref name="fullLoad"/>, most chests
-    /// get a full-load speed below 100% (0, 25%, 50% or a random one).
+    /// get a full-load speed below 100% (0, 25%, 50% or a random one). With <paramref name="overproductionLimits"/>, some exact chests take a
+    /// surplus above their maximum, and some exact rows with an amount above 0 take a surplus above it.
     /// </summary>
-    public static RangeModel Random(Random random, double threshold, bool general, bool fullLoad = false) {
+    public static RangeModel Random(Random random, double threshold, bool general, bool fullLoad = false, bool overproductionLimits = false) {
         RangeModelBuilder builder = new();
         int n = random.Next(3, 7);
         int intermediates = random.Next(2, 5);
@@ -130,7 +137,9 @@ internal sealed class RangeModelBuilder {
                 3 => 0.5,
                 _ => Math.Round(random.NextDouble(), 2),
             };
-            rows.Add(builder.Chest(min, max, kind, fullLoad: share >= 1 ? max : Math.Min(max, min + (share * (max - min)))));
+            double? surplusLimit = overproductionLimits && kind == RangeRowKind.Equal && random.Next(2) == 0
+                ? Math.Round(max * (1.2 + random.NextDouble()), 2) : null;
+            rows.Add(builder.Chest(min, max, kind, fullLoad: share >= 1 ? max : Math.Min(max, min + (share * (max - min))), surplusLimit: surplusLimit));
         }
 
         for (int i = 0; i < intermediates; i++) {
@@ -140,7 +149,14 @@ internal sealed class RangeModelBuilder {
                 _ => RangeRowKind.Equal,
             };
             double amount = general && random.Next(3) == 0 ? Math.Round((random.NextDouble() - 0.5) * 2, 2) : 0;
-            rows.Add(builder.Row(kind, amount));
+            double surplusLimit = double.NaN;
+
+            if (overproductionLimits && kind == RangeRowKind.Equal && random.Next(2) == 0) {
+                amount = Math.Round(0.2 + random.NextDouble(), 2);
+                surplusLimit = Math.Round(amount + 0.2 + (random.NextDouble() * 2), 2);
+            }
+
+            rows.Add(builder.Row(kind, amount, surplusLimit));
         }
 
         int columnCount = n + intermediates + random.Next(1, 4);

@@ -143,8 +143,8 @@ internal sealed class Phase1Lp : IDisposable {
     }
 
     private StateSolution SolveOnce(double[] chestAmounts, double[]? chestLimits) {
-        foreach (var chest in model.chests) {
-            SetRowBounds(chest.row, chestAmounts, chestLimits);
+        foreach (int row in model.stateRows) {
+            SetRowBounds(row, chestAmounts, chestLimits);
         }
 
         Solver.ResultStatus status = simulatedFailure?.Invoke(chestAmounts) == true ? Solver.ResultStatus.ABNORMAL : solver.Solve();

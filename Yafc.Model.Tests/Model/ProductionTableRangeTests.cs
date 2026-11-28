@@ -617,15 +617,15 @@ public class ProductionTableRangeTests {
         Assert.Null(error);
         Assert.Equal(0.5f, sheet.table.ShownAmount(sheet.b));
         Assert.Equal(1, makeB.recipesPerSecond, 4);
-        Assert.Equal(0.5f, sheet.b.chestSurplus, 4);
-        Assert.Equal(0, sheet.a.chestSurplus);
+        Assert.Equal(0.5f, sheet.b.surplus, 4);
+        Assert.Equal(0, sheet.a.surplus);
 
         // When the waste may overflow, the exact amounts are balanced, so the chest of b gets no surplus.
         sheet.waste.algorithm = LinkAlgorithm.AllowOverProduction;
         error = await sheet.table.Solve(sheet.page);
 
         Assert.Null(error);
-        Assert.Equal(0, sheet.b.chestSurplus);
+        Assert.Equal(0, sheet.b.surplus);
     }
 
     [Fact]
@@ -660,7 +660,7 @@ public class ProductionTableRangeTests {
 
         Assert.Equal(0.5f, sheet.table.ShownAmount(sheet.b));
         Assert.Equal(1f, sheet.table.SummaryAmount(sheet.b));
-        Assert.Equal(0.5f, sheet.b.chestSurplus, 4);
+        Assert.Equal(0.5f, sheet.b.surplus, 4);
         Assert.Equal(0, sheet.table.flow.Single(f => f.goods == sheet.b.goods).amount - sheet.table.SummaryAmount(sheet.b), 4);
 
         RangeModel model = sheet.table.rangeAnalysis!.model!;
@@ -674,6 +674,108 @@ public class ProductionTableRangeTests {
         Assert.Equal(0f, sheet.table.SummaryAmount(sheet.b));
         Assert.Equal(1, sheet.table.flow.Single(f => f.goods == sheet.b.goods).amount - sheet.table.SummaryAmount(sheet.b), 4);
         Assert.Equal([1, 0], model.SummaryAmounts(ChestState.AllRequesting(2).With(1, false)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OverproductionLimit_LetsARequestingChestTakeASurplus(bool withLimit) {
+        // b requests 0.5/s at 100%, but a requests 1/s, so make-a makes 1/s of waste, and only make-b consumes it: b gets 1/s. Without a limit
+        // that is a deadlock of the nominal state; with the limit of 1/s, only the chest of b full deadlocks.
+        Sheet sheet = CreateSheet();
+        sheet.b.amount = 0.5f;
+        sheet.b.overproductionLimit = withLimit ? 1 : null;
+        RecipeRow makeB = sheet.table.recipes.Single(r => r.recipe.target.name == "make-b");
+
+        RangeAnalysisResult result = await SolveAndAnalyse(sheet);
+        string error = await sheet.table.Solve(sheet.page);
+
+        Assert.Equal(RangeAnalysisStatus.DeadlockFound, result.status);
+
+        if (!withLimit) {
+            Assert.Empty(result.witness!.fullChests);
+
+            return;
+        }
+
+        Assert.Equal([sheet.b], result.witness!.fullChests);
+        Assert.Null(error);
+        Assert.Equal(1, makeB.recipesPerSecond, 4);
+        Assert.Equal(0.5f, sheet.b.surplus, 4);
+
+        // A full chest takes no surplus, also with the limit.
+        sheet.table.ShowScenario(result.witness);
+        _ = await sheet.table.Solve(sheet.page);
+        Assert.Equal(0f, sheet.table.ShownAmount(sheet.b));
+        Assert.Equal(0, sheet.b.surplus);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OverproductionLimit_LetsAFixedTargetTakeASurplus(bool withLimit) {
+        // b has the fixed target 0.5/s (minimum = maximum), so it is a constant row of the analysis, never full. When a requests, b gets the
+        // 1/s made from the waste, which the limit allows; when a is full, make-b-alt makes the exact 0.5/s.
+        Sheet sheet = CreateSheet();
+        sheet.b.amount = 0.5f;
+        sheet.b.amountMin = 0.5f;
+        sheet.b.overproductionLimit = withLimit ? 1 : null;
+
+        RangeAnalysisResult result = await SolveAndAnalyse(sheet);
+        string error = await sheet.table.Solve(sheet.page);
+
+        // Without the limit, the surplus of b is a deadlock. With it, no deadlock exists, but the single chests do not prove that for a row with
+        // a limit.
+        Assert.Equal(withLimit ? RangeAnalysisStatus.NoDeadlockNotProven : RangeAnalysisStatus.DeadlockFound, result.status);
+
+        if (withLimit) {
+            Assert.Null(error);
+            Assert.Equal(0.5f, sheet.b.surplus, 4);
+        }
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData(1f, null)] // Exact amounts are balanced: no surplus.
+    [InlineData(0.5f, 0.5f)]
+    public async Task OverproductionLimit_WorksWithoutTheRangeAnalysisMode(float? bAmount, float? expectedSurplus) {
+        // Without the mode, b is a normal desired product. With b at 0.5/s, the waste of a (1/s) makes 1/s of b: only the limit of 1/s allows it.
+        Sheet sheet = CreateSheet();
+        sheet.table.rangeAnalysisEnabled = false;
+        sheet.b.amount = bAmount ?? 0.5f;
+        sheet.b.overproductionLimit = bAmount == null ? null : 1;
+        RecipeRow makeB = sheet.table.recipes.Single(r => r.recipe.target.name == "make-b");
+
+        string error = await sheet.table.Solve(sheet.page);
+
+        if (bAmount == null) {
+            Assert.NotNull(error); // No solution (the test data has no costs, so the infeasibility diagnostics fail too).
+
+            return;
+        }
+
+        Assert.Null(error);
+        Assert.Equal(1, makeB.recipesPerSecond, 4);
+        Assert.Equal(expectedSurplus ?? 0, sheet.b.surplus, 4);
+    }
+
+    [Theory]
+    [InlineData(1f, LinkAlgorithm.Match, 2f, 2f)]
+    [InlineData(1f, LinkAlgorithm.Match, null, null)]
+    [InlineData(1f, LinkAlgorithm.Match, 0.5f, null)] // Not above the amount.
+    [InlineData(1f, LinkAlgorithm.Match, float.PositiveInfinity, null)]
+    [InlineData(1f, LinkAlgorithm.AllowOverProduction, 2f, null)] // Kept, but the link has no upper limit.
+    [InlineData(-1f, LinkAlgorithm.Match, 2f, null)] // Desired ingredients have no surplus.
+    public void OverproductionLimitInEffect_IsAboveTheAmountOfAnExactDesiredProduct(float amount, LinkAlgorithm algorithm, float? limit,
+        float? expected) {
+
+        Sheet sheet = CreateSheet();
+        sheet.a.amount = amount;
+        sheet.a.algorithm = algorithm;
+        sheet.a.overproductionLimit = limit;
+
+        Assert.Equal(expected, sheet.a.overproductionLimitInEffect);
+        Assert.Equal(limit, sheet.a.overproductionLimit);
     }
 
     [Theory]
@@ -698,6 +800,7 @@ public class ProductionTableRangeTests {
         sheet.b.amountMin = 0.25f;
         sheet.table.fullLoadSpeed = 0.3f;
         sheet.a.fullLoadSpeed = 0.75f;
+        sheet.a.overproductionLimit = 1.5f;
 
         ErrorCollector collector = new();
         using MemoryStream stream = new();
@@ -712,6 +815,8 @@ public class ProductionTableRangeTests {
         Assert.Equal(0.3f, table.fullLoadSpeed);
         Assert.Equal(0.75f, table.links.Single(l => l.goods == sheet.a.goods).fullLoadSpeed);
         Assert.Null(table.links.Single(l => l.goods == sheet.b.goods).fullLoadSpeed);
+        Assert.Equal(1.5f, table.links.Single(l => l.goods == sheet.a.goods).overproductionLimit);
+        Assert.Null(table.links.Single(l => l.goods == sheet.b.goods).overproductionLimit);
     }
 
     [Theory]

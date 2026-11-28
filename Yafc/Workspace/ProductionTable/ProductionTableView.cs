@@ -1531,9 +1531,9 @@ goodsHaveNoProduction:;
             }
         }
 
-        if (element.chestSurplus > 0) {
+        if (element.surplus > 0) {
             // Up to its maximum, the chest only gets more within its range; an overproduction above it (above the minimum of a full chest) is named.
-            float gets = model.ShownAmount(element) + element.chestSurplus;
+            float gets = model.ShownAmount(element) + element.surplus;
             float overproduction = gets - model.SummaryAmount(element);
             string getsText = DataUtils.FormatAmount(gets, unit);
 

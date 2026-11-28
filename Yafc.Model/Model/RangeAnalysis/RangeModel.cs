@@ -41,6 +41,18 @@ internal sealed record RangeChest(int row, double min, double max, ProductionLin
     /// "requesting".
     /// </summary>
     public bool hasExcess => fullLoad < max;
+
+    /// <summary>
+    /// The largest amount that the chest takes while it is not full, if the factory cannot avoid a surplus: its overproduction limit, or else
+    /// <see cref="max"/>. At least <see cref="max"/>.
+    /// </summary>
+    public double surplusLimit { get; init; } = max;
+
+    /// <summary>
+    /// <see langword="true"/> if a requesting chest takes more than its full-load amount when the factory cannot avoid it: below a full-load speed of
+    /// 100%, or with an overproduction limit.
+    /// </summary>
+    public bool takesSurplus => surplusLimit > fullLoad;
 }
 
 /// <summary>
@@ -85,8 +97,11 @@ internal sealed class RangeModel {
     /// <param name="chests">The chests. Each chest has its own row, and <see cref="RangeChest.delta"/> is above 0.</param>
     /// <param name="threshold">The largest total imbalance that is not a deadlock, per second.</param>
     /// <param name="rowLinks">The link of each row, for the messages and the scenario view; <see langword="null"/> in tests.</param>
+    /// <param name="rowSurplusLimits">For each row, NaN, or the largest production minus consumption of an exact row that is not a chest, if the
+    /// factory cannot avoid a surplus (an overproduction limit); <see langword="null"/> for none.</param>
     public RangeModel(string[] columnNames, double?[] columnLimits, string[] rowNames, RangeRowKind[] rowKinds, double[] rowAmounts,
-        (int row, double amount)[][] columnEntries, RangeChest[] chests, double threshold, IProductionLink?[]? rowLinks = null) {
+        (int row, double amount)[][] columnEntries, RangeChest[] chests, double threshold, IProductionLink?[]? rowLinks = null,
+        double[]? rowSurplusLimits = null) {
 
         this.columnNames = columnNames;
         this.columnLimits = columnLimits;
@@ -111,13 +126,35 @@ internal sealed class RangeModel {
                 throw new ArgumentException("The full-load amount of a chest must be within its range.", nameof(chests));
             }
 
+            if (!(chests[i].surplusLimit >= chests[i].max)) {
+                throw new ArgumentException("The surplus limit of a chest must be at least its maximum.", nameof(chests));
+            }
+
             chestOfRow[chests[i].row] = i;
-            isHomogeneous &= chests[i].min == 0;
+            // The homogeneous copy solves the states with one chest at its maximum with exact amounts, which is not that state of the model if
+            // the chest may take more.
+            isHomogeneous &= chests[i].min == 0 && chests[i].surplusLimit == chests[i].max;
         }
 
+        this.rowSurplusLimits = new double[rowNames.Length];
+        Array.Fill(this.rowSurplusLimits, double.NaN);
+        List<int> surplusRows = [];
+
         for (int row = 0; row < rowNames.Length; row++) {
-            isHomogeneous &= rowKinds[row] == RangeRowKind.Free || chestOfRow[row] >= 0 || rowAmounts[row] == 0;
+            if (rowSurplusLimits?[row] is double limit && !double.IsNaN(limit)) {
+                if (rowKinds[row] != RangeRowKind.Equal || chestOfRow[row] >= 0 || !(limit > rowAmounts[row])) {
+                    throw new ArgumentException("A surplus limit needs an exact row that is not a chest, above its amount.", nameof(rowSurplusLimits));
+                }
+
+                this.rowSurplusLimits[row] = limit;
+                surplusRows.Add(row);
+            }
+
+            isHomogeneous &= rowKinds[row] == RangeRowKind.Free || chestOfRow[row] >= 0 || (rowAmounts[row] == 0 && double.IsNaN(this.rowSurplusLimits[row]));
         }
+
+        this.surplusRows = [.. surplusRows];
+        stateRows = [.. chests.Select(c => c.row), .. surplusRows];
 
         foreach (double? limit in columnLimits) {
             isHomogeneous &= limit == null;
@@ -185,6 +222,21 @@ internal sealed class RangeModel {
     /// <summary>For each row, the index of its chest, or -1.</summary>
     public int[] chestOfRow { get; }
 
+    /// <summary>
+    /// For each row, NaN, or the largest production minus consumption of an exact row that is not a chest, if the factory cannot avoid a surplus
+    /// (the overproduction limit of a desired product with a fixed amount). Like the surplus of a chest, it is allowed only in the states solved
+    /// with the limits (<see cref="ChestLimits"/>), and never in the homogeneous copy.
+    /// </summary>
+    public double[] rowSurplusLimits { get; }
+
+    /// <summary>The rows that are not chests, with a surplus limit (<see cref="rowSurplusLimits"/>).</summary>
+    public int[] surplusRows { get; }
+
+    /// <summary>
+    /// The rows whose bounds depend on the state: the rows of the chests, in the order of <see cref="chests"/>, then the <see cref="surplusRows"/>.
+    /// </summary>
+    public int[] stateRows { get; }
+
     private readonly Dictionary<IProductionLink, int> rowOfLink;
 
     /// <summary>Returns the row of a link, or -1.</summary>
@@ -246,19 +298,24 @@ internal sealed class RangeModel {
     public ChestState Normalise(ChestState state) => state.atMax >= 0 && !chests[state.atMax].hasExcess ? state.WithAtMax(-1) : state;
 
     /// <summary>
-    /// Returns the largest amount that each chest takes in a state, or <see langword="null"/> if every chest takes exactly its amount.
-    /// A requesting chest that is not full accepts more than it asks for, up to its maximum: a surplus that the factory cannot avoid is not a
-    /// deadlock. A full chest takes exactly its minimum. A chest whose full-load amount is its maximum takes exactly its amount, so at a full-load
-    /// speed of 100% nothing changes.
+    /// Returns the largest amount that each chest takes in a state, or <see langword="null"/> if every chest and every row takes exactly its
+    /// amount. A requesting chest that is not full accepts more than it asks for, up to its <see cref="RangeChest.surplusLimit"/>: a surplus that
+    /// the factory cannot avoid is not a deadlock. A full chest takes exactly its minimum. Without overproduction limits, a chest whose full-load
+    /// amount is its maximum takes exactly its amount, so at a full-load speed of 100% nothing changes. If the model has
+    /// <see cref="surplusRows"/>, the result is never <see langword="null"/>, because those rows take their surplus with the limits too.
     /// </summary>
     public double[]? ChestLimits(ChestState state) {
         double[]? limits = null;
 
         for (int i = 0; i < chests.Length; i++) {
-            if (state.IsRequesting(i) && chests[i].hasExcess && rowKinds[chests[i].row] == RangeRowKind.Equal) {
+            if (state.IsRequesting(i) && chests[i].takesSurplus && rowKinds[chests[i].row] == RangeRowKind.Equal) {
                 limits ??= ChestAmounts(state);
-                limits[i] = chests[i].max;
+                limits[i] = chests[i].surplusLimit;
             }
+        }
+
+        if (limits == null && surplusRows.Length > 0) {
+            limits = ChestAmounts(state);
         }
 
         return limits;
@@ -272,8 +329,13 @@ internal sealed class RangeModel {
         var (min, max) = Bounds(rowKinds[row], RowAmount(row, chestAmounts, homogeneousCopy));
         int chest = chestOfRow[row];
 
-        if (chestLimits != null && chest >= 0 && rowKinds[row] == RangeRowKind.Equal && chestLimits[chest] > max) {
-            max = chestLimits[chest];
+        if (chestLimits != null && rowKinds[row] == RangeRowKind.Equal) {
+            // The homogeneous copy has the amount 0 on the rows that are not chests, so it has no surplus limits there.
+            double limit = chest >= 0 ? chestLimits[chest] : homogeneousCopy ? double.NaN : rowSurplusLimits[row];
+
+            if (limit > max) {
+                max = limit;
+            }
         }
 
         return (min, max);
@@ -393,7 +455,9 @@ internal sealed class RangeModel {
         }
 
         for (int row = 0; row < rowCount; row++) {
-            if (rowKinds[row] != other.rowKinds[row] || (chestOfRow[row] < 0 && !rowAmounts[row].Equals(other.rowAmounts[row]))) {
+            if (rowKinds[row] != other.rowKinds[row] || (chestOfRow[row] < 0 && !rowAmounts[row].Equals(other.rowAmounts[row]))
+                || !rowSurplusLimits[row].Equals(other.rowSurplusLimits[row])) {
+
                 return "row " + rowNames[row];
             }
 
@@ -443,6 +507,7 @@ internal sealed class RangeModel {
         }
 
         List<RangeChest> chests = [];
+        bool[] isChest = new bool[rows];
 
         foreach (var chest in model.chests) {
             if (kinds[chest.row] == RangeRowKind.Free) {
@@ -450,10 +515,25 @@ internal sealed class RangeModel {
             }
 
             if (chest.max > chest.min) {
-                chests.Add(new RangeChest(chest.row, chest.min, chest.max, chest.link) { fullLoad = Math.Clamp(chest.fullLoad, chest.min, chest.max) });
+                isChest[chest.row] = true;
+                chests.Add(new RangeChest(chest.row, chest.min, chest.max, chest.link) {
+                    fullLoad = Math.Clamp(chest.fullLoad, chest.min, chest.max),
+                    surplusLimit = kinds[chest.row] == RangeRowKind.Equal && chest.overproductionLimit > chest.max ? chest.overproductionLimit.Value
+                        : chest.max,
+                });
             }
             else {
                 amounts[chest.row] = chest.max; // A fixed target: a constant row, also while a scenario shows another amount.
+            }
+        }
+
+        // The overproduction limits of the desired products with a fixed amount: fixed targets and the desired products of nested tables.
+        double[] surplusLimits = new double[rows];
+        Array.Fill(surplusLimits, double.NaN);
+
+        for (int row = 0; row < rows; row++) {
+            if (!isChest[row] && kinds[row] == RangeRowKind.Equal && model.rowOverproductionLimit[row] > amounts[row]) {
+                surplusLimits[row] = model.rowOverproductionLimit[row];
             }
         }
 
@@ -491,7 +571,8 @@ internal sealed class RangeModel {
         RangeChest[] chestArray = [.. chests];
         double threshold = NoiseShare * AmountScale(kinds, amounts, chestArray);
 
-        return new RangeModel([.. model.columnNames], limits, [.. model.rowNames], kinds, amounts, columnEntries, chestArray, threshold, [.. model.links]) {
+        return new RangeModel([.. model.columnNames], limits, [.. model.rowNames], kinds, amounts, columnEntries, chestArray, threshold,
+            [.. model.links], surplusLimits) {
 
             columnCosts = [.. model.columnCosts],
             rowCosts = rowCosts,

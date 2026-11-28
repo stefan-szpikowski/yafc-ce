@@ -117,12 +117,14 @@ internal sealed class StateEvaluator : IDisposable {
 /// </remarks>
 internal sealed class CostLp : IDisposable {
     private readonly RangeModel model;
+    private readonly bool allowOverflow;
     private readonly Solver solver;
     private readonly Variable[] vars;
     private readonly Constraint[] constraints;
 
     public CostLp(RangeModel model, bool allowOverflow = false) {
         this.model = model;
+        this.allowOverflow = allowOverflow;
         // The parameters of the normal solve (DataUtils.CreateSolver), with the iteration limit of the analysis.
         solver = Phase1Lp.CreateGlop(dualSimplex: false, Phase1Lp.IterationLimit(model), relaxedTolerance: true);
         Objective objective = solver.Objective();
@@ -169,9 +171,13 @@ internal sealed class CostLp : IDisposable {
     /// </summary>
     /// <param name="chestLimits">The largest amounts of the chests, or <see langword="null"/> for exact amounts.</param>
     public double[]? Solve(double[] chestAmounts, double[]? chestLimits = null) {
-        foreach (var chest in model.chests) {
-            var (min, max) = model.RowBounds(chest.row, chestAmounts, chestLimits, false);
-            constraints[chest.row].SetBounds(min, max);
+        foreach (int row in model.stateRows) {
+            if (allowOverflow && model.chestOfRow[row] < 0) {
+                continue; // The row overflows anyway (its upper bound is infinite).
+            }
+
+            var (min, max) = model.RowBounds(row, chestAmounts, chestLimits, false);
+            constraints[row].SetBounds(min, max);
         }
 
         solveCount++;
@@ -291,9 +297,9 @@ internal sealed class LimitedLp : IDisposable {
     }
 
     private double[]? SolveOnce(double[] chestAmounts, double maximumImbalance, double[]? chestLimits) {
-        foreach (var chest in model.chests) {
-            var (min, max) = model.RowBounds(chest.row, chestAmounts, chestLimits, false);
-            constraints[chest.row]!.SetBounds(min * model.solverFactor, max * model.solverFactor); // null-forgiving: chest rows are never free.
+        foreach (int row in model.stateRows) {
+            var (min, max) = model.RowBounds(row, chestAmounts, chestLimits, false);
+            constraints[row]!.SetBounds(min * model.solverFactor, max * model.solverFactor); // null-forgiving: the rows of the chests and the surplus rows are never free.
         }
 
         budget.SetBounds(0, maximumImbalance * model.solverFactor);

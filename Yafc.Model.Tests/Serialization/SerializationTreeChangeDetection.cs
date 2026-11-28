@@ -77,6 +77,7 @@ public class SerializationTreeChangeDetection {
             [nameof(ProductionLink.amount)] = typeof(float),
             [nameof(ProductionLink.amountMin)] = typeof(float?),
             [nameof(ProductionLink.fullLoadSpeed)] = typeof(float?),
+            [nameof(ProductionLink.overproductionLimit)] = typeof(float?),
             [nameof(ProductionLink.algorithm)] = typeof(LinkAlgorithm),
         },
         [typeof(Project)] = new() {

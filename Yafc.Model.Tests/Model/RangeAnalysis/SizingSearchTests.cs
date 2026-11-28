@@ -118,6 +118,67 @@ public class SizingSearchTests {
         }
     }
 
+    /// <summary>
+    /// As in <see cref="SurplusIntoARequestingChest_IsSizedUpToItsMaximum"/>, but A requests its maximum of 0.5/s and takes a surplus up to its
+    /// overproduction limit of 1/s: with the limit, a requesting chest takes a surplus also at a full-load speed of 100%. A full chest still
+    /// takes none.
+    /// </summary>
+    [Theory]
+    [InlineData(0.8, true)]
+    [InlineData(1.2, false)] // Above the overproduction limit of A.
+    public void SurplusIntoARequestingChest_IsSizedUpToItsOverproductionLimit(double byProduct, bool balanced) {
+        RangeModelBuilder builder = new();
+        int a = builder.Chest(0, 0.5, surplusLimit: 1);
+        int b = builder.Chest(0, 1);
+        builder.Column((b, 1), (a, byProduct));
+        builder.Column((a, 1));
+        RangeModel model = builder.Build(Threshold);
+        using StateEvaluator evaluator = new(model);
+        ChestState requesting = ChestState.AllRequesting(2);
+
+        StateResult result = evaluator.Evaluate(model.ChestAmounts(requesting), model.ChestLimits(requesting));
+        StateResult full = evaluator.Evaluate(model.ChestAmounts(requesting.With(0, false)), model.ChestLimits(requesting.With(0, false)));
+
+        Assert.Equal(balanced ? StateClass.Balanced : StateClass.Deadlock, result.status);
+        Assert.Equal(StateClass.Deadlock, full.status);
+
+        if (balanced) {
+            Assert.Equal(1, result.recipesPerSecond![0], 6);
+            Assert.Equal(0, result.recipesPerSecond[1], 6);
+            Assert.Equal(1, evaluator.statistics.surplus);
+        }
+    }
+
+    /// <summary>
+    /// A fixed amount of A (0.5/s, not a chest) with an overproduction limit of 1/s: the chest of B makes 0.8 A per B as a by-product, which A
+    /// takes when B requests. When B is full, A is made by its own recipe, with the exact amount.
+    /// </summary>
+    [Theory]
+    [InlineData(0.8, true)]
+    [InlineData(1.2, false)]
+    public void SurplusIntoAFixedAmount_IsSizedUpToItsOverproductionLimit(double byProduct, bool balanced) {
+        RangeModelBuilder builder = new();
+        int a = builder.Row(RangeRowKind.Equal, 0.5, surplusLimit: 1);
+        int b = builder.Chest(0, 1);
+        builder.Column((b, 1), (a, byProduct));
+        builder.Column((a, 1));
+        RangeModel model = builder.Build(Threshold);
+        using StateEvaluator evaluator = new(model);
+        ChestState requesting = ChestState.AllRequesting(1);
+
+        StateResult result = evaluator.Evaluate(model.ChestAmounts(requesting), model.ChestLimits(requesting));
+        StateResult full = evaluator.Evaluate(model.ChestAmounts(ChestState.AllFull(1)), model.ChestLimits(ChestState.AllFull(1)));
+
+        Assert.Equal(balanced ? StateClass.Balanced : StateClass.Deadlock, result.status);
+        Assert.Equal(StateClass.Balanced, full.status);
+        Assert.Equal([0, 0.5], full.recipesPerSecond!.Select(r => Math.Round(r, 6)));
+
+        if (balanced) {
+            Assert.Equal([1, 0], result.recipesPerSecond!.Select(r => Math.Round(r, 6)));
+            Assert.Equal(1, evaluator.statistics.surplus);
+        }
+    }
+
     [Fact]
     public void FullLoadShare_UsesTheCapacityOfAChestAloneAtItsMaximum() {
         // A and B each need one X per item, and a fixed row makes at most 1.5 X/s. With a full-load speed of 25%, the sizing covers one chest
@@ -209,12 +270,15 @@ public class SizingSearchTests {
     [InlineData(7, true)]
     [InlineData(8, true)]
     [InlineData(9, true)]
-    public void Search_EqualsBruteForce_WhenTheSimpleStatesAreAllStates(int seed, bool fullLoad) {
+    [InlineData(31, false, true)] // With overproduction limits on chests and on constant rows.
+    [InlineData(32, true, true)]
+    [InlineData(33, true, true)]
+    public void Search_EqualsBruteForce_WhenTheSimpleStatesAreAllStates(int seed, bool fullLoad, bool overproductionLimits = false) {
         Random random = new(seed);
         int compared = 0;
 
         for (int sheet = 0; sheet < 8; sheet++) {
-            RangeModel random1 = RangeModelBuilder.Random(random, Threshold, general: sheet % 2 == 1, fullLoad);
+            RangeModel random1 = RangeModelBuilder.Random(random, Threshold, general: sheet % 2 == 1, fullLoad, overproductionLimits);
 
             if (random1.chests.Length > 5) {
                 continue;
@@ -266,12 +330,13 @@ public class SizingSearchTests {
     [InlineData(21, true)]
     [InlineData(22, true)]
     [InlineData(23, false)]
-    public void DesignValues_FollowTheCleanPlans(int seed, bool fullLoad) {
+    [InlineData(34, true, true)] // With overproduction limits on chests and on constant rows.
+    public void DesignValues_FollowTheCleanPlans(int seed, bool fullLoad, bool overproductionLimits = false) {
         Random random = new(seed);
         int compared = 0, withClean = 0;
 
         for (int sheet = 0; sheet < 20; sheet++) {
-            RangeModel random1 = RangeModelBuilder.Random(random, Threshold, general: sheet % 2 == 1, fullLoad);
+            RangeModel random1 = RangeModelBuilder.Random(random, Threshold, general: sheet % 2 == 1, fullLoad, overproductionLimits);
             RangeModel model = RangeModelBuilder.WithCosts(random1, [.. random1.columnNames.Select(_ => 0.5 + random.NextDouble())]);
             RangeSizing sizing = Search(model);
             using StateEvaluator evaluator = new(model);

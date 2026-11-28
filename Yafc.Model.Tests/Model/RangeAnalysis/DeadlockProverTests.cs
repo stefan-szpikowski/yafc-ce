@@ -332,12 +332,14 @@ public class DeadlockProverTests {
     [InlineData(true, false)]
     [InlineData(false, true)] // With full-load speeds below 100%, over the states with at most one chest at its maximum.
     [InlineData(true, true)]
-    public void RandomModels_AgreeWithBruteForce(bool general, bool fullLoad) {
-        Random random = new((general ? 2 : 1) + (fullLoad ? 10 : 0));
+    [InlineData(false, false, true)] // With overproduction limits on chests and on constant rows.
+    [InlineData(true, true, true)]
+    public void RandomModels_AgreeWithBruteForce(bool general, bool fullLoad, bool overproductionLimits = false) {
+        Random random = new((general ? 2 : 1) + (fullLoad ? 10 : 0) + (overproductionLimits ? 20 : 0));
         int deadlocks = 0, noDeadlocks = 0, proofs = 0;
 
         for (int instance = 0; instance < 60; instance++) {
-            RangeModel model = RangeModelBuilder.Random(random, 0.01, general, fullLoad);
+            RangeModel model = RangeModelBuilder.Random(random, 0.01, general, fullLoad, overproductionLimits);
             double maximum = RangeModelBuilder.BruteForceMaximum(model, out _);
 
             if (double.IsNaN(maximum) || Math.Abs(maximum - model.threshold) < 1e-6) {
