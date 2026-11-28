@@ -115,6 +115,38 @@ public class ProductionTableRangeTests {
     }
 
     [Fact]
+    public async Task ScenarioImbalance_IsMarkedOnAnImplicitLink() {
+        // ProductionTableRangeTests.ScenarioImbalance_IsMarkedOnAnImplicitLink.lua: the uncommon pack of make-pack goes to research through an
+        // implicit link, which each build of the sheet creates again.
+        Project project = LuaDependentTestHelper.GetProjectForLua();
+        RangeAnalysis.debounce = TimeSpan.Zero;
+        ProjectPage page = new(project, typeof(ProductionTable));
+        project.pages.Add(page);
+        ProductionTable table = (ProductionTable)page.content;
+        table.AddRecipe(Database.technologies.all.Single(t => t.name == "research").With(Quality.Normal), DataUtils.DeterministicComparer);
+        Quality uncommon = Database.qualities.all.Single(q => q.name == "uncommon");
+        table.AddRecipe(Database.recipes.all.Single(r => r.name == "make-pack").With(uncommon), DataUtils.DeterministicComparer);
+        table.AddRecipe(Database.recipes.all.Single(r => r.name == "make-a").With(Quality.Normal), DataUtils.DeterministicComparer);
+        Assert.True(table.CreateLink(Database.items.all.Single(i => i.name == "pack").With(Quality.Normal)));
+        Assert.True(table.CreateLink(Database.items.all.Single(i => i.name == "a").With(Quality.Normal)));
+        ProductionLink a = table.links[^1];
+        a.amount = 1;
+        table.rangeAnalysisEnabled = true;
+        _ = await table.Solve(page);
+        await table.rangeAnalysis!.task; // Its result must not replace the scenario below.
+        IProductionLink implicitLink = Assert.Single(table.implicitLinks);
+
+        // A scenario as the analysis would report it, with an imbalance on the implicit link of this build.
+        table.ShowScenario(new ChestScenario([a], [(a, a.rangeMin, a.amount)], [new RangeImbalance(implicitLink, 0.5f)]));
+        _ = await table.Solve(page);
+
+        IProductionLink rebuilt = Assert.Single(table.implicitLinks);
+        Assert.NotSame(implicitLink, rebuilt);
+        Assert.Equal(0.5f, rebuilt.notMatchedFlow, 6);
+        Assert.True(rebuilt.flags.HasFlags(ProductionLink.Flags.LinkNotMatched | ProductionLink.Flags.LinkRecursiveNotMatched));
+    }
+
+    [Fact]
     public void ShowChestToggled_FillsAndEmptiesAChest() {
         Sheet sheet = CreateSheet();
 
