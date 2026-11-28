@@ -420,6 +420,10 @@ public class DataUtilsTests {
     [InlineData("0.5-2", true, 0.5f, 2f)]
     [InlineData("1e-3-2", true, 0.001f, 2f)]
     [InlineData("1k/m..2k/m", true, 1000f / 60, 2000f / 60)]
+    [InlineData("1-60/m", true, 1f / 60, 1f)] // The unit of the maximum applies to the minimum.
+    [InlineData("1..2k/h", true, 1f / 3600, 2000f / 3600)]
+    [InlineData("1/s..90/m", true, 1f, 1.5f)] // A minimum with its own unit keeps it,
+    [InlineData("1/s..30/h", false, null, 0f)] // and must not be above the maximum.
     [InlineData("-1", true, null, -1f)] // A desired ingredient.
     [InlineData("2..1", false, null, 0f)]
     [InlineData("-1..2", false, null, 0f)]
