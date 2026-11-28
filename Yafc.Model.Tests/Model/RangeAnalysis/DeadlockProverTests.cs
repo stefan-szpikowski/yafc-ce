@@ -322,29 +322,7 @@ public class DeadlockProverTests {
         }
 
         using (Solver solver = Solver.CreateSolver("SCIP")) {
-            // A market split instance (Cornuéjols & Dawande): hard for branch and bound, so it runs until it is interrupted.
-            Random random = new(1);
-            const int rows = 6, columns = 50;
-            Variable[] vars = [.. Enumerable.Range(0, columns).Select(j => solver.MakeBoolVar("x" + j))];
-
-            for (int i = 0; i < rows; i++) {
-                int[] coefficients = [.. Enumerable.Range(0, columns).Select(_ => random.Next(100))];
-                Variable plus = solver.MakeNumVar(0, double.PositiveInfinity, "s+" + i);
-                Variable minus = solver.MakeNumVar(0, double.PositiveInfinity, "s-" + i);
-                Constraint c = solver.MakeConstraint(coefficients.Sum() / 2, coefficients.Sum() / 2);
-
-                for (int j = 0; j < columns; j++) {
-                    c.SetCoefficient(vars[j], coefficients[j]);
-                }
-
-                c.SetCoefficient(plus, 1);
-                c.SetCoefficient(minus, -1);
-                solver.Objective().SetCoefficient(plus, 1);
-                solver.Objective().SetCoefficient(minus, 1);
-            }
-
-            solver.Objective().SetMinimization();
-            solver.SetTimeLimit(120_000);
+            AddMarketSplit(solver);
             var solve = Task.Run(solver.Solve);
             await Task.Delay(500);
 
@@ -356,5 +334,69 @@ public class DeadlockProverTests {
 
             Assert.True(solve.IsCompleted, "The interrupted solve did not stop.");
         }
+    }
+
+    [Theory]
+    [InlineData(0)] // Usually before SCIP starts its search.
+    [InlineData(500)] // During the search.
+    public async Task CancelledMilp_Stops(int cancelAfterMs) {
+        using Solver solver = Solver.CreateSolver("SCIP");
+        AddMarketSplit(solver);
+        using CancellationTokenSource cancellation = new();
+        using DeadlockProver.InterruptibleSolve interruptible = new(solver, cancellation.Token);
+        Task<Solver.ResultStatus> solve = Task.Run(interruptible.Solve);
+
+        if (cancelAfterMs > 0) {
+            await Task.Delay(cancelAfterMs);
+            Assert.False(solve.IsCompleted, "The MILP finished before the cancellation.");
+        }
+
+        cancellation.Cancel();
+
+        if (await Task.WhenAny(solve, Task.Delay(TimeSpan.FromSeconds(30))) != solve) {
+            // Stop SCIP before the solver is disposed, so that the failure does not crash the test host.
+            while (!solve.IsCompleted) {
+                _ = solver.InterruptSolve();
+                _ = await Task.WhenAny(solve, Task.Delay(200));
+            }
+
+            Assert.Fail("The cancelled MILP did not stop.");
+        }
+
+        try {
+            Assert.NotEqual(Solver.ResultStatus.OPTIMAL, await solve);
+        }
+        catch (OperationCanceledException) {
+            // Cancelled before the solve started.
+        }
+    }
+
+    /// <summary>
+    /// Adds a market split instance (Cornuéjols &amp; Dawande) to <paramref name="solver"/>: hard for branch and bound, so it runs until it is
+    /// interrupted (the time limit is 120 s).
+    /// </summary>
+    private static void AddMarketSplit(Solver solver) {
+        Random random = new(1);
+        const int rows = 6, columns = 50;
+        Variable[] vars = [.. Enumerable.Range(0, columns).Select(j => solver.MakeBoolVar("x" + j))];
+
+        for (int i = 0; i < rows; i++) {
+            int[] coefficients = [.. Enumerable.Range(0, columns).Select(_ => random.Next(100))];
+            Variable plus = solver.MakeNumVar(0, double.PositiveInfinity, "s+" + i);
+            Variable minus = solver.MakeNumVar(0, double.PositiveInfinity, "s-" + i);
+            Constraint c = solver.MakeConstraint(coefficients.Sum() / 2, coefficients.Sum() / 2);
+
+            for (int j = 0; j < columns; j++) {
+                c.SetCoefficient(vars[j], coefficients[j]);
+            }
+
+            c.SetCoefficient(plus, 1);
+            c.SetCoefficient(minus, -1);
+            solver.Objective().SetCoefficient(plus, 1);
+            solver.Objective().SetCoefficient(minus, 1);
+        }
+
+        solver.Objective().SetMinimization();
+        solver.SetTimeLimit(120_000);
     }
 }

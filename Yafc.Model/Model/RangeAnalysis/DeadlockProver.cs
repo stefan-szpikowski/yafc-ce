@@ -256,7 +256,7 @@ internal static class DeadlockProver {
     /// Runs <see cref="Solver.Solve()"/> so that a cancellation of the token stops it. <see cref="Solver.InterruptSolve"/> is lost if it arrives
     /// before SCIP starts its search, so it is repeated until the solve returns.
     /// </summary>
-    private sealed class InterruptibleSolve : IDisposable {
+    internal sealed class InterruptibleSolve : IDisposable {
         private readonly Solver solver;
         private readonly CancellationToken token;
         private readonly CancellationTokenRegistration registration;
