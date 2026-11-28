@@ -13,8 +13,8 @@ namespace Yafc.Model;
 /// production minus the consumption of the rows of the table and of its nested tables, without the nested tables that link the goods.
 /// Like <see cref="ProductionTable"/>'s flow calculation, a link removes its goods from its table's flow when it is balanced: here, when it
 /// is a constrained <see cref="LinkAlgorithm.Match"/> link, because the analysis balances those links in every state that it sizes. A link that
-/// allows overproduction or overconsumption keeps its goods in the flow, so its surplus is reported (when such a link is exactly balanced, the
-/// sheet hides the goods instead, but then the analysis reports the link's own amount, which is usually 0).
+/// allows overproduction or overconsumption keeps its goods in the flow, so its surplus is reported; in the range analysis mode the sheet keeps
+/// it too, also when the shown state balances the link.
 /// </remarks>
 internal sealed class RangeFlowLayout {
     private readonly Dictionary<(ProductionTable table, IObjectWithQuality<Goods> goods), int> entryIndex;
