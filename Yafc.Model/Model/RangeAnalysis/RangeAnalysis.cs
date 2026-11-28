@@ -84,13 +84,16 @@ public sealed class ChestScenario {
     /// <param name="fullChests">The desired products whose chests are full.</param>
     /// <param name="chests">All chests of the analysed sheet, with the amounts at the time, to notice when the player edits them.</param>
     /// <param name="imbalances">For a deadlock: the links that the sheet cannot balance in this state.</param>
+    /// <param name="solveImbalances">The imbalances that the normal solve of this scenario allows (see <see cref="solveImbalances"/>), or
+    /// <see langword="null"/> for exactly the <paramref name="imbalances"/>.</param>
     internal ChestScenario(IEnumerable<ProductionLink> fullChests, IEnumerable<(ProductionLink link, float min, float max)> chests,
-        IReadOnlyList<RangeImbalance> imbalances) {
+        IReadOnlyList<RangeImbalance> imbalances, IReadOnlyList<RangeImbalance>? solveImbalances = null) {
 
         this.chests = [.. chests];
         full = [.. fullChests];
         this.fullChests = [.. this.chests.Select(c => c.link).Where(full.Contains)];
         this.imbalances = imbalances;
+        this.solveImbalances = solveImbalances ?? imbalances;
     }
 
     /// <summary>The desired products whose chests are full, in the order of the sheet.</summary>
@@ -101,6 +104,13 @@ public sealed class ChestScenario {
     /// small imbalance within its tolerance, so the scenario view marks these links itself.
     /// </summary>
     public IReadOnlyList<RangeImbalance> imbalances { get; }
+
+    /// <summary>
+    /// For a deadlock: the imbalances that the normal solve of this scenario allows: the <see cref="imbalances"/>, each larger by a small margin.
+    /// The analysis found the smallest imbalance, so a solve that allows exactly it has only solutions on the edge of its bounds, and its
+    /// rounding errors can leave it without any. The noise that the analysis does not report is within the tolerance of the solve.
+    /// </summary>
+    internal IReadOnlyList<RangeImbalance> solveImbalances { get; }
 
     /// <summary>Returns <see langword="true"/> if the chest of this desired product is full in this scenario.</summary>
     public bool IsFull(ProductionLink link) => full.Contains(link);
@@ -138,6 +148,12 @@ public sealed class RangeAnalysis {
     internal static TimeSpan proofTimeLimit { get; set; } = TimeSpan.FromSeconds(60);
     /// <summary>The smallest weighted imbalance of a link that the result reports, as a fraction of the tolerance.</summary>
     private const double ReportedImbalance = 1e-3;
+    /// <summary>
+    /// The margin of an imbalance that the normal solve of a deadlocked scenario allows, as a fraction of the scale of its link: the production
+    /// plus the consumption, plus the imbalance (see <see cref="SolveImbalances"/>). The model stores the coefficients as float (about 6e-8
+    /// relative precision).
+    /// </summary>
+    private const double SolveMarginOfThroughput = 1e-5;
 
     private CancellationTokenSource? cancellation;
     private int generation;
@@ -260,11 +276,13 @@ public sealed class RangeAnalysis {
                 }
 
                 // The solution has numerical noise in many rows (about 1e-9 per hour); report only the imbalances that matter.
-                List<RangeImbalance> imbalances = [.. Phase1Lp.Imbalances(model, stageA.witnessSolution!)
-                    .Where(i => i.weightedAmount >= model.threshold * ReportedImbalance && model.rowLinks[i.row] != null)
-                    .Select(i => new RangeImbalance(model.rowLinks[i.row]!, (float)i.amount))];
+                List<RangeRowImbalance> rows = [.. Phase1Lp.Imbalances(model, stageA.witnessSolution!)
+                    .Where(i => i.weightedAmount >= model.threshold * ReportedImbalance && model.rowLinks[i.row] != null)];
+                List<RangeImbalance> imbalances = [.. rows.Select(i => new RangeImbalance(model.rowLinks[i.row]!, (float)i.amount))];
 
-                return new RangeAnalysisResult(RangeAnalysisStatus.DeadlockFound) { witness = new ChestScenario(full, chests, imbalances) };
+                return new RangeAnalysisResult(RangeAnalysisStatus.DeadlockFound) {
+                    witness = new ChestScenario(full, chests, imbalances, SolveImbalances(model, rows)),
+                };
             case StageAStatus.Proven:
                 return new RangeAnalysisResult(RangeAnalysisStatus.NoDeadlockProven) { boundFactor = boundFactor };
             default:
@@ -273,5 +291,27 @@ public sealed class RangeAnalysis {
                     proofSolverUnavailable = stageA.milpUnavailable,
                 };
         }
+    }
+
+    /// <summary>
+    /// Returns the imbalances that the normal solve of a deadlocked scenario allows (<see cref="ChestScenario.solveImbalances"/>): each reported
+    /// imbalance, larger by the noise level of the tolerance (<see cref="ReportedImbalance"/>) or by the precision of the row's numbers
+    /// (<see cref="SolveMarginOfThroughput"/>), whichever is larger. The second one keeps the margin above the rounding errors when the player
+    /// sets a small tolerance.
+    /// </summary>
+    /// <param name="rows">The reported imbalances, all on rows with a link.</param>
+    private static List<RangeImbalance> SolveImbalances(RangeModel model, List<RangeRowImbalance> rows) {
+        List<RangeImbalance> imbalances = [];
+
+        foreach (var imbalance in rows) {
+            double tolerance = model.threshold / model.rowWeights[imbalance.row];
+            // The amount itself is in the scale, because the solve rounds it to float too (a shortage of a full chest that nothing produces).
+            double scale = imbalance.throughput + Math.Abs(imbalance.amount);
+            double margin = Math.Max(tolerance * ReportedImbalance, scale * SolveMarginOfThroughput);
+            // null-forgiving: the caller keeps only the rows with a link.
+            imbalances.Add(new RangeImbalance(model.rowLinks[imbalance.row]!, (float)(imbalance.amount + (Math.Sign(imbalance.amount) * margin))));
+        }
+
+        return imbalances;
     }
 }

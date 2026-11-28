@@ -676,8 +676,9 @@ match:
 
         if (scenario != null) {
             // Show the imbalance of the banner: without it, the solve would either accept it within its tolerance or, if it has no solution,
-            // the diagnostics would describe it by other links (they weigh the imbalance by the cost of the goods).
-            foreach (var imbalance in scenario.imbalances) {
+            // the diagnostics would describe it by other links (they weigh the imbalance by the cost of the goods). The allowed imbalances have a
+            // margin over the shown ones, so that the solve does not fail on its rounding errors.
+            foreach (var imbalance in scenario.solveImbalances) {
                 // The links of the scenario come from an earlier build; implicit links are created again by each build.
                 if (FindSameLink(allLinks, imbalance.link) is IProductionLink link) {
                     model.rowAllowedImbalance[link.solverIndex] = imbalance.amount;
@@ -833,8 +834,8 @@ match:
 
     /// <summary>
     /// In a deadlocked scenario of the range analysis, marks the links that the analysis found unbalanced, like
-    /// <see cref="ApplyInfeasibilityDiagnostics"/> does. The solve allowed exactly these imbalances (<see cref="SolverModel.rowAllowedImbalance"/>),
-    /// so the sheet shows the same imbalance as the banner.
+    /// <see cref="ApplyInfeasibilityDiagnostics"/> does. The solve allowed these imbalances with a small margin
+    /// (<see cref="SolverModel.rowAllowedImbalance"/>), so the sheet shows the same imbalance as the banner.
     /// </summary>
     private static void ApplyScenarioImbalances(SolverModel model, ChestScenario scenario) {
         List<IProductionLink> linkList = [];

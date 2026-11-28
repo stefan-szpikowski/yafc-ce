@@ -36,7 +36,9 @@ internal sealed record RangeChest(int row, double min, double max, ProductionLin
 /// <param name="amount">The imbalance in the link's units per second: positive for production that nothing can consume (surplus), negative for
 /// consumption that nothing can supply (shortage).</param>
 /// <param name="weightedAmount">The absolute imbalance, weighted like the deadlock tolerance (in item units per second).</param>
-internal readonly record struct RangeRowImbalance(int row, double amount, double weightedAmount);
+/// <param name="throughput">The production plus the consumption of the row in the solution, in the link's units per second: the scale of the
+/// rounding errors of the row.</param>
+internal readonly record struct RangeRowImbalance(int row, double amount, double weightedAmount, double throughput);
 
 /// <summary>
 /// The linear program of one sheet, as the range analysis sees it: the rows of the links with their constant amounts, the columns of
@@ -174,6 +176,7 @@ internal sealed class RangeModel {
     /// <param name="imbalances">If not <see langword="null"/>, receives the rows that are not balanced.</param>
     public double WeightedImbalance(double[] recipesPerSecond, double[] chestAmounts, bool homogeneousCopy, List<RangeRowImbalance>? imbalances = null) {
         double[] rowSums = new double[rowCount];
+        double[]? throughputs = imbalances == null ? null : new double[rowCount];
 
         for (int column = 0; column < columnCount; column++) {
             double value = recipesPerSecond[column];
@@ -184,6 +187,10 @@ internal sealed class RangeModel {
 
             foreach (var (row, amount) in columnEntries[column]) {
                 rowSums[row] += amount * value;
+
+                if (throughputs != null) {
+                    throughputs[row] += Math.Abs(amount * value);
+                }
             }
         }
 
@@ -200,7 +207,7 @@ internal sealed class RangeModel {
             if (violation != 0) {
                 double weighted = Math.Abs(violation) * rowWeights[row];
                 total += weighted;
-                imbalances?.Add(new RangeRowImbalance(row, violation, weighted));
+                imbalances?.Add(new RangeRowImbalance(row, violation, weighted, throughputs![row])); // null-forgiving: set with the imbalances.
             }
         }
 

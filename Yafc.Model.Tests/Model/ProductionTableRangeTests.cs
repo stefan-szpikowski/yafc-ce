@@ -97,6 +97,27 @@ public class ProductionTableRangeTests {
         Assert.Same(analysis, sheet.table.rangeAnalysis.task);
     }
 
+    [Theory]
+    // The margin is 1e-3 of the tolerance, or 1e-5 of the scale of the waste link (production 1/s plus the surplus 1/s), whichever is larger.
+    [InlineData(100, 100e-3 / 3600)]
+    [InlineData(0.01, 2e-5)]
+    public async Task ScenarioSolve_AllowsTheImbalanceWithAMargin(float tolerancePerHour, double margin) {
+        // The analysis finds the smallest imbalance. A solve that allows exactly it has only solutions on the edge of its bounds, and its
+        // rounding errors can leave it without any (then the diagnostics ignore the recipe costs).
+        Sheet sheet = CreateSheet();
+        sheet.project.settings.deadlockToleranceItems = tolerancePerHour / 3600;
+        ChestScenario witness = await AnalyseAndShowDeadlock(sheet);
+
+        RangeImbalance shown = Assert.Single(witness.imbalances);
+        RangeImbalance allowed = Assert.Single(witness.solveImbalances);
+        Assert.Same(shown.link, allowed.link);
+        Assert.Equal(shown.amount + margin, allowed.amount, 1e-7);
+
+        // The sheet shows the imbalance of the banner, not the allowed one.
+        Assert.Null(await sheet.table.Solve(sheet.page));
+        Assert.Equal(shown.amount, sheet.waste.notMatchedFlow);
+    }
+
     [Fact]
     public async Task SmallDeadlock_IsMarkedInTheScenarioView() {
         Sheet sheet = CreateSheet();
