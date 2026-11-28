@@ -16,9 +16,12 @@ namespace Yafc;
 public class ProductionTableView : ProjectPageView<ProductionTable> {
     private readonly FlatHierarchy<RecipeRow, ProductionTable> flatHierarchyBuilder;
     private readonly RecipeRowFocusManager _focusManager = new();
+    /// <summary>The desired product whose overproduction limit gets the keyboard focus when it is drawn next (after "Set overproduction limit").</summary>
+    private ProductionLink? overproductionLimitFocus;
 
     public override void SetModel(ProjectPage? page) {
         _focusManager.Clear();
+        overproductionLimitFocus = null;
         base.SetModel(page);
     }
 
@@ -1254,6 +1257,21 @@ goodsHaveNoProduction:;
                 link.RecordUndo().algorithm = newValue ? LinkAlgorithm.AllowOverProduction : LinkAlgorithm.Match;
             }
 
+            // The limit is shown and edited under the amount of the desired product; the menu only adds or removes it.
+            if (type == ProductDropdownType.DesiredProduct && link != null && link.amount > 0) {
+                if (link.overproductionLimit == null) {
+                    if (gui.BuildButton(LSs.ProductionTableSetOverproductionLimit).WithTooltip(gui, LSs.ProductionTableOverproductionLimitHint)
+                        && gui.CloseDropdown()) {
+
+                        link.RecordUndo().overproductionLimit = link.amount;
+                        overproductionLimitFocus = link;
+                    }
+                }
+                else if (gui.BuildButton(LSs.ProductionTableClearOverproductionLimit) && gui.CloseDropdown()) {
+                    link.RecordUndo().overproductionLimit = null;
+                }
+            }
+
             if (type == ProductDropdownType.DesiredProduct && link != null && link.owner == model && model.rangeAnalysisEnabled && link.amount > 0) {
                 using (gui.EnterRowWithHelpIcon(LSs.RangeAnalysisMinimumHint)) {
                     gui.BuildText(LSs.RangeAnalysisMinimum, topOffset: 0.5f);
@@ -1458,24 +1476,89 @@ goodsHaveNoProduction:;
             };
         }
 
-        if (element.owner == model && model.rangeAnalysisEnabled && element.amount > 0) {
-            DrawChest(gui, element, ChestColor(element), tooltipOptions);
+        bool isChest = element.owner == model && model.rangeAnalysisEnabled && element.amount > 0;
 
+        // A chest tells its surplus in its own notes (DrawChest).
+        if (!isChest && element.surplus > 0) {
+            string surplusNote = LSs.ProductionTableOverproductionTaken.L(DataUtils.FormatAmount(element.amount + element.surplus,
+                element.goods.target.flowUnitOfMeasure));
+            tooltipOptions.DrawBelowHeader += gui => gui.BuildText(surplusNote, TextBlockDisplayStyle.WrappedText);
+        }
+
+        if (isChest) {
+            DrawChest(gui, element, ChestColor(element), tooltipOptions);
+        }
+        else {
+            DisplayAmount amount = new(element.amount, element.goods.target.flowUnitOfMeasure);
+            switch (gui.BuildFactorioObjectWithEditableAmount(element.goods, amount, ButtonDisplayStyle.ProductionTableScaled(iconColor), tooltipOptions: tooltipOptions)) {
+                case GoodsWithAmountEvent.LeftButtonClick:
+                    OpenProductDropdown(gui, gui.lastRect, element.goods, element.amount, element,
+                        element.amount < 0 ? ProductDropdownType.DesiredIngredient : ProductDropdownType.DesiredProduct, null, element.owner);
+                    break;
+                case GoodsWithAmountEvent.RightButtonClick:
+                    RebuildIf(element.Destroy());
+                    break;
+                case GoodsWithAmountEvent.TextEditing when amount.Value != 0:
+                    element.RecordUndo().amount = amount.Value;
+                    break;
+            }
+        }
+
+        BuildOverproductionLimit(gui, element, isChest);
+    }
+
+    /// <summary>
+    /// Builds the line "≤limit" under a desired product with an overproduction limit: a field that edits the limit (empty removes it). When the
+    /// link allows overproduction, the limit is kept but has no effect, so the line is faint text, and its tooltip says why.
+    /// </summary>
+    /// <param name="isChest"><see langword="true"/> if the desired product is an output chest of the range analysis mode.</param>
+    private void BuildOverproductionLimit(ImGui gui, ProductionLink element, bool isChest) {
+        if (element.overproductionLimit is not float limit || element.amount <= 0) {
             return;
         }
 
-        DisplayAmount amount = new(element.amount, element.goods.target.flowUnitOfMeasure);
-        switch (gui.BuildFactorioObjectWithEditableAmount(element.goods, amount, ButtonDisplayStyle.ProductionTableScaled(iconColor), tooltipOptions: tooltipOptions)) {
-            case GoodsWithAmountEvent.LeftButtonClick:
-                OpenProductDropdown(gui, gui.lastRect, element.goods, element.amount, element,
-                    element.amount < 0 ? ProductDropdownType.DesiredIngredient : ProductDropdownType.DesiredProduct, null, element.owner);
-                break;
-            case GoodsWithAmountEvent.RightButtonClick:
-                RebuildIf(element.Destroy());
-                break;
-            case GoodsWithAmountEvent.TextEditing when amount.Value != 0:
-                element.RecordUndo().amount = amount.Value;
-                break;
+        UnitOfMeasure unit = element.goods.target.flowUnitOfMeasure;
+        // A limit below the amount allows no surplus: the amount is the limit in effect.
+        string text = "≤" + DataUtils.FormatAmount(MathF.Max(limit, element.amount), unit);
+        string hint;
+
+        if (element.algorithm == LinkAlgorithm.AllowOverProduction) {
+            gui.BuildText(text, TextBlockDisplayStyle.Centered with { Color = SchemeColor.BackgroundTextFaint });
+            hint = LSs.ProductionTableOverproductionLimitIgnored;
+        }
+        else {
+            SetKeyboardFocus focus = SetKeyboardFocus.No;
+
+            if (overproductionLimitFocus == element) {
+                overproductionLimitFocus = null;
+                focus = SetKeyboardFocus.Always;
+            }
+
+            TextBoxDisplayStyle style = TextBoxDisplayStyle.FactorioObjectInput with { ColorGroup = SchemeColorGroup.Grey };
+
+            if (gui.BuildTextInput(text, out string newText, null, style, true, focus)) {
+                string value = newText.Trim().TrimStart('≤', '<').Trim();
+
+                if (value.Length == 0) {
+                    element.RecordUndo().overproductionLimit = null;
+                }
+                else if (DataUtils.TryParseAmount(value, out float newLimit, unit) && float.IsFinite(newLimit) && newLimit >= 0) {
+                    element.RecordUndo().overproductionLimit = newLimit;
+                }
+            }
+
+            hint = isChest ? LSs.ProductionTableOverproductionLimitHint + " " + LSs.ProductionTableOverproductionLimitChestHint
+                : LSs.ProductionTableOverproductionLimitHint;
+        }
+
+        if (element.algorithm == LinkAlgorithm.AllowOverProduction) {
+            if (gui.ConsumeMouseOver(gui.lastRect, RenderingUtils.cursorArrow)) {
+                gui.ShowTooltip(gui.lastRect, hint);
+            }
+        }
+        else if (gui.action == ImGuiAction.Consumed && gui.IsMouseOver(gui.lastRect)) {
+            // The field took the mouse movement over it (it consumes the event itself), so the tooltip follows it.
+            gui.ShowTooltip(gui.lastRect, hint);
         }
     }
 
