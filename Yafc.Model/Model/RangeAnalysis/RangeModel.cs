@@ -261,9 +261,10 @@ internal sealed class RangeModel {
     public static RangeModel Create(SolverModel model, ProjectSettings settings) {
         int columns = model.recipes.Count;
         int rows = model.links.Count;
-        double itemTolerance = Tolerance(settings.deadlockToleranceItems, 1d / 3600);
-        double fluidTolerance = Tolerance(settings.deadlockToleranceFluids, 100d / 3600);
-        double energyTolerance = Tolerance(settings.deadlockToleranceEnergy, 100d / 3600);
+        // The settings keep the tolerances positive and above the numerical noise.
+        double itemTolerance = settings.deadlockToleranceItems;
+        double fluidTolerance = settings.deadlockToleranceFluids;
+        double energyTolerance = settings.deadlockToleranceEnergy;
 
         RangeRowKind[] kinds = new RangeRowKind[rows];
         double[] amounts = new double[rows];
@@ -326,6 +327,4 @@ internal sealed class RangeModel {
         return new RangeModel([.. model.columnNames], limits, [.. model.rowNames], kinds, amounts, weights, columnEntries, [.. chests], itemTolerance,
             [.. model.links]);
     }
-
-    private static double Tolerance(float value, double defaultValue) => float.IsFinite(value) && value > 0 ? value : defaultValue;
 }

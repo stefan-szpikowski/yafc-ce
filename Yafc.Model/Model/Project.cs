@@ -327,21 +327,54 @@ public class ProjectSettings(Project project) : ModelObject<Project>(project) {
     public int reactorSizeY { get; set; } = 2;
     public float PollutionCostModifier { get; set; } = 0;
     public float spoilingRate { get; set; } = 1;
+    /// <summary>The default of <see cref="deadlockToleranceItems"/>: 1 item per hour.</summary>
+    public const float DefaultDeadlockToleranceItems = 1f / 3600;
+    /// <summary>The default of <see cref="deadlockToleranceFluids"/>: 100 fluid units per hour.</summary>
+    public const float DefaultDeadlockToleranceFluids = 100f / 3600;
+    /// <summary>
+    /// The default of <see cref="deadlockToleranceEnergy"/>: 100 MJ per hour, under 30 kW (less than a single solar panel delivers, while energy
+    /// flows in megawatts).
+    /// </summary>
+    public const float DefaultDeadlockToleranceEnergy = 100f / 3600;
+    /// <summary>
+    /// The smallest deadlock tolerance, as a fraction of the default of its type. The numerical noise of the solvers limits the tolerance: on a
+    /// large sheet, the range analysis missed a deadlock at 1e-8 of the default, and reported the noise as deadlocks at 1e-10.
+    /// </summary>
+    public const float MinimumDeadlockToleranceShare = 1e-3f;
+
     /// <summary>
     /// The range analysis reports a deadlock when a combination of full output chests leaves more than this much imbalance. This is the
-    /// tolerance for item links, in items per second (default: 1 item per hour). See also <see cref="deadlockToleranceFluids"/> and
+    /// tolerance for item links, in items per second (default: <see cref="DefaultDeadlockToleranceItems"/>, at least
+    /// <see cref="MinimumDeadlockToleranceShare"/> of it). See also <see cref="deadlockToleranceFluids"/> and
     /// <see cref="deadlockToleranceEnergy"/>.
     /// </summary>
-    public float deadlockToleranceItems { get; set; } = 1f / 3600;
+    public float deadlockToleranceItems {
+        get;
+        set => field = DeadlockTolerance(value, DefaultDeadlockToleranceItems);
+    } = DefaultDeadlockToleranceItems;
     /// <summary>
-    /// The deadlock tolerance for fluid links, in fluid units per second (default: 100 units per hour). See <see cref="deadlockToleranceItems"/>.
+    /// The deadlock tolerance for fluid links, in fluid units per second (default: <see cref="DefaultDeadlockToleranceFluids"/>). See
+    /// <see cref="deadlockToleranceItems"/>.
     /// </summary>
-    public float deadlockToleranceFluids { get; set; } = 100f / 3600;
+    public float deadlockToleranceFluids {
+        get;
+        set => field = DeadlockTolerance(value, DefaultDeadlockToleranceFluids);
+    } = DefaultDeadlockToleranceFluids;
     /// <summary>
-    /// The deadlock tolerance for electricity and heat links, in MW (default: 100 MJ per hour, under 30 kW: less than a single solar panel
-    /// delivers, while energy flows in megawatts). See <see cref="deadlockToleranceItems"/>.
+    /// The deadlock tolerance for electricity and heat links, in MW (default: <see cref="DefaultDeadlockToleranceEnergy"/>). See
+    /// <see cref="deadlockToleranceItems"/>.
     /// </summary>
-    public float deadlockToleranceEnergy { get; set; } = 100f / 3600;
+    public float deadlockToleranceEnergy {
+        get;
+        set => field = DeadlockTolerance(value, DefaultDeadlockToleranceEnergy);
+    } = DefaultDeadlockToleranceEnergy;
+
+    /// <summary>
+    /// Returns a valid deadlock tolerance: the <paramref name="value"/>, at least <see cref="MinimumDeadlockToleranceShare"/> of the default, or
+    /// the default if the value is not a positive number.
+    /// </summary>
+    private static float DeadlockTolerance(float value, float defaultValue)
+        => float.IsFinite(value) && value > 0 ? Math.Max(value, defaultValue * MinimumDeadlockToleranceShare) : defaultValue;
 
     public event Action<bool>? changed;
     protected internal override void ThisChanged(bool visualOnly) => changed?.Invoke(visualOnly);

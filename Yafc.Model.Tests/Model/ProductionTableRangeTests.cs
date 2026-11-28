@@ -360,6 +360,37 @@ public class ProductionTableRangeTests {
     }
 
     [Theory]
+    [InlineData(0.5f, 0.5f)]
+    [InlineData(1e-9f, ProjectSettings.DefaultDeadlockToleranceFluids * ProjectSettings.MinimumDeadlockToleranceShare)] // Below the noise.
+    [InlineData(0f, ProjectSettings.DefaultDeadlockToleranceFluids)]
+    [InlineData(-1f, ProjectSettings.DefaultDeadlockToleranceFluids)]
+    [InlineData(float.NaN, ProjectSettings.DefaultDeadlockToleranceFluids)]
+    public void DeadlockTolerance_IsAboveTheMinimum(float value, float expected) {
+        ProjectSettings settings = LuaDependentTestHelper.GetProjectForLua().settings;
+
+        settings.deadlockToleranceFluids = value;
+
+        Assert.Equal(expected, settings.deadlockToleranceFluids);
+    }
+
+    [Fact]
+    public void DeadlockTolerance_IsAboveTheMinimum_WhenLoaded() {
+        // A project saved by hand, or by a version without the minimum.
+        Project project = LuaDependentTestHelper.GetProjectForLua();
+        project.settings.deadlockToleranceItems = 0.5f;
+        using MemoryStream stream = new();
+        project.Save(stream);
+        string json = System.Text.Encoding.UTF8.GetString(stream.ToArray());
+        Assert.Contains("\"deadlockToleranceItems\": 0.5,", json);
+        json = json.Replace("\"deadlockToleranceItems\": 0.5,", "\"deadlockToleranceItems\": 1E-12,");
+
+        ErrorCollector collector = new();
+        Project loaded = Project.Read(System.Text.Encoding.UTF8.GetBytes(json), collector);
+
+        Assert.Equal(ProjectSettings.DefaultDeadlockToleranceItems * ProjectSettings.MinimumDeadlockToleranceShare, loaded.settings.deadlockToleranceItems);
+    }
+
+    [Theory]
     [InlineData(null, 1, 0)]
     [InlineData(0.5f, 1, 0.5f)]
     [InlineData(2f, 1, 1)] // Never above the maximum.
