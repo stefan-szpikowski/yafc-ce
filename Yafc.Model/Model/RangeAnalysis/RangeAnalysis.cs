@@ -109,6 +109,19 @@ public sealed class ChestScenario {
     /// </summary>
     internal IReadOnlyList<RangeImbalance> solveImbalances { get; }
 
+    /// <summary>For a deadlock: how it relates to the last change of the sheet.</summary>
+    public DeadlockCauseKind cause { get; private init; }
+
+    /// <summary>
+    /// For a deadlock caused by the last change (<see cref="DeadlockCauseKind.LastChange"/>): the link where the change shows, which carries the
+    /// whole imbalance of <see cref="imbalances"/>; the explanation starts there.
+    /// </summary>
+    public IProductionLink? explanationRoot { get; private init; }
+
+    /// <summary>Returns this scenario with the cause of its deadlock.</summary>
+    internal ChestScenario WithCause(DeadlockCauseKind newCause, IProductionLink? root)
+        => new(fullChests, chestAtMax, chests, imbalances, solveImbalances) { cause = newCause, explanationRoot = root };
+
     /// <summary>Returns <see langword="true"/> if the chest of this desired product is full in this scenario.</summary>
     public bool IsFull(ProductionLink link) => full.Contains(link);
 
@@ -195,6 +208,12 @@ public sealed class RangeAnalysis {
     internal RangeModel? model { get; private set; }
 
     /// <summary>
+    /// The model of the last analysis whose deadlock search found no deadlock: a deadlock of a later analysis is explained by the changes since
+    /// then. Used on the model thread.
+    /// </summary>
+    private RangeModel? balancedModel;
+
+    /// <summary>
     /// Starts the analysis of <paramref name="newModel"/>, unless the current analysis is of the same problem. Called on the model thread
     /// after the sheet was built for the normal solve.
     /// </summary>
@@ -216,7 +235,7 @@ public sealed class RangeAnalysis {
         // Check the scenarios that the player knows first, so the banner keeps showing them while they still deadlock.
         List<ChestState> recheck = [.. table.scenarioHistory.Select(s => s.StateFor(newModel))];
         result = new RangeAnalysisResult(RangeAnalysisStatus.Waiting);
-        task = RunAsync(newModel, recheck, table, page, currentGeneration, cancellation.Token);
+        task = RunAsync(newModel, recheck, table, page, currentGeneration, balancedModel, cancellation.Token);
     }
 
     /// <summary>
@@ -227,6 +246,36 @@ public sealed class RangeAnalysis {
         result = RangeAnalysisResult.waiting;
         finishedResult = null;
         previousSizing = null;
+        balancedModel = null;
+    }
+
+    /// <summary>
+    /// Explains why <paramref name="scenario"/> deadlocks, from <paramref name="root"/>, or by default from the link where the last change shows
+    /// (<see cref="ChestScenario.explanationRoot"/>) or the first unbalanced link of the scenario. Returns <see langword="null"/> if the analysis
+    /// was stopped, the link is not in the sheet, or the link cannot carry the imbalance of the scenario alone. Called on the model thread; it
+    /// solves two linear programs of the sheet.
+    /// </summary>
+    public DeadlockExplanation? Explain(ChestScenario scenario, IProductionLink? root = null) {
+        if (model is not RangeModel current) {
+            return null;
+        }
+
+        IProductionLink? link = root ?? scenario.explanationRoot ?? scenario.imbalances.FirstOrDefault()?.link;
+        int row = link == null ? -1 : Array.FindIndex(current.rowLinks, l => ProductionTable.SameLink(l, link));
+
+        return row < 0 ? null : DeadlockExplanation.Create(current, scenario.StateFor(current), row);
+    }
+
+    /// <summary>Finds the cause of a deadlock; a failure of the solver only loses the explanation.</summary>
+    private static (DeadlockCauseKind, DeadlockExplanation?) FindCause(RangeModel reference, RangeModel model, ChestState witness) {
+        try {
+            return DeadlockCause.Find(reference, model, witness);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException) {
+            logger.Error(ex, "The cause of a deadlock could not be found");
+
+            return (DeadlockCauseKind.Unknown, null);
+        }
     }
 
     private void Cancel() {
@@ -245,8 +294,9 @@ public sealed class RangeAnalysis {
     /// Runs Stage A (the deadlock search) and Stage B (the sizing) in parallel, and publishes their results on the model thread. A
     /// deadlock that Stage B meets is reported if Stage A finds none.
     /// </summary>
+    /// <param name="reference">The model of the last analysis without a deadlock, to explain a deadlock by the changes since then.</param>
     private async Task RunAsync(RangeModel model, List<ChestState> recheck, ProductionTable table, ProjectPage page, int currentGeneration,
-        CancellationToken token) {
+        RangeModel? reference, CancellationToken token) {
 
         IModelThreadSwitcher switcher = page.owner.modelThreadSwitcher;
         // Shared with the background threads, under the lock.
@@ -271,7 +321,7 @@ public sealed class RangeAnalysis {
             RangeAnalysisResult stageA;
 
             try {
-                stageA = await Task.Run(() => CreateResult(model, DeadlockProver.Run(model, recheck, token)), token);
+                stageA = await Task.Run(() => CreateResult(model, DeadlockProver.Run(model, recheck, token), reference), token);
             }
             catch (Exception ex) when (ex is not OperationCanceledException) {
                 logger.Error(ex, "The deadlock search of the range analysis failed");
@@ -377,12 +427,21 @@ public sealed class RangeAnalysis {
             deadlockResult = final;
             result = final.With(sizing);
             finishedResult = result;
+
+            // A deadlock that Stage B finds after Stage A found none: the model is not a reference after all.
+            if (final.status is RangeAnalysisStatus.NoDeadlockProven or RangeAnalysisStatus.NoDeadlockNotProven) {
+                balancedModel = model;
+            }
+            else if (balancedModel == model) {
+                balancedModel = reference;
+            }
+
             table.ApplyRangeAnalysisResult(final);
             page.ContentChanged(true);
         }
 
         void OnSizingDeadlock(StageAResult deadlock) {
-            RangeAnalysisResult found = CreateResult(model, deadlock);
+            RangeAnalysisResult found = CreateResult(model, deadlock, reference);
             bool lateDeadlock;
 
             lock (gate) {
@@ -399,17 +458,30 @@ public sealed class RangeAnalysis {
     /// <summary>
     /// Creates the result of Stage A for the UI. Runs on a background thread.
     /// </summary>
-    private static RangeAnalysisResult CreateResult(RangeModel model, StageAResult stageA) {
+    /// <param name="reference">The model of the last analysis without a deadlock, or <see langword="null"/>.</param>
+    private static RangeAnalysisResult CreateResult(RangeModel model, StageAResult stageA, RangeModel? reference) {
         switch (stageA.status) {
             case StageAStatus.Deadlock:
                 // null-forgiving: a deadlock always has a witness and its solution.
-                StateSolution description = DescribeDeadlock(model, stageA.witnessSolution!);
+                ChestState witness = stageA.witness!;
+                var (cause, explanation) = reference == null ? (DeadlockCauseKind.Unknown, null) : FindCause(reference, model, witness);
+                List<RangeRowImbalance> rows;
 
-                List<RangeRowImbalance> rows = ReportedImbalances(model, description);
+                if (explanation != null) {
+                    // The imbalance where the change shows: the plan of the old sheet, and what of it no longer fits.
+                    int root = explanation.root.row;
+                    double amount = explanation.rootImbalance;
+                    rows = model.rowLinks[root] == null ? [] : [new RangeRowImbalance(root, amount, explanation.root.production + explanation.root.consumption)];
+                }
+                else {
+                    rows = ReportedImbalances(model, DescribeDeadlock(model, stageA.witnessSolution!));
+                }
+
                 List<RangeImbalance> imbalances = [.. rows.Select(i => new RangeImbalance(model.rowLinks[i.row]!, (float)i.amount))];
+                ChestScenario scenario = CreateScenario(model, witness, imbalances, SolveImbalances(model, rows));
 
                 return new RangeAnalysisResult(RangeAnalysisStatus.DeadlockFound) {
-                    witness = CreateScenario(model, stageA.witness!, imbalances, SolveImbalances(model, rows)),
+                    witness = scenario.WithCause(cause, explanation == null ? null : model.rowLinks[explanation.root.row]),
                 };
             case StageAStatus.Proven:
                 return new RangeAnalysisResult(RangeAnalysisStatus.NoDeadlockProven);

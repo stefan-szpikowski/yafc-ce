@@ -300,6 +300,41 @@ public class ProductionTableRangeTests {
     }
 
     [Fact]
+    public async Task Deadlock_AfterAChange_IsExplainedFromTheChangedLink() {
+        Sheet sheet = CreateSheet();
+        sheet.waste.algorithm = LinkAlgorithm.AllowOverProduction;
+        Assert.Equal(RangeAnalysisStatus.NoDeadlockProven, (await SolveAndAnalyse(sheet)).status);
+        sheet.waste.algorithm = LinkAlgorithm.Match;
+
+        RangeAnalysisResult result = await SolveAndAnalyse(sheet);
+
+        ChestScenario witness = result.witness!;
+        Assert.Equal(DeadlockCauseKind.LastChange, witness.cause);
+        Assert.Same(sheet.waste, witness.explanationRoot);
+        RangeImbalance imbalance = Assert.Single(witness.imbalances);
+        Assert.Same(sheet.waste, imbalance.link);
+        Assert.Equal(1, imbalance.amount, 4);
+        DeadlockExplanation explanation = sheet.table.rangeAnalysis!.Explain(witness)!;
+        Assert.Same(sheet.waste, explanation.root.link);
+        Assert.Equal(ExplainedGoodKind.NoOutlet, explanation.root.kind);
+        ExplainedRecipe maker = Assert.Single(explanation.root.Sections().Single(s => s.question == ExplanationQuestion.NotMadeLess).recipes);
+        Assert.Same(sheet.a, Assert.Single(maker.blockers).good.link);
+        Assert.Equal("make-a", maker.row!.RecipeRow!.recipe.target.name);
+    }
+
+    [Fact]
+    public async Task Deadlock_WithoutAnEarlierBalancedAnalysis_HasNoCause() {
+        Sheet sheet = CreateSheet();
+
+        RangeAnalysisResult result = await SolveAndAnalyse(sheet);
+
+        Assert.Equal(DeadlockCauseKind.Unknown, result.witness!.cause);
+        Assert.Null(result.witness.explanationRoot);
+        // The explanation starts from the link of the banner then.
+        Assert.Same(sheet.waste, sheet.table.rangeAnalysis!.Explain(result.witness)!.root.link);
+    }
+
+    [Fact]
     public async Task Sizing_ReportsTheWorstCaseOfEachRow() {
         Sheet sheet = CreateSheet();
         RecipeRow makeBAlt = sheet.table.recipes.Single(r => r.recipe.target.name == "make-b-alt");

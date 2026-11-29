@@ -116,6 +116,49 @@ public class DeadlockExplanationTests {
         Assert.Empty(maker.blockers);
     }
 
+    /// <summary>The waste consumer, with the waste row of the given kind, or without a waste row (the waste leaves the sheet freely).</summary>
+    private static RangeModel WasteConsumer(RangeRowKind? wasteKind) {
+        RangeModelBuilder builder = new();
+        int a = builder.Chest(0, 1);
+        int b = builder.Chest(0, 1);
+
+        if (wasteKind is RangeRowKind kind) {
+            int waste = builder.Row(kind);
+            builder.Column((a, 1), (waste, 1));
+            builder.Column((b, 1), (waste, -1));
+        }
+        else {
+            builder.Column((a, 1));
+            builder.Column((b, 1));
+        }
+
+        return builder.Build(Threshold);
+    }
+
+    [Theory]
+    [InlineData(true)] // The waste link allowed overproduction before.
+    [InlineData(false)] // The waste was not linked before.
+    public void Cause_IsTheLinkThatTheChangeTouched(bool linkedBefore) {
+        RangeModel reference = WasteConsumer(linkedBefore ? RangeRowKind.AtLeast : null);
+        RangeModel model = WasteConsumer(RangeRowKind.Equal);
+
+        var (kind, explanation) = DeadlockCause.Find(reference, model, new([true, false]));
+
+        Assert.Equal(DeadlockCauseKind.LastChange, kind);
+        Assert.Equal("r2", explanation!.root.name);
+        Assert.Equal(1, explanation.rootImbalance, 6);
+    }
+
+    [Fact]
+    public void Cause_OfADeadlockThatWasThereBefore_IsOlder() {
+        RangeModel model = WasteConsumer(RangeRowKind.Equal);
+
+        var (kind, explanation) = DeadlockCause.Find(model, model, new([true, false]));
+
+        Assert.Equal(DeadlockCauseKind.OlderThanLastChange, kind);
+        Assert.Null(explanation);
+    }
+
     /// <summary>
     /// On random models, in every deadlocked state and from every root that can carry the imbalance: the root has the price 1, and every recipe
     /// that would help a good is blocked by other goods at least as much as it helps, unless it is at its fixed limit (the reduced costs).
