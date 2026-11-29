@@ -1260,7 +1260,7 @@ goodsHaveNoProduction:;
             // The limit is shown and edited under the amount of the desired product; the menu only adds or removes it.
             if (type == ProductDropdownType.DesiredProduct && link != null && link.amount > 0) {
                 if (link.overproductionLimit == null) {
-                    if (gui.BuildButton(LSs.ProductionTableSetOverproductionLimit).WithTooltip(gui, LSs.ProductionTableOverproductionLimitHint)
+                    if (gui.BuildButton(LSs.ProductionTableSetOverproductionLimit).WithTooltip(gui, OverproductionLimitHint(link))
                         && gui.CloseDropdown()) {
 
                         link.RecordUndo().overproductionLimit = link.amount;
@@ -1504,15 +1504,14 @@ goodsHaveNoProduction:;
             }
         }
 
-        BuildOverproductionLimit(gui, element, isChest);
+        BuildOverproductionLimit(gui, element);
     }
 
     /// <summary>
     /// Builds the line "≤limit" under a desired product with an overproduction limit: a field that edits the limit (empty removes it). When the
     /// link allows overproduction, the limit is kept but has no effect, so the line is faint text, and its tooltip says why.
     /// </summary>
-    /// <param name="isChest"><see langword="true"/> if the desired product is an output chest of the range analysis mode.</param>
-    private void BuildOverproductionLimit(ImGui gui, ProductionLink element, bool isChest) {
+    private void BuildOverproductionLimit(ImGui gui, ProductionLink element) {
         if (element.overproductionLimit is not float limit || element.amount <= 0) {
             return;
         }
@@ -1547,8 +1546,7 @@ goodsHaveNoProduction:;
                 }
             }
 
-            hint = isChest ? LSs.ProductionTableOverproductionLimitHint + " " + LSs.ProductionTableOverproductionLimitChestHint
-                : LSs.ProductionTableOverproductionLimitHint;
+            hint = OverproductionLimitHint(element);
         }
 
         if (element.algorithm == LinkAlgorithm.AllowOverProduction) {
@@ -1561,6 +1559,14 @@ goodsHaveNoProduction:;
             gui.ShowTooltip(gui.lastRect, hint);
         }
     }
+
+    /// <summary>
+    /// Returns the explanation of the overproduction limit of a desired product. A chest of the range analysis mode that can be full (its minimum
+    /// is below its maximum) also takes a surplus that is much cheaper than usual.
+    /// </summary>
+    private string OverproductionLimitHint(ProductionLink link)
+        => link.owner == model && model.rangeAnalysisEnabled && link.rangeMin < link.amount ? LSs.ProductionTableOverproductionLimitChestHint
+        : LSs.ProductionTableOverproductionLimitHint;
 
     /// <summary>
     /// Returns the color of a chest in the range analysis mode. The flags of a link compare its production with the amount of the nominal state,
