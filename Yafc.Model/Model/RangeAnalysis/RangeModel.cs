@@ -195,6 +195,9 @@ internal sealed class RangeModel {
     /// <summary>The cost of each column per recipe run per second: the objective of the normal solve, which Stage B uses.</summary>
     public double[] columnCosts { get; init; }
 
+    /// <summary>The recipe row of each column, or <see langword="null"/> in a model built by hand (tests).</summary>
+    public ISolverRow?[]? columnRows { get; init; }
+
     private readonly Lazy<double[]> surplusValues;
     private readonly Lazy<double[]> surplusColumnCosts;
 
@@ -704,6 +707,7 @@ internal sealed class RangeModel {
             [.. model.links], surplusLimits) {
 
             columnCosts = [.. model.columnCosts],
+            columnRows = [.. model.recipes],
             rowCosts = rowCosts,
             solverCoefficients = [.. model.coefficients],
             flowLayout = root == null ? null : RangeFlowLayout.Create(root, model, chestArray),
