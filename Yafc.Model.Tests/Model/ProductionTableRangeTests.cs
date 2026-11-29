@@ -647,6 +647,35 @@ public class ProductionTableRangeTests {
         Assert.NotEqual(1, makeB.recipesPerSecond, 4);
     }
 
+    [Fact]
+    public async Task OverproductionIntoAChest_IsAnExtraProductOnlyAboveItsMaximum() {
+        // a requests 1/s, so make-a makes 1/s of waste, which only make-b consumes: b gets 1/s, its maximum, although its chest requests 0.5/s.
+        // The chest of b allows overproduction, but up to its maximum it only gets more within its range: no extra product.
+        Sheet sheet = CreateSheet();
+        sheet.b.fullLoadSpeed = 0.5f;
+        sheet.b.algorithm = LinkAlgorithm.AllowOverProduction;
+
+        _ = await SolveAndAnalyse(sheet);
+        _ = await sheet.table.Solve(sheet.page);
+
+        Assert.Equal(0.5f, sheet.table.ShownAmount(sheet.b));
+        Assert.Equal(1f, sheet.table.SummaryAmount(sheet.b));
+        Assert.Equal(0.5f, sheet.b.chestSurplus, 4);
+        Assert.Equal(0, sheet.table.flow.Single(f => f.goods == sheet.b.goods).amount - sheet.table.SummaryAmount(sheet.b), 4);
+
+        RangeModel model = sheet.table.rangeAnalysis!.model!;
+        Assert.Equal([0.5, 1], model.ChestAmounts(ChestState.AllRequesting(2)).Order());
+        Assert.Equal([1, 1], model.SummaryAmounts(ChestState.AllRequesting(2)));
+
+        // A full chest takes nothing, so above its minimum it is overproduced.
+        sheet.table.ShowChestToggled(sheet.b);
+        _ = await sheet.table.Solve(sheet.page);
+
+        Assert.Equal(0f, sheet.table.SummaryAmount(sheet.b));
+        Assert.Equal(1, sheet.table.flow.Single(f => f.goods == sheet.b.goods).amount - sheet.table.SummaryAmount(sheet.b), 4);
+        Assert.Equal([1, 0], model.SummaryAmounts(ChestState.AllRequesting(2).With(1, false)));
+    }
+
     [Theory]
     [InlineData(1f, null, 0f, 1f)] // 100% is exactly the amount.
     [InlineData(0.25f, null, 0.2f, 0.4f)] // The minimum plus 25% of the range.

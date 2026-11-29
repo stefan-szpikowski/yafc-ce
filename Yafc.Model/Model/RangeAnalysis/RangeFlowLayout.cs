@@ -143,7 +143,8 @@ internal sealed class RangeFlowLayout {
                 index = entries.Count;
                 entryIndex[(table, goods)] = index;
                 entries.Add((table, goods));
-                // Like the summary of the table (ProductionTableView.BuildTableProducts), which subtracts the amount of the link it finds.
+                // Like the summary of the table (ProductionTable.SummaryAmount), which subtracts the amount of the link it finds: for a chest, the
+                // amount of the chest in the state (RangeModel.SummaryAmounts).
                 (int, double) linkAmount = !table.FindLink(goods, out IProductionLink? link) ? (-1, 0)
                     : link is ProductionLink productionLink && chestOf.TryGetValue(productionLink, out int chest) ? (chest, 0) : (-1, link.amount);
                 linkAmounts.Add(linkAmount);

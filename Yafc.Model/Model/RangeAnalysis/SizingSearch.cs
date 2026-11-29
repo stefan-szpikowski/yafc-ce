@@ -268,7 +268,7 @@ internal sealed class SizingSearch : IDisposable {
         double[]? improved = null;
 
         if (result is { status: StateClass.Balanced, recipesPerSecond: double[] solution }) {
-            improved = accumulator.Record(state, amounts, solution) ? solution : null;
+            improved = accumulator.Record(state, solution) ? solution : null;
         }
         else if (result is { status: StateClass.Deadlock, phase1: StateSolution phase1 } && !deadlockReported && deadlockFound != null) {
             deadlockReported = true;

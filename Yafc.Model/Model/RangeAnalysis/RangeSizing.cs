@@ -367,9 +367,9 @@ internal sealed class SizingAccumulator {
     /// <summary>
     /// Records the solution of a balanced state. Returns <see langword="true"/> if it raised the maximum of a column over all states.
     /// </summary>
-    public bool Record(ChestState state, double[] chestAmounts, double[] recipesPerSecond) {
+    public bool Record(ChestState state, double[] recipesPerSecond) {
         stateCount++;
-        double[] production = Evaluate(chestAmounts, recipesPerSecond);
+        double[] production = Evaluate(state, recipesPerSecond);
         bool improved = all.Record(state, recipesPerSecond, flows, linkAmounts, production, model);
         bool isBase = state.Equals(baseState);
 
@@ -402,8 +402,7 @@ internal sealed class SizingAccumulator {
 
         for (int i = 0; i < clean.Length; i++) {
             if (clean[i] is double[] recipesPerSecond) {
-                double[] chestAmounts = model.ChestAmounts(aloneStates[i]);
-                double[] production = Evaluate(chestAmounts, recipesPerSecond);
+                double[] production = Evaluate(aloneStates[i], recipesPerSecond);
                 SizingMaxima values = Empty();
                 _ = values.Record(aloneStates[i], recipesPerSecond, flows, linkAmounts, production, model);
                 cleanValues[i] = values;
@@ -436,11 +435,12 @@ internal sealed class SizingAccumulator {
 
     /// <summary>
     /// Computes the flows and the link amounts of the flow layout into <see cref="flows"/> and <see cref="linkAmounts"/>, and returns the
-    /// production of each row.
+    /// production of each row. The link amount of a chest is the amount that the summary subtracts in the state (<see cref="RangeModel.SummaryAmounts"/>).
     /// </summary>
-    private double[] Evaluate(double[] chestAmounts, double[] recipesPerSecond) {
+    private double[] Evaluate(ChestState state, double[] recipesPerSecond) {
         if (model.flowLayout is RangeFlowLayout layout) {
             layout.Evaluate(recipesPerSecond, flows);
+            double[] chestAmounts = model.SummaryAmounts(state);
 
             for (int entry = 0; entry < flows.Length; entry++) {
                 var (chest, amount) = layout.entryLinkAmounts[entry];

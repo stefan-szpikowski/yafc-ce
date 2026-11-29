@@ -1482,7 +1482,8 @@ goodsHaveNoProduction:;
     /// <summary>
     /// Returns the color of a chest in the range analysis mode. The flags of a link compare its production with the amount of the nominal state,
     /// and a "≥" row whose production equals its amount can still be flagged (a degenerate basis), so the color compares the production with
-    /// the amount of the shown state instead: red for an imbalance of the banner or a shortage, magenta for an overproduction of a "≥" chest.
+    /// the amount of the shown state instead: red for an imbalance of the banner or a shortage, magenta for an overproduction of a "≥" chest
+    /// (only above its maximum while it is not full, like the extra products).
     /// </summary>
     private SchemeColor ChestColor(ProductionLink element) {
         if (!element.flags.HasFlags(ProductionLink.Flags.LinkNotMatched)) {
@@ -1496,7 +1497,8 @@ goodsHaveNoProduction:;
             return SchemeColor.Error;
         }
 
-        return element.linkFlow > shown + tolerance && CheckPossibleOverproducing(element) ? SchemeColor.Magenta : SchemeColor.Primary;
+        return element.linkFlow > model.SummaryAmount(element) + tolerance && CheckPossibleOverproducing(element) ? SchemeColor.Magenta
+            : SchemeColor.Primary;
     }
 
     /// <summary>
@@ -1530,7 +1532,19 @@ goodsHaveNoProduction:;
         }
 
         if (element.chestSurplus > 0) {
-            notes.Add(LSs.RangeAnalysisChestSurplus.L(DataUtils.FormatAmount(model.ShownAmount(element) + element.chestSurplus, unit)));
+            // Up to its maximum, the chest only gets more within its range; an overproduction above it (above the minimum of a full chest) is named.
+            float gets = model.ShownAmount(element) + element.chestSurplus;
+            float overproduction = gets - model.SummaryAmount(element);
+            string getsText = DataUtils.FormatAmount(gets, unit);
+
+            if (element.algorithm == LinkAlgorithm.AllowOverProduction && overproduction > 1e-6f * MathF.Max(1, element.amount)) {
+                string overproductionText = DataUtils.FormatAmount(overproduction, unit);
+                notes.Add(model.scenario?.IsFull(element) == true ? LSs.RangeAnalysisChestOverproductionAboveMin.L(getsText, overproductionText)
+                    : LSs.RangeAnalysisChestOverproductionAboveMax.L(getsText, overproductionText));
+            }
+            else {
+                notes.Add(LSs.RangeAnalysisChestSurplus.L(getsText));
+            }
         }
 
         if (notes.Count > 0) {
@@ -1884,7 +1898,7 @@ goodsHaveNoProduction:;
                 iconColor = SchemeColor.Error;
             }
             // TODO (Yafc-CE/yafc-ce/issues/269): refactor enum check into explicit instead of ordinal instructions
-            else if (dropdownType >= ProductDropdownType.Product && produced && CheckPossibleOverproducing(link as ProductionLink)) {
+            else if (dropdownType >= ProductDropdownType.Product && produced && IsOverproduced(link as ProductionLink)) {
                 // Actual overproduction occurred in the recipe
                 iconColor = SchemeColor.Magenta;
             }
@@ -1960,6 +1974,21 @@ goodsHaveNoProduction:;
     /// </summary>
     private static bool CheckPossibleOverproducing(ProductionLink? link) => link?.algorithm == LinkAlgorithm.AllowOverProduction && link.flags.HasFlag(ProductionLink.Flags.LinkNotMatched);
 
+    /// <summary>
+    /// Returns <see langword="true"/> if a link that allows overproduction is overproduced. A chest of the range analysis mode that is not full
+    /// counts only above its maximum (<see cref="ProductionTable.SummaryAmount"/>): up to it, it only gets more within its range. The flags of a
+    /// chest compare its production with the amount of the nominal state, so in a state with other amounts the production is compared instead.
+    /// </summary>
+    private static bool IsOverproduced(ProductionLink? link) {
+        if (!CheckPossibleOverproducing(link)) {
+            return false;
+        }
+
+        float summary = link!.owner.SummaryAmount(link);
+
+        return (summary == link.amount && link.owner.ShownAmount(link) == link.amount) || link.linkFlow > summary + (1e-6f * MathF.Max(1, link.amount));
+    }
+
     /// <param name="isForSummary">If <see langword="true"/>, this call is for a summary box, at the top of a root-level or nested table.
     /// If <see langword="false"/>, this call is for collapsed recipe row.</param>
     /// <param name="initializeDrawArea">If not <see langword="null"/>, this will be called before drawing the first element. This method may choose not to draw
@@ -1980,12 +2009,14 @@ goodsHaveNoProduction:;
             float amt = flow[i].amount;
 
             if (isForSummary && flow[i].link is IProductionLink link) {
-                amt -= table.ShownAmount(link);
+                amt -= table.SummaryAmount(link);
             }
 
             // In the range analysis mode, also the goods that the shown state does not produce (with a flow of numerical noise around 0), if
             // another state does. The sort of the flows scales the fluids, so these goods are not always next to each other, and all flows are checked.
-            bool unused = sizing != null && IsZeroFlow(amt, flow[i].amount);
+            // A chest that allows overproduction lists only an overproduction above its maximum, so below it, likewise.
+            bool unused = sizing != null && (IsZeroFlow(amt, flow[i].amount)
+                || (isForSummary && amt < 0 && flow[i].link is IProductionLink chest && table.SummaryAmount(chest) != table.ShownAmount(chest)));
 
             if (i < firstProduct && !unused) {
                 continue;

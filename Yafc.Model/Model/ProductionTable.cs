@@ -139,6 +139,19 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
     }
 
     /// <summary>
+    /// Returns the amount of a link that the summary of its table subtracts from the flow: the extra products are what the factory makes above it.
+    /// That is the <see cref="ShownAmount"/>, but for a chest that allows overproduction and is not full, its maximum: up to it the chest only
+    /// gets more within its range, so the extra products show only an overproduction above its maximum. <see cref="RangeFlowLayout"/> subtracts
+    /// the same amounts.
+    /// </summary>
+    public float SummaryAmount(IProductionLink link) {
+        float shown = ShownAmount(link);
+
+        return link is ProductionLink { algorithm: LinkAlgorithm.AllowOverProduction } chest && shown != chest.amount
+            && rootTable.scenario?.IsFull(chest) != true ? chest.amount : shown;
+    }
+
+    /// <summary>
     /// Shows the nominal state (all chests requesting) instead of the <see cref="scenario"/>.
     /// </summary>
     /// <remarks>The base scenario is shown with the values that it showed last: nominal or design values (<see cref="showDesignValues"/>).</remarks>

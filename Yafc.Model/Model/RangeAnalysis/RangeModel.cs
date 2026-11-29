@@ -223,6 +223,23 @@ internal sealed class RangeModel {
     }
 
     /// <summary>
+    /// Returns the amounts of the chests in a state that the summaries of the tables subtract from the flows (like
+    /// <see cref="ProductionTable.SummaryAmount"/>): the <see cref="ChestAmounts"/>, but the maximum of a requesting chest that allows
+    /// overproduction, so that only an overproduction above its maximum is an extra product.
+    /// </summary>
+    public double[] SummaryAmounts(ChestState state) {
+        double[] amounts = ChestAmounts(state);
+
+        for (int i = 0; i < chests.Length; i++) {
+            if (state.IsRequesting(i) && rowKinds[chests[i].row] == RangeRowKind.AtLeast) {
+                amounts[i] = chests[i].max;
+            }
+        }
+
+        return amounts;
+    }
+
+    /// <summary>
     /// Returns the state without its chest at the maximum if that chest has no excess (then its maximum is its full-load amount), so that states
     /// with the same amounts are equal.
     /// </summary>
