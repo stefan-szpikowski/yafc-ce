@@ -133,7 +133,7 @@ internal sealed class RangeModel {
 
     /// <summary>
     /// The cost of one unit of each row's goods. Among the descriptions of a deadlock with the smallest imbalance, the banner shows the cheapest
-    /// one, like the infeasibility diagnostics of the normal solve.
+    /// one.
     /// </summary>
     public double[] rowCosts { get; init; }
 

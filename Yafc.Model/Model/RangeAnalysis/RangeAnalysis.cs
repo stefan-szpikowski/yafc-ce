@@ -453,8 +453,9 @@ public sealed class RangeAnalysis {
 
     /// <summary>
     /// Returns the description of a deadlocked state for the banner: among the solutions with the smallest weighted imbalance Φ, the one whose
-    /// unbalanced goods are the cheapest, like the infeasibility diagnostics of the normal solve weigh them. The phase-1 LP alone
-    /// returns any of them, which often names a good that the sheet converts the surplus into. If the LP fails, the phase-1 solution is kept.
+    /// unbalanced goods are the cheapest (the infeasibility diagnostics of the normal solve divide by the cost instead, so they prefer expensive
+    /// goods). The phase-1 LP alone returns any of them, which often names a good that the sheet converts the surplus into. If the LP fails,
+    /// the phase-1 solution is kept.
     /// </summary>
     internal static StateSolution DescribeDeadlock(RangeModel model, StateSolution phase1) {
         if (phase1.recipesPerSecond == null || !double.IsFinite(phase1.imbalance)) {
