@@ -1624,15 +1624,19 @@ goodsHaveNoProduction:;
         }
 
         if (element.surplus > 0) {
-            // Up to its maximum, the chest only gets more within its range; an overproduction above it (above the minimum of a full chest) is named.
+            // Up to its maximum, the chest only gets more within its range; above it (above the minimum of a full chest), the surplus of the
+            // overproduction limit or the overproduction is named.
             float gets = model.ShownAmount(element) + element.surplus;
-            float overproduction = gets - model.SummaryAmount(element);
+            float above = gets - model.SummaryAmount(element);
             string getsText = DataUtils.FormatAmount(gets, unit);
 
-            if (element.algorithm == LinkAlgorithm.AllowOverProduction && overproduction > 1e-6f * MathF.Max(1, element.amount)) {
-                string overproductionText = DataUtils.FormatAmount(overproduction, unit);
-                notes.Add(model.scenario?.IsFull(element) == true ? LSs.RangeAnalysisChestOverproductionAboveMin.L(getsText, overproductionText)
-                    : LSs.RangeAnalysisChestOverproductionAboveMax.L(getsText, overproductionText));
+            if ((element.overproductionLimitInEffect != null || element.algorithm == LinkAlgorithm.AllowOverProduction)
+                && above > 1e-6f * MathF.Max(1, element.amount)) {
+
+                string aboveText = DataUtils.FormatAmount(above, unit);
+                notes.Add(element.overproductionLimitInEffect != null ? LSs.RangeAnalysisChestSurplusAboveMax.L(getsText, aboveText)
+                    : model.scenario?.IsFull(element) == true ? LSs.RangeAnalysisChestOverproductionAboveMin.L(getsText, aboveText)
+                    : LSs.RangeAnalysisChestOverproductionAboveMax.L(getsText, aboveText));
             }
             else {
                 notes.Add(LSs.RangeAnalysisChestSurplus.L(getsText));
