@@ -140,15 +140,34 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
 
     /// <summary>
     /// Returns the amount of a link that the summary of its table subtracts from the flow: the extra products are what the factory makes above it.
-    /// That is the <see cref="ShownAmount"/>, but for a chest that allows overproduction and is not full, its maximum: up to it the chest only
-    /// gets more within its range, so the extra products show only an overproduction above its maximum. <see cref="RangeFlowLayout"/> subtracts
-    /// the same amounts.
+    /// That is the <see cref="ShownAmount"/>, but the amount (in the range analysis mode, the maximum of the chest) for a desired product with an
+    /// overproduction limit, and for a chest that allows overproduction and is not full: up to its maximum a requesting chest only gets more
+    /// within its range, so the extra products show only a surplus or an overproduction above it. <see cref="RangeFlowLayout"/> subtracts the
+    /// same amounts.
     /// </summary>
     public float SummaryAmount(IProductionLink link) {
         float shown = ShownAmount(link);
 
-        return link is ProductionLink { algorithm: LinkAlgorithm.AllowOverProduction } chest && shown != chest.amount
-            && rootTable.scenario?.IsFull(chest) != true ? chest.amount : shown;
+        if (link is not ProductionLink desired || shown == desired.amount) {
+            return shown;
+        }
+
+        return desired.overproductionLimitInEffect != null
+            || (desired.algorithm == LinkAlgorithm.AllowOverProduction && rootTable.scenario?.IsFull(desired) != true) ? desired.amount : shown;
+    }
+
+    /// <summary>
+    /// Returns the production of a desired product with an overproduction limit above its amount (in the range analysis mode, above the maximum
+    /// of its chest) in the shown state, or 0: the surplus that the summary lists among the extra products.
+    /// </summary>
+    public static float SurplusAboveAmount(ProductionLink link) {
+        if (link.overproductionLimitInEffect == null || link.surplus <= 0) {
+            return 0;
+        }
+
+        float above = link.owner.ShownAmount(link) + link.surplus - link.amount;
+
+        return above > 1e-6f * MathF.Max(1, link.amount) ? above : 0;
     }
 
     /// <summary>

@@ -703,9 +703,11 @@ public class ProductionTableRangeTests {
         Assert.Equal(1, makeB.recipesPerSecond, 4);
         Assert.Equal(0.5f, sheet.b.surplus, 4);
 
-        // The link of b keeps its goods in the flow, so the summary lists the surplus among the extra products, with its worst case.
+        // The link of b keeps its goods in the flow, so the summary lists the surplus above the maximum among the extra products, with its
+        // worst case.
         ProductionTableFlow flowOfB = Assert.Single(sheet.table.flow, f => f.goods == sheet.b.goods);
         Assert.Equal(1, flowOfB.amount, 4);
+        Assert.Equal(0.5f, ProductionTable.SurplusAboveAmount(sheet.b), 4);
         Assert.Equal(0.5, result.sizing!.TableProduction(sheet.table, sheet.b.goods, summary: true)!.Value.value, 4);
 
         // A full chest takes no surplus, also with the limit.
@@ -713,6 +715,24 @@ public class ProductionTableRangeTests {
         _ = await sheet.table.Solve(sheet.page);
         Assert.Equal(0f, sheet.table.ShownAmount(sheet.b));
         Assert.Equal(0, sheet.b.surplus);
+    }
+
+    [Fact]
+    public async Task OverproductionLimit_OnlyTheSurplusAboveTheMaximumIsAnExtraProduct() {
+        // As in SurplusIntoARequestingChest_IsTakenOnlyWhenNeeded, b requests its full-load amount of 0.5/s and gets 1/s, its maximum. With a
+        // limit, that surplus is still within the range of the chest, so it is not an extra product, in no state.
+        Sheet sheet = CreateSheet();
+        sheet.b.fullLoadSpeed = 0.5f;
+        sheet.b.overproductionLimit = 2;
+
+        RangeAnalysisResult result = await SolveAndAnalyse(sheet);
+        _ = await sheet.table.Solve(sheet.page);
+
+        Assert.Equal(0.5f, sheet.b.surplus, 4);
+        Assert.Equal(0, ProductionTable.SurplusAboveAmount(sheet.b));
+        ProductionTableFlow flowOfB = Assert.Single(sheet.table.flow, f => f.goods == sheet.b.goods);
+        Assert.Equal(0, flowOfB.amount - sheet.table.SummaryAmount(sheet.b), 4);
+        Assert.False(result.sizing!.TableProduction(sheet.table, sheet.b.goods, summary: true)?.value > 1e-6);
     }
 
     [Theory]

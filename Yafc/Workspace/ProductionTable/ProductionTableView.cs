@@ -2084,10 +2084,10 @@ goodsHaveNoProduction:;
     }
 
     /// <summary>
-    /// Returns <see langword="true"/> if a desired product takes a surplus up to its overproduction limit in the shown state, which the sheet
-    /// marks like an overproduction.
+    /// Returns <see langword="true"/> if a desired product takes a surplus above its amount (for a chest, above its maximum) up to its
+    /// overproduction limit in the shown state, which the sheet marks like an overproduction.
     /// </summary>
-    private static bool TakesLimitedSurplus(ProductionLink? link) => link is { surplus: > 0, overproductionLimitInEffect: not null };
+    private static bool TakesLimitedSurplus(ProductionLink? link) => link != null && ProductionTable.SurplusAboveAmount(link) > 0;
 
     /// <param name="isForSummary">If <see langword="true"/>, this call is for a summary box, at the top of a root-level or nested table.
     /// If <see langword="false"/>, this call is for collapsed recipe row.</param>
@@ -2114,7 +2114,7 @@ goodsHaveNoProduction:;
 
             // In the range analysis mode, also the goods that the shown state does not produce (with a flow of numerical noise around 0), if
             // another state does. The sort of the flows scales the fluids, so these goods are not always next to each other, and all flows are checked.
-            // A chest that allows overproduction lists only an overproduction above its maximum, so below it, likewise.
+            // A chest that allows overproduction or has an overproduction limit lists only what it gets above its maximum, so below it, likewise.
             bool unused = sizing != null && (IsZeroFlow(amt, flow[i].amount)
                 || (isForSummary && amt < 0 && flow[i].link is IProductionLink chest && table.SummaryAmount(chest) != table.ShownAmount(chest)));
 

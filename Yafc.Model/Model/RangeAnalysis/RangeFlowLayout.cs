@@ -144,9 +144,10 @@ internal sealed class RangeFlowLayout {
                 entryIndex[(table, goods)] = index;
                 entries.Add((table, goods));
                 // Like the summary of the table (ProductionTable.SummaryAmount), which subtracts the amount of the link it finds: for a chest, the
-                // amount of the chest in the state (RangeModel.SummaryAmounts).
+                // amount of the chest in the state (RangeModel.SummaryAmounts), but the maximum of a chest with an overproduction limit.
                 (int, double) linkAmount = !table.FindLink(goods, out IProductionLink? link) ? (-1, 0)
-                    : link is ProductionLink productionLink && chestOf.TryGetValue(productionLink, out int chest) ? (chest, 0) : (-1, link.amount);
+                    : link is ProductionLink { overproductionLimitInEffect: null } productionLink && chestOf.TryGetValue(productionLink, out int chest)
+                    ? (chest, 0) : (-1, link.amount);
                 linkAmounts.Add(linkAmount);
             }
 
