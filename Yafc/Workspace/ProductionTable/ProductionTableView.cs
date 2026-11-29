@@ -1331,6 +1331,13 @@ goodsHaveNoProduction:;
                 ProductionLinkSummaryScreen.Show(iLink.DisplayLink);
             }
 
+            // In a deadlocked scenario, the explanation can start from any link that can carry its imbalance.
+            if (iLink != null && model?.scenario is { imbalances.Count: > 0 } deadlocked && model.rangeAnalysis is RangeAnalysis analysis
+                && gui.BuildButton(LSs.RangeAnalysisExplainFromLink).WithTooltip(gui, LSs.RangeAnalysisExplainFromLinkHint) && gui.CloseDropdown()) {
+
+                DeadlockExplanationScreen.Show(analysis, deadlocked, iLink);
+            }
+
             if (link != null && link.owner == context) {
                 if (link.amount != 0) {
                     gui.BuildText(LSs.ProductionTableCannotUnlink.L(goods.target.locName), TextBlockDisplayStyle.WrappedText);
@@ -2355,9 +2362,11 @@ goodsHaveNoProduction:;
             if (witness?.SameState(shown) ?? shown.imbalances.Count > 0) {
                 // The kind of the deadlock (with some chests full, or with all chests requesting) is the first line of the tooltip. The sizing
                 // leaves deadlocked scenarios out, so the numbers of this one may be above the worst cases; the tooltip says why.
+                (string label, Action action)[] buttons = model.rangeAnalysis is RangeAnalysis analysis
+                    ? [(LSs.RangeAnalysisExplain, () => DeadlockExplanationScreen.Show(analysis, shown)), backToBase]
+                    : [backToBase];
                 BuildRangeAnalysisBanner(gui, SchemeColor.Error, SchemeColor.ErrorText, updating, LSs.RangeAnalysisShowingScenario,
-                    DeadlockText(shown) + "\n" + DeadlockDetails(shown) + "\n\n" + LSs.RangeAnalysisShowingScenarioHint, LSs.RangeAnalysisConversionHint,
-                    backToBase);
+                    DeadlockText(shown) + "\n" + DeadlockDetails(shown) + "\n\n" + LSs.RangeAnalysisShowingScenarioHint, CauseHint(shown), buttons);
             }
             else if (witness != null) {
                 BuildRangeAnalysisBanner(gui, SchemeColor.Warning, SchemeColor.WarningText, updating,
@@ -2419,13 +2428,27 @@ goodsHaveNoProduction:;
     }
 
     /// <summary>
-    /// Returns the details of a deadlocked scenario for the tooltip of the banner: its full chests and all links that cannot be balanced.
+    /// Returns the help of the banner of a deadlocked scenario: how the scenario shows the last changes, or how the analysis chose the links.
+    /// </summary>
+    private static string CauseHint(ChestScenario deadlock)
+        => deadlock.cause == DeadlockCauseKind.LastChange ? LSs.RangeAnalysisCauseHint : LSs.RangeAnalysisConversionHint;
+
+    /// <summary>
+    /// Returns the details of a deadlocked scenario for the tooltip of the banner: its full chests, how the deadlock relates to the last changes,
+    /// and all links that cannot be balanced.
     /// </summary>
     private static string DeadlockDetails(ChestScenario deadlock) {
         List<string> lines = [];
 
         if (ChestsDetails(deadlock) is string chests) {
             lines.Add(chests);
+        }
+
+        if (deadlock.cause == DeadlockCauseKind.LastChange) {
+            lines.Add(LSs.RangeAnalysisCauseLastChange);
+        }
+        else if (deadlock.cause == DeadlockCauseKind.OlderThanLastChange) {
+            lines.Add(LSs.RangeAnalysisCauseOlder);
         }
 
         foreach (var imbalance in deadlock.imbalances) {
