@@ -974,8 +974,9 @@ public class ProductionLink(ProductionTable group, IObjectWithQuality<Goods> goo
     /// <summary>
     /// The largest amount of this desired product that the factory may make when it cannot avoid making more than <see cref="amount"/> (for
     /// example, to use up a by-product); <see langword="null"/> means no surplus. The surplus is never required: the solve makes exactly the
-    /// amount when it can. In the range analysis mode, a full chest takes no surplus. It is kept, but ignored, when the link allows
-    /// overproduction (no upper limit). Use <see cref="overproductionLimitInEffect"/> to read the value in effect.
+    /// amount when it can. In the range analysis mode, a full chest takes no surplus, and in a scenario a requesting chest also takes a surplus
+    /// that is much cheaper than usual (<see cref="RangeModel.SurplusLimits"/>). It is kept, but ignored, when the link allows overproduction (no
+    /// upper limit). Use <see cref="overproductionLimitInEffect"/> to read the value in effect.
     /// </summary>
     public float? overproductionLimit { get; set; }
 
@@ -1018,7 +1019,8 @@ public class ProductionLink(ProductionTable group, IObjectWithQuality<Goods> goo
     public float notMatchedFlow { get; internal set; }
     /// <summary>
     /// The production of this desired product above its amount (in the range analysis mode, the amount of its chest in the shown state): a
-    /// surplus that the factory cannot avoid, which a requesting chest or the <see cref="overproductionLimit"/> allows. 0 otherwise.
+    /// surplus that the factory cannot avoid, which a requesting chest or the <see cref="overproductionLimit"/> allows, or a surplus up to the limit
+    /// that is much cheaper than usual. 0 otherwise.
     /// </summary>
     public float surplus { get; internal set; }
     /// <inheritdoc/>

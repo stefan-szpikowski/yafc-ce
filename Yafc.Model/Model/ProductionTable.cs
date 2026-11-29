@@ -629,9 +629,14 @@ match:
             (double prod, double cons) flowParams;
 
             if (!link.flags.HasFlagAny(ProductionLink.Flags.LinkNotMatched)) {
-                // In the range analysis mode, a balanced link that allows overproduction or overconsumption keeps its goods in the flow (like
-                // RangeFlowLayout), because the sheet lists the goods when another state leaves a surplus or a shortage on the link.
-                if (rootTable.rangeAnalysisEnabled && link.algorithm != LinkAlgorithm.Match) {
+                // In the range analysis mode, a balanced link that allows overproduction or overconsumption, or that has an overproduction
+                // limit, keeps its goods in the flow (like RangeFlowLayout), because the sheet lists the goods when another state leaves a surplus
+                // or a shortage on the link. Without the mode, a link keeps them when it takes a surplus up to its limit, like a link that
+                // allows overproduction and is not matched. Either way, the summary lists the surplus among the extra products.
+                bool limited = link is ProductionLink { overproductionLimitInEffect: not null } limitedLink
+                    && (rootTable.rangeAnalysisEnabled || limitedLink.surplus > 0);
+
+                if ((rootTable.rangeAnalysisEnabled && link.algorithm != LinkAlgorithm.Match) || limited) {
                     _ = flowDict.TryGetValue(link.goods, out flowParams);
                 }
                 else {

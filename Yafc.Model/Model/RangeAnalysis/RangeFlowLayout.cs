@@ -12,9 +12,9 @@ namespace Yafc.Model;
 /// The flows of the tables are linear in the recipes per second: the flow of a goods in a table (<see cref="ProductionTable.flow"/>) is the
 /// production minus the consumption of the rows of the table and of its nested tables, without the nested tables that link the goods.
 /// Like <see cref="ProductionTable"/>'s flow calculation, a link removes its goods from its table's flow when it is balanced: here, when it
-/// is a constrained <see cref="LinkAlgorithm.Match"/> link, because the analysis balances those links in every state that it sizes. A link that
-/// allows overproduction or overconsumption keeps its goods in the flow, so its surplus is reported; in the range analysis mode the sheet keeps
-/// it too, also when the shown state balances the link.
+/// is a constrained <see cref="LinkAlgorithm.Match"/> link without an overproduction limit, because the analysis balances those links in every
+/// state that it sizes. A link that allows overproduction or overconsumption, or that has an overproduction limit, keeps its goods in the flow, so
+/// its surplus is reported; in the range analysis mode the sheet keeps it too, also when the shown state balances the link.
 /// </remarks>
 internal sealed class RangeFlowLayout {
     private readonly Dictionary<(ProductionTable table, IObjectWithQuality<Goods> goods), int> entryIndex;
@@ -193,10 +193,12 @@ internal sealed class RangeFlowLayout {
     }
 
     /// <summary>
-    /// Returns <see langword="true"/> if the table has a balanced link of the goods, which removes the goods from the table's flow.
+    /// Returns <see langword="true"/> if the table has a balanced link of the goods, which removes the goods from the table's flow. A link with an
+    /// overproduction limit keeps them, so that its surplus is reported.
     /// </summary>
     private static bool RemovesGoods(ProductionTable table, IObjectWithQuality<Goods> goods)
         => table.linkMap.TryGetValue(goods, out IProductionLink? link) && link.algorithm == LinkAlgorithm.Match
+        && link is not ProductionLink { overproductionLimitInEffect: not null }
         && link.flags.HasFlags(ProductionLink.Flags.HasProductionAndConsumption) && !link.flags.HasFlagAny(ProductionLink.Flags.LinkNotMatched);
 
     /// <summary>

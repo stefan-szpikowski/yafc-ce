@@ -1466,6 +1466,9 @@ goodsHaveNoProduction:;
                 iconColor = SchemeColor.Error;
             }
         }
+        else if (TakesLimitedSurplus(element)) {
+            iconColor = SchemeColor.Magenta;
+        }
 
         ObjectTooltipOptions tooltipOptions = element.amount < 0 ? HintLocations.OnConsumingRecipes : HintLocations.OnProducingRecipes;
         if (element.LinkWarnings is IEnumerable<string> warnings) {
@@ -1572,11 +1575,11 @@ goodsHaveNoProduction:;
     /// Returns the color of a chest in the range analysis mode. The flags of a link compare its production with the amount of the nominal state,
     /// and a "≥" row whose production equals its amount can still be flagged (a degenerate basis), so the color compares the production with
     /// the amount of the shown state instead: red for an imbalance of the banner or a shortage, magenta for an overproduction of a "≥" chest
-    /// (only above its maximum while it is not full, like the extra products).
+    /// (only above its maximum while it is not full, like the extra products) or a surplus up to the overproduction limit.
     /// </summary>
     private SchemeColor ChestColor(ProductionLink element) {
         if (!element.flags.HasFlags(ProductionLink.Flags.LinkNotMatched)) {
-            return SchemeColor.Primary;
+            return TakesLimitedSurplus(element) ? SchemeColor.Magenta : SchemeColor.Primary;
         }
 
         float shown = model.ShownAmount(element);
@@ -1586,7 +1589,7 @@ goodsHaveNoProduction:;
             return SchemeColor.Error;
         }
 
-        return element.linkFlow > model.SummaryAmount(element) + tolerance && CheckPossibleOverproducing(element) ? SchemeColor.Magenta
+        return (element.linkFlow > model.SummaryAmount(element) + tolerance && CheckPossibleOverproducing(element)) || TakesLimitedSurplus(element) ? SchemeColor.Magenta
             : SchemeColor.Primary;
     }
 
@@ -1987,8 +1990,10 @@ goodsHaveNoProduction:;
                 iconColor = SchemeColor.Error;
             }
             // TODO (Yafc-CE/yafc-ce/issues/269): refactor enum check into explicit instead of ordinal instructions
-            else if (dropdownType >= ProductDropdownType.Product && produced && IsOverproduced(link as ProductionLink)) {
-                // Actual overproduction occurred in the recipe
+            else if (dropdownType >= ProductDropdownType.Product && produced
+                && (IsOverproduced(link as ProductionLink) || TakesLimitedSurplus(link as ProductionLink))) {
+
+                // Actual overproduction occurred in the recipe, or a surplus up to the overproduction limit
                 iconColor = SchemeColor.Magenta;
             }
             else if (link.owner != context) {
@@ -2077,6 +2082,12 @@ goodsHaveNoProduction:;
 
         return (summary == link.amount && link.owner.ShownAmount(link) == link.amount) || link.linkFlow > summary + (1e-6f * MathF.Max(1, link.amount));
     }
+
+    /// <summary>
+    /// Returns <see langword="true"/> if a desired product takes a surplus up to its overproduction limit in the shown state, which the sheet
+    /// marks like an overproduction.
+    /// </summary>
+    private static bool TakesLimitedSurplus(ProductionLink? link) => link is { surplus: > 0, overproductionLimitInEffect: not null };
 
     /// <param name="isForSummary">If <see langword="true"/>, this call is for a summary box, at the top of a root-level or nested table.
     /// If <see langword="false"/>, this call is for collapsed recipe row.</param>

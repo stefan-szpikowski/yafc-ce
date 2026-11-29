@@ -703,6 +703,11 @@ public class ProductionTableRangeTests {
         Assert.Equal(1, makeB.recipesPerSecond, 4);
         Assert.Equal(0.5f, sheet.b.surplus, 4);
 
+        // The link of b keeps its goods in the flow, so the summary lists the surplus among the extra products, with its worst case.
+        ProductionTableFlow flowOfB = Assert.Single(sheet.table.flow, f => f.goods == sheet.b.goods);
+        Assert.Equal(1, flowOfB.amount, 4);
+        Assert.Equal(0.5, result.sizing!.TableProduction(sheet.table, sheet.b.goods, summary: true)!.Value.value, 4);
+
         // A full chest takes no surplus, also with the limit.
         sheet.table.ShowScenario(result.witness);
         _ = await sheet.table.Solve(sheet.page);
@@ -757,6 +762,8 @@ public class ProductionTableRangeTests {
         Assert.Null(error);
         Assert.Equal(1, makeB.recipesPerSecond, 4);
         Assert.Equal(expectedSurplus ?? 0, sheet.b.surplus, 4);
+        // Only a surplus keeps the goods of the balanced link in the flow, so that the summary lists it among the extra products.
+        Assert.Equal(expectedSurplus != null, sheet.table.flow.Any(f => f.goods == sheet.b.goods));
     }
 
     [Theory]
