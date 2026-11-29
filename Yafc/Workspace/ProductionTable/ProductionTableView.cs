@@ -1718,8 +1718,10 @@ goodsHaveNoProduction:;
     /// <param name="variants">If not <see langword="null"/>, the fluid variants (temperatures) that are valid for this particular ingredient.
     /// This may exclude some fluid temperatures that aren't acceptable for the current <paramref name="recipe"/>. This is always
     /// <see cref="null"/> if <paramref name="recipe"/> is <see cref="null"/>.</param>
+    /// <param name="produced"><see langword="false"/> if the icon is a product that the shown state does not make (in the range analysis mode, a
+    /// goods listed for its worst case), so it is not overproduced either, even when the flags of its link say so (a degenerate basis).</param>
     private void BuildGoodsIcon(ImGui gui, IObjectWithQuality<Goods>? goods, IProductionLink? link, float amount, ProductDropdownType dropdownType,
-        RecipeRow? recipe, ProductionTable context, ObjectTooltipOptions tooltipOptions, Goods[]? variants = null) {
+        RecipeRow? recipe, ProductionTable context, ObjectTooltipOptions tooltipOptions, Goods[]? variants = null, bool produced = true) {
 
         SchemeColor iconColor;
         bool drawTransparent = false;
@@ -1731,7 +1733,7 @@ goodsHaveNoProduction:;
                 iconColor = SchemeColor.Error;
             }
             // TODO (Yafc-CE/yafc-ce/issues/269): refactor enum check into explicit instead of ordinal instructions
-            else if (dropdownType >= ProductDropdownType.Product && CheckPossibleOverproducing(link as ProductionLink)) {
+            else if (dropdownType >= ProductDropdownType.Product && produced && CheckPossibleOverproducing(link as ProductionLink)) {
                 // Actual overproduction occurred in the recipe
                 iconColor = SchemeColor.Magenta;
             }
@@ -1844,12 +1846,14 @@ goodsHaveNoProduction:;
                 continue;
             }
 
+            bool produced = amt > 0 && !unused;
             amt = MathF.Max(amt, 0);
             initializeDrawArea?.Invoke(gui);
             initializeDrawArea = null;
 
             grid.Next();
-            BuildGoodsIcon(gui, flow[i].goods, flow[i].link, amt, ProductDropdownType.Product, null, context, HintLocations.OnConsumingRecipes);
+            BuildGoodsIcon(gui, flow[i].goods, flow[i].link, amt, ProductDropdownType.Product, null, context, HintLocations.OnConsumingRecipes,
+                produced: produced);
 
             if (sizing != null && maximum is RangeMaximum max) {
                 BuildRangeMaximum(gui, table, sizing, amt, (float)max.value, max, flow[i].goods.target.flowUnitOfMeasure, true);
