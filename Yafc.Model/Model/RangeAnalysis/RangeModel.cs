@@ -180,10 +180,110 @@ internal sealed class RangeModel {
         }
 
         solverCoefficients = [.. coefficients];
+        // Both read columnCosts, which is set after the constructor.
+        surplusValues = new Lazy<double[]>(ComputeSurplusValues);
+        surplusColumnCosts = new Lazy<double[]>(ComputeSurplusColumnCosts);
     }
+
+    /// <summary>
+    /// The discount δ of a voluntary surplus: a requesting chest with an overproduction limit takes more than it asks for when making the surplus
+    /// costs less than 1 − δ of the usual cost of its goods in this sheet. The margin keeps the factory from building for a small saving, and
+    /// from taking a surplus at a tie.
+    /// </summary>
+    public const double SurplusDiscount = 0.2;
 
     /// <summary>The cost of each column per recipe run per second: the objective of the normal solve, which Stage B uses.</summary>
     public double[] columnCosts { get; init; }
+
+    private readonly Lazy<double[]> surplusValues;
+    private readonly Lazy<double[]> surplusColumnCosts;
+
+    /// <summary>
+    /// For each chest, the value of one unit of a voluntary surplus, or NaN if the chest takes a surplus only when the factory cannot avoid it.
+    /// A chest with an overproduction limit that is not full stores what it gets above its amount, so the surplus spares the factory that much
+    /// production later, while the chest is full instead of requesting. One unit is therefore worth what one unit of the chest's usual amount costs
+    /// in the base scenario: the cost of the plan with the chest requesting, minus the cost with the chest full, divided by the difference of the
+    /// amounts (with the chest at its maximum instead if its full-load amount is its minimum). The value is that, less <see cref="SurplusDiscount"/>.
+    /// A chest gets no value if the difference is not positive or if a plan of the base scenario is not balanced. Computed once, when first needed
+    /// (thread-safe).
+    /// </summary>
+    public double[] chestSurplusValues => surplusValues.Value;
+
+    /// <summary>
+    /// The objective of the states with a voluntary surplus (<see cref="SurplusLimits"/>): <see cref="columnCosts"/> minus the value
+    /// (<see cref="chestSurplusValues"/>) of what each column puts into the chests. Where a chest takes an exact amount, this only adds a constant.
+    /// </summary>
+    public double[] valuedColumnCosts => surplusColumnCosts.Value;
+
+    private double[] ComputeSurplusValues() {
+        double[] values = new double[chests.Length];
+        Array.Fill(values, double.NaN);
+
+        if (!chests.Any(c => c.surplusLimit > c.max)) {
+            return values;
+        }
+
+        using CostLp lp = new(this);
+        double[] baseAmounts = ChestAmounts(ChestState.AllRequesting(chests.Length));
+
+        if (PlanCost(lp, baseAmounts) is not double baseCost) {
+            return values;
+        }
+
+        for (int i = 0; i < chests.Length; i++) {
+            RangeChest chest = chests[i];
+
+            if (!(chest.surplusLimit > chest.max) || rowKinds[chest.row] != RangeRowKind.Equal) {
+                continue;
+            }
+
+            double usual = chest.fullLoad > chest.min ? chest.fullLoad : chest.max;
+            double[] amounts = (double[])baseAmounts.Clone();
+            amounts[i] = usual;
+            double? usualCost = usual == chest.fullLoad ? baseCost : PlanCost(lp, amounts);
+            amounts[i] = chest.min;
+
+            if (usualCost is double high && PlanCost(lp, amounts) is double low) {
+                double value = (1 - SurplusDiscount) * (high - low) / (usual - chest.min);
+
+                if (value > 0) {
+                    values[i] = value;
+                }
+            }
+        }
+
+        return values;
+    }
+
+    /// <summary>Returns the cost of the cheapest plan with exact amounts, or <see langword="null"/> if it is not balanced.</summary>
+    private double? PlanCost(CostLp lp, double[] chestAmounts) {
+        if (lp.Solve(chestAmounts) is not double[] plan || Imbalance(plan, chestAmounts, null, false) > threshold) {
+            return null;
+        }
+
+        double cost = 0;
+
+        for (int column = 0; column < columnCount; column++) {
+            cost += columnCosts[column] * plan[column];
+        }
+
+        return cost;
+    }
+
+    private double[] ComputeSurplusColumnCosts() {
+        double[] costs = [.. columnCosts];
+        double[] values = chestSurplusValues;
+
+        for (int column = 0; column < columnCount; column++) {
+            foreach (var (row, amount) in columnEntries[column]) {
+                if (chestOfRow[row] is int chest and >= 0 && double.IsFinite(values[chest])) {
+                    costs[column] -= values[chest] * amount;
+                }
+            }
+        }
+
+        return costs;
+    }
 
     /// <summary>
     /// The cost of one unit of each row's goods. Among the descriptions of a deadlock with the smallest imbalance, the banner shows the cheapest
@@ -322,16 +422,43 @@ internal sealed class RangeModel {
     }
 
     /// <summary>
+    /// Returns the largest amount that each chest takes in a state as a voluntary surplus, or <see langword="null"/> if no chest takes one: a
+    /// requesting chest with a value (<see cref="chestSurplusValues"/>) takes up to its overproduction limit, every other chest exactly its amount.
+    /// The base scenario (all chests requesting their full-load amounts) has no voluntary surplus, so the nominal plan is the plan with the exact
+    /// amounts. The states with these limits are solved with <see cref="valuedColumnCosts"/>, and the <see cref="surplusRows"/> keep their
+    /// amounts (pass <c>surplusRows: false</c> to <see cref="RowBounds"/>).
+    /// </summary>
+    public double[]? SurplusLimits(ChestState state) {
+        if (state.atMax < 0 && state.requestingCount == state.count) {
+            return null;
+        }
+
+        double[]? limits = null;
+
+        for (int i = 0; i < chests.Length; i++) {
+            if (state.IsRequesting(i) && double.IsFinite(chestSurplusValues[i])) {
+                limits ??= ChestAmounts(state);
+                limits[i] = chests[i].surplusLimit;
+            }
+        }
+
+        return limits;
+    }
+
+    /// <summary>
     /// Returns the bounds of production minus consumption of a row in a state of the real model, or of its homogeneous copy.
     /// </summary>
-    /// <param name="chestLimits">The largest amounts of the chests (<see cref="ChestLimits"/>), or <see langword="null"/> for exact amounts.</param>
-    public (double min, double max) RowBounds(int row, double[] chestAmounts, double[]? chestLimits, bool homogeneousCopy) {
+    /// <param name="chestLimits">The largest amounts of the chests (<see cref="ChestLimits"/> or <see cref="SurplusLimits"/>), or
+    /// <see langword="null"/> for exact amounts.</param>
+    /// <param name="surplusRows">With <paramref name="chestLimits"/>, whether the <see cref="surplusRows"/> take a surplus up to their limits too
+    /// (<see langword="false"/> with <see cref="SurplusLimits"/>).</param>
+    public (double min, double max) RowBounds(int row, double[] chestAmounts, double[]? chestLimits, bool homogeneousCopy, bool surplusRows = true) {
         var (min, max) = Bounds(rowKinds[row], RowAmount(row, chestAmounts, homogeneousCopy));
         int chest = chestOfRow[row];
 
         if (chestLimits != null && rowKinds[row] == RangeRowKind.Equal) {
             // The homogeneous copy has the amount 0 on the rows that are not chests, so it has no surplus limits there.
-            double limit = chest >= 0 ? chestLimits[chest] : homogeneousCopy ? double.NaN : rowSurplusLimits[row];
+            double limit = chest >= 0 ? chestLimits[chest] : homogeneousCopy || !surplusRows ? double.NaN : rowSurplusLimits[row];
 
             if (limit > max) {
                 max = limit;
@@ -387,11 +514,13 @@ internal sealed class RangeModel {
     /// </summary>
     /// <param name="recipesPerSecond">The solution. It must be within the bounds of the columns.</param>
     /// <param name="chestAmounts">The chest amounts of the state.</param>
-    /// <param name="chestLimits">The largest amounts of the chests (<see cref="ChestLimits"/>), or <see langword="null"/> for exact amounts.</param>
+    /// <param name="chestLimits">The largest amounts of the chests (<see cref="ChestLimits"/> or <see cref="SurplusLimits"/>), or
+    /// <see langword="null"/> for exact amounts.</param>
     /// <param name="homogeneousCopy">Measure against the homogeneous copy instead of the real model.</param>
     /// <param name="imbalances">If not <see langword="null"/>, receives the rows that are not balanced.</param>
+    /// <param name="surplusRows">See <see cref="RowBounds"/>.</param>
     public double Imbalance(double[] recipesPerSecond, double[] chestAmounts, double[]? chestLimits, bool homogeneousCopy,
-        List<RangeRowImbalance>? imbalances = null) {
+        List<RangeRowImbalance>? imbalances = null, bool surplusRows = true) {
 
         double[] rowSums = new double[rowCount];
         double[]? throughputs = imbalances == null ? null : new double[rowCount];
@@ -419,7 +548,7 @@ internal sealed class RangeModel {
                 continue;
             }
 
-            var (min, max) = RowBounds(row, chestAmounts, chestLimits, homogeneousCopy);
+            var (min, max) = RowBounds(row, chestAmounts, chestLimits, homogeneousCopy, surplusRows);
             double violation = rowSums[row] > max ? rowSums[row] - max : rowSums[row] < min ? rowSums[row] - min : 0;
 
             if (violation != 0) {

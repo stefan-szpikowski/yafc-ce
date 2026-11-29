@@ -20,7 +20,9 @@ internal sealed record StateResult(StateClass status, double[]? recipesPerSecond
 /// <item>The normal linear program (minimum cost, the relaxed tolerance of the normal solve). If the imbalance of its solution, computed
 /// directly, is within the threshold of the model, the state is balanced and that solution sizes it. A state in which some chests may take more
 /// than their amounts is solved with the exact amounts first; only if that is not balanced, the normal LP and the next steps use the larger
-/// amounts, so the cheapest plan does not put a surplus into a chest unless the factory needs it.</item>
+/// amounts, so the cheapest plan does not put a surplus into a chest unless the factory needs it. The exception is a voluntary surplus
+/// (<see cref="RangeModel.SurplusLimits"/>): the chests with a value take it from the first solve on, which minimises the cost less the value of
+/// the surplus (<see cref="RangeModel.valuedColumnCosts"/>), and so do the next steps.</item>
 /// <item>Otherwise the phase-1 LP gives the smallest imbalance Φ. Above the threshold, the state deadlocks; it is not sized.</item>
 /// <item>Otherwise the normal LP failed only numerically (on the sample sheets this did not happen at their own scale). The state is sized by
 /// the cheapest solution whose imbalance is at most Φ, or, if that LP fails too, by the phase-1 solution.</item>
@@ -51,14 +53,19 @@ internal sealed class StateEvaluator : IDisposable {
     /// </summary>
     /// <param name="chestLimits">The largest amounts of the chests (<see cref="RangeModel.ChestLimits"/>), or <see langword="null"/> for exact
     /// amounts.</param>
-    public StateResult Evaluate(double[] chestAmounts, double[]? chestLimits = null) {
-        if (cost.Solve(chestAmounts, null) is double[] normal && model.Imbalance(normal, chestAmounts, null, false) <= model.threshold) {
+    /// <param name="surplusLimits">The largest amounts of the chests with a voluntary surplus (<see cref="RangeModel.SurplusLimits"/>), or
+    /// <see langword="null"/> for none.</param>
+    public StateResult Evaluate(double[] chestAmounts, double[]? chestLimits = null, double[]? surplusLimits = null) {
+        bool valued = surplusLimits != null;
+
+        if (cost.Solve(chestAmounts, surplusLimits, valued, surplusRows: false) is double[] normal
+            && model.Imbalance(normal, chestAmounts, surplusLimits, false, surplusRows: false) <= model.threshold) {
             statistics.normal++;
 
             return new StateResult(StateClass.Balanced, normal, null);
         }
 
-        if (chestLimits != null && cost.Solve(chestAmounts, chestLimits) is double[] withSurplus
+        if (chestLimits != null && cost.Solve(chestAmounts, chestLimits, valued) is double[] withSurplus
             && model.Imbalance(withSurplus, chestAmounts, chestLimits, false) <= model.threshold) {
 
             statistics.surplus++;
@@ -80,7 +87,7 @@ internal sealed class StateEvaluator : IDisposable {
         double budget = (Math.Max(phase1Solution.imbalance, 0) * (1 + 1e-6)) + (model.threshold * 1e-9);
         limited ??= new LimitedLp(model, LimitedObjective.RecipeCost, relaxedTolerance: true);
 
-        if (limited.Solve(chestAmounts, budget, chestLimits) is double[] sized
+        if (limited.Solve(chestAmounts, budget, chestLimits, valued) is double[] sized
             && model.Imbalance(sized, chestAmounts, chestLimits, false) <= model.threshold) {
             statistics.limited++;
 
@@ -158,10 +165,17 @@ internal sealed class CostLp : IDisposable {
             constraints[row].SetCoefficient(vars[column], amount);
         }
 
+        SetObjective(solver.Objective(), vars, model.columnCosts);
+    }
+
+    /// <summary>Sets the costs of the columns in the objective.</summary>
+    internal static void SetObjective(Objective objective, Variable[] vars, double[] costs) {
         for (int column = 0; column < vars.Length; column++) {
-            objective.SetCoefficient(vars[column], model.columnCosts[column]);
+            objective.SetCoefficient(vars[column], costs[column]);
         }
     }
+
+    private bool valuedObjective;
 
     public int solveCount { get; private set; }
 
@@ -170,13 +184,20 @@ internal sealed class CostLp : IDisposable {
     /// solver did not find one.
     /// </summary>
     /// <param name="chestLimits">The largest amounts of the chests, or <see langword="null"/> for exact amounts.</param>
-    public double[]? Solve(double[] chestAmounts, double[]? chestLimits = null) {
+    /// <param name="valued">Minimise <see cref="RangeModel.valuedColumnCosts"/> instead of the costs of the recipes.</param>
+    /// <param name="surplusRows">See <see cref="RangeModel.RowBounds"/>.</param>
+    public double[]? Solve(double[] chestAmounts, double[]? chestLimits = null, bool valued = false, bool surplusRows = true) {
+        if (valued != valuedObjective) {
+            valuedObjective = valued;
+            SetObjective(solver.Objective(), vars, valued ? model.valuedColumnCosts : model.columnCosts);
+        }
+
         foreach (int row in model.stateRows) {
             if (allowOverflow && model.chestOfRow[row] < 0) {
                 continue; // The row overflows anyway (its upper bound is infinite).
             }
 
-            var (min, max) = model.RowBounds(row, chestAmounts, chestLimits, false);
+            var (min, max) = model.RowBounds(row, chestAmounts, chestLimits, false, surplusRows);
             constraints[row].SetBounds(min, max);
         }
 
@@ -286,17 +307,25 @@ internal sealed class LimitedLp : IDisposable {
     /// columns, or <see langword="null"/> if the solver did not find the optimum, also after the retry.
     /// </summary>
     /// <param name="chestLimits">The largest amounts of the chests, or <see langword="null"/> for exact amounts.</param>
-    public double[]? Solve(double[] chestAmounts, double maximumImbalance, double[]? chestLimits = null) {
-        if (SolveOnce(chestAmounts, maximumImbalance, chestLimits) is double[] solution) {
+    /// <param name="valued">With <see cref="LimitedObjective.RecipeCost"/>: minimise <see cref="RangeModel.valuedColumnCosts"/> instead.</param>
+    public double[]? Solve(double[] chestAmounts, double maximumImbalance, double[]? chestLimits = null, bool valued = false) {
+        if (SolveOnce(chestAmounts, maximumImbalance, chestLimits, valued) is double[] solution) {
             return solution;
         }
 
         using LimitedLp retry = new(model, objectiveKind, relaxedTolerance, !dualSimplex);
 
-        return retry.SolveOnce(chestAmounts, maximumImbalance, chestLimits);
+        return retry.SolveOnce(chestAmounts, maximumImbalance, chestLimits, valued);
     }
 
-    private double[]? SolveOnce(double[] chestAmounts, double maximumImbalance, double[]? chestLimits) {
+    private bool valuedObjective;
+
+    private double[]? SolveOnce(double[] chestAmounts, double maximumImbalance, double[]? chestLimits, bool valued) {
+        if (objectiveKind == LimitedObjective.RecipeCost && valued != valuedObjective) {
+            valuedObjective = valued;
+            CostLp.SetObjective(solver.Objective(), vars, valued ? model.valuedColumnCosts : model.columnCosts);
+        }
+
         foreach (int row in model.stateRows) {
             var (min, max) = model.RowBounds(row, chestAmounts, chestLimits, false);
             constraints[row]!.SetBounds(min * model.solverFactor, max * model.solverFactor); // null-forgiving: the rows of the chests and the surplus rows are never free.

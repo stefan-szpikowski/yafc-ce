@@ -862,16 +862,22 @@ match:
     public override async Task<string?> Solve(ProjectPage page) {
         SolverModel model = BuildSolverModel();
         ChestScenario? builtScenario = scenario; // The scenario may change on the model thread while this solve runs in the background.
+        RangeModel? analysed = null;
 
         if (rangeAnalysisEnabled) {
             rangeAnalysis ??= new RangeAnalysis();
             rangeAnalysis.Update(RangeModel.Create(model, this), this, page);
+            analysed = rangeAnalysis.model; // The model of the same problem that the analysis uses, with its surplus values.
         }
         else {
             rangeAnalysis?.Stop();
         }
 
         await page.owner.modelThreadSwitcher.SwitchToBackground();
+
+        if (builtScenario != null && analysed != null) {
+            ApplyVoluntarySurplus(model, analysed, builtScenario);
+        }
 
         SolverModel.Solution solution = model.Solve();
 
@@ -925,6 +931,24 @@ match:
         }
 
         return builtCountExceeded ? LSs.ProductionTableRequiresMoreBuildings : null;
+    }
+
+    /// <summary>
+    /// In a scenario, lets each requesting chest with a value take a voluntary surplus up to its overproduction limit, and solves with the costs less
+    /// the value of the surplus, exactly like the range analysis solves that state (<see cref="RangeModel.SurplusLimits"/>). The values come from
+    /// the analysed model, which computes them once.
+    /// </summary>
+    private static void ApplyVoluntarySurplus(SolverModel model, RangeModel analysed, ChestScenario scenario) {
+        if (analysed.SurplusLimits(scenario.StateFor(analysed)) is not double[] limits) {
+            return;
+        }
+
+        for (int i = 0; i < limits.Length; i++) {
+            int row = analysed.chests[i].row;
+            model.rowMax[row] = Math.Max(model.rowMax[row], limits[i]);
+        }
+
+        model.objectiveCosts = analysed.valuedColumnCosts;
     }
 
     /// <summary>

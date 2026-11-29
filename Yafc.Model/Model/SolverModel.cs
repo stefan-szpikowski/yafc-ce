@@ -131,6 +131,11 @@ internal sealed class SolverModel(List<ISolverRow> recipes, List<IProductionLink
     /// </summary>
     public double[] rowOverproductionLimit { get; } = CreateFilledArray(links.Count, double.NaN);
     /// <summary>
+    /// The objective, if it is not <see cref="columnCosts"/>: in a scenario of the range analysis with a voluntary surplus, the costs less the
+    /// value of the surplus (<see cref="RangeModel.valuedColumnCosts"/>).
+    /// </summary>
+    public double[]? objectiveCosts { get; set; }
+    /// <summary>
     /// The entries of the constraint matrix, with one entry for each row and column, in the order in which <see cref="AddCoefficient"/> first
     /// received the row and column. An entry can be 0, if the amounts for its row and column cancel each other.
     /// </summary>
@@ -206,7 +211,7 @@ internal sealed class SolverModel(List<ISolverRow> recipes, List<IProductionLink
         }
 
         for (int i = 0; i < vars.Length; i++) {
-            objective.SetCoefficient(vars[i], columnCosts[i]);
+            objective.SetCoefficient(vars[i], (objectiveCosts ?? columnCosts)[i]);
         }
 
         var result = solver.Solve();

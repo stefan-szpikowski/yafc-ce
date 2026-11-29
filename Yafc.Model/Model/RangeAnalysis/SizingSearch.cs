@@ -128,7 +128,10 @@ internal sealed class SizingSearch : IDisposable {
 
         for (int i = 0; i < clean.Length; i++) {
             token.ThrowIfCancellationRequested();
-            clean[i] = overflow.Solve(model.ChestAmounts(accumulator.designStates[i]), null);
+            ChestState state = accumulator.designStates[i];
+            // A voluntary surplus is part of the plan, like in the scenario itself.
+            double[]? surplusLimits = model.SurplusLimits(state);
+            clean[i] = overflow.Solve(model.ChestAmounts(state), surplusLimits, valued: surplusLimits != null, surplusRows: false);
         }
 
         accumulator.RecordCleanPlans(clean);
@@ -156,17 +159,19 @@ internal sealed class SizingSearch : IDisposable {
             token.ThrowIfCancellationRequested();
             double[] amounts = model.ChestAmounts(corner);
             double[]? limits = model.ChestLimits(corner);
+            double[]? surplusLimits = model.SurplusLimits(corner);
 
             // The solutions of the states that raised a maximum during this phase are kept until they are linearised; the others are solved again.
             if (!pending.Remove(corner, out double[]? baseSolution)) {
-                baseSolution = evaluator.Evaluate(amounts, limits) is { status: StateClass.Balanced, recipesPerSecond: double[] solution } ? solution : null;
+                baseSolution = evaluator.Evaluate(amounts, limits, surplusLimits) is { status: StateClass.Balanced, recipesPerSecond: double[] solution }
+                    ? solution : null;
             }
 
             if (baseSolution == null) {
                 continue;
             }
 
-            double[]?[] derivatives = Derivatives(corner, amounts, limits, baseSolution);
+            double[]?[] derivatives = Derivatives(corner, amounts, limits, surplusLimits, baseSolution);
             HashSet<ChestState> candidates = [];
 
             for (int column = 0; column < model.columnCount && evaluator.solveCount < maxSolves; column++) {
@@ -215,7 +220,8 @@ internal sealed class SizingSearch : IDisposable {
     /// <see langword="null"/>: for it, requesting and full have the same amount.
     /// </summary>
     /// <param name="limits">The largest amounts of the chests in the corner state; the moved points use them too.</param>
-    private double[]?[] Derivatives(ChestState corner, double[] amounts, double[]? limits, double[] baseSolution) {
+    /// <param name="surplusLimits">The same for a voluntary surplus (<see cref="RangeModel.SurplusLimits"/>).</param>
+    private double[]?[] Derivatives(ChestState corner, double[] amounts, double[]? limits, double[]? surplusLimits, double[] baseSolution) {
         double[]?[] derivatives = new double[]?[corner.count];
 
         for (int i = 0; i < corner.count; i++) {
@@ -223,7 +229,7 @@ internal sealed class SizingSearch : IDisposable {
 
             if (chest.fullLoad > chest.min) {
                 double step = 0.01 * chest.delta;
-                derivatives[i] = Derivative(amounts, limits, baseSolution, i, corner.IsRequesting(i) ? -step : step);
+                derivatives[i] = Derivative(amounts, limits, surplusLimits, baseSolution, i, corner.IsRequesting(i) ? -step : step);
             }
         }
 
@@ -234,12 +240,18 @@ internal sealed class SizingSearch : IDisposable {
     /// Returns the derivatives of all columns with respect to the amount of <paramref name="chest"/>, from the solution of the amounts moved by
     /// <paramref name="step"/>, or <see langword="null"/> if that point is not balanced.
     /// </summary>
-    private double[]? Derivative(double[] amounts, double[]? limits, double[] baseSolution, int chest, double step) {
+    private double[]? Derivative(double[] amounts, double[]? limits, double[]? surplusLimits, double[] baseSolution, int chest, double step) {
         token.ThrowIfCancellationRequested();
         double[] perturbed = (double[])amounts.Clone();
         perturbed[chest] += step;
 
-        if (evaluator.Evaluate(perturbed, limits) is not { status: StateClass.Balanced, recipesPerSecond: double[] solution }) {
+        if (surplusLimits != null && surplusLimits[chest] == amounts[chest]) {
+            // A chest without a voluntary surplus takes its moved amount exactly.
+            surplusLimits = (double[])surplusLimits.Clone();
+            surplusLimits[chest] = perturbed[chest];
+        }
+
+        if (evaluator.Evaluate(perturbed, limits, surplusLimits) is not { status: StateClass.Balanced, recipesPerSecond: double[] solution }) {
             return null;
         }
 
@@ -264,7 +276,7 @@ internal sealed class SizingSearch : IDisposable {
 
         token.ThrowIfCancellationRequested();
         double[] amounts = model.ChestAmounts(state);
-        StateResult result = evaluator.Evaluate(amounts, model.ChestLimits(state));
+        StateResult result = evaluator.Evaluate(amounts, model.ChestLimits(state), model.SurplusLimits(state));
         double[]? improved = null;
 
         if (result is { status: StateClass.Balanced, recipesPerSecond: double[] solution }) {

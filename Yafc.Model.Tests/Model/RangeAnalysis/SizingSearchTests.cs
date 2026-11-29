@@ -222,6 +222,83 @@ public class SizingSearchTests {
         Assert.Equal(1, MaximumOf(sizing, 1).design!.Value, 6);
     }
 
+    /// <summary>
+    /// Chest C makes 2 W per C as a by-product, and chest B makes B from 2 W, so in the base scenario all W goes into B, and A comes from A-plain
+    /// (cost 3). A-from-W (cost <paramref name="fromWasteCost"/>) makes A from 1 W; void V discards W at the cost 0.1. Chest A has an overproduction
+    /// limit of 2/s. Its usual cost is 3 per unit (the plan with A requesting costs 3 more than with A full), so a unit of surplus is worth
+    /// (1 − δ) × 3 = 2.4.
+    /// </summary>
+    private static RangeModel FreeWaste(double fromWasteCost) {
+        RangeModelBuilder builder = new();
+        int a = builder.Chest(0, 1, surplusLimit: 2);
+        int b = builder.Chest(0, 1);
+        int c = builder.Chest(0, 1);
+        int w = builder.Row();
+        builder.Column((a, 1)); // A-plain
+        builder.Column((w, -1), (a, 1)); // A-from-W
+        builder.Column((w, -2), (b, 1)); // B
+        builder.Column((c, 1), (w, 2)); // C
+        builder.Column((w, -1)); // V
+
+        return RangeModelBuilder.WithCosts(builder.Build(Threshold), [3, fromWasteCost, 1, 1, 0.1]);
+    }
+
+    [Fact]
+    public void SurplusValue_IsTheUsualCostLessTheDiscount() {
+        RangeModel model = FreeWaste(1);
+
+        Assert.Equal(3 * (1 - RangeModel.SurplusDiscount), model.chestSurplusValues[0], 6);
+        // Without an overproduction limit, a chest takes no voluntary surplus.
+        Assert.True(double.IsNaN(model.chestSurplusValues[1]));
+        Assert.True(double.IsNaN(model.chestSurplusValues[2]));
+    }
+
+    /// <summary>
+    /// With chest B full, its W is free. A takes it up to its limit when making A from it costs less than the value of the surplus (A-from-W at the
+    /// cost 1, less the 0.1 of the void it spares), but not when the saving is below the discount (at the cost 2.6, the surplus costs 2.5 > 2.4).
+    /// The base scenario, and a state in which chest A is full, never have a voluntary surplus.
+    /// </summary>
+    [Theory]
+    [InlineData(1, 2)]
+    [InlineData(2.6, 1)]
+    public void VoluntarySurplus_IsTakenWhenItIsCheaperThanUsual(double fromWasteCost, double expectedA) {
+        RangeModel model = FreeWaste(fromWasteCost);
+        using StateEvaluator evaluator = new(model);
+
+        StateResult Evaluate(ChestState state) => evaluator.Evaluate(model.ChestAmounts(state), model.ChestLimits(state), model.SurplusLimits(state));
+
+        ChestState all = ChestState.AllRequesting(3);
+        StateResult nominal = Evaluate(all);
+        StateResult bFull = Evaluate(all.With(1, false));
+        StateResult aAndBFull = Evaluate(all.With(0, false).With(1, false));
+
+        Assert.Null(model.SurplusLimits(all));
+        Assert.Equal([1, 0, 1, 1, 0], nominal.recipesPerSecond!.Select(r => Math.Round(r, 6)));
+        Assert.Equal(StateClass.Balanced, bFull.status);
+        Assert.Equal(expectedA, bFull.recipesPerSecond![0] + bFull.recipesPerSecond[1], 6);
+        Assert.Equal(StateClass.Balanced, aAndBFull.status);
+        Assert.Equal([0, 0, 0, 1, 2], aAndBFull.recipesPerSecond!.Select(r => Math.Round(r, 6)));
+    }
+
+    /// <summary>
+    /// If chest A usually lowers the cost of the sheet (its recipe consumes a by-product that would need an expensive void), its usual cost is not
+    /// positive, so it takes a surplus only when the factory cannot avoid it.
+    /// </summary>
+    [Fact]
+    public void SurplusValue_IsNone_WhenTheChestUsuallyLowersTheCost() {
+        RangeModelBuilder builder = new();
+        int a = builder.Chest(0, 1, surplusLimit: 2);
+        int b = builder.Chest(0, 1);
+        int w = builder.Row();
+        builder.Column((w, -1), (a, 1)); // A from W
+        builder.Column((b, 1), (w, 1)); // B with the by-product W
+        builder.Column((w, -1)); // expensive void
+        RangeModel model = RangeModelBuilder.WithCosts(builder.Build(Threshold), [1, 1, 5]);
+
+        Assert.True(double.IsNaN(model.chestSurplusValues[0]));
+        Assert.Null(model.SurplusLimits(ChestState.AllRequesting(2).With(1, false)));
+    }
+
     [Fact]
     public void ExactAmounts_AreUsedWhenTheyAreBalanced() {
         // Recipe 0 makes B and A together (cost 1), recipe 1 makes B alone (cost 5), recipe 2 makes A alone (cost 1). With A at 0.5/s and B at
@@ -295,7 +372,7 @@ public class SizingSearchTests {
             using StateEvaluator evaluator = new(model);
 
             foreach (ChestState state in RangeModelBuilder.AllStates(model)) {
-                StateResult result = evaluator.Evaluate(model.ChestAmounts(state), model.ChestLimits(state));
+                StateResult result = evaluator.Evaluate(model.ChestAmounts(state), model.ChestLimits(state), model.SurplusLimits(state));
                 Assert.NotEqual(StateClass.Unknown, result.status);
                 anyDeadlock |= result.status == StateClass.Deadlock;
 
@@ -343,14 +420,20 @@ public class SizingSearchTests {
             using CostLp overflow = new(model, allowOverflow: true);
             int n = model.chests.Length;
 
-            double[] Solve(ChestState state) => evaluator.Evaluate(model.ChestAmounts(state), model.ChestLimits(state))
+            double[] Solve(ChestState state) => evaluator.Evaluate(model.ChestAmounts(state), model.ChestLimits(state), model.SurplusLimits(state))
                 is { status: StateClass.Balanced, recipesPerSecond: double[] solution } ? solution : null;
+
+            double[] Clean(ChestState state) {
+                double[] limits = model.SurplusLimits(state);
+
+                return overflow.Solve(model.ChestAmounts(state), limits, valued: limits != null, surplusRows: false);
+            }
 
             ChestState Alone(int i) => model.Normalise(ChestState.AllFull(n).WithAtMax(i));
 
             double[] nominal = Solve(model.Normalise(ChestState.AllRequesting(n)));
             double[][] alone = [.. Enumerable.Range(0, n).Select(i => Solve(Alone(i)))];
-            double[][] clean = [.. Enumerable.Range(0, n).Select(i => overflow.Solve(model.ChestAmounts(Alone(i)), null))];
+            double[][] clean = [.. Enumerable.Range(0, n).Select(i => Clean(Alone(i)))];
 
             bool fromClean = clean.All(plan => plan != null);
             bool complete = nominal != null && alone.All(solution => solution != null);
