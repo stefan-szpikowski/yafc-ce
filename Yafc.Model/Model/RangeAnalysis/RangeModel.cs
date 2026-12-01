@@ -354,7 +354,7 @@ internal sealed class RangeModel {
         }
 
         if (!threshold.Equals(other.threshold)) {
-            return "tolerance";
+            return "threshold";
         }
 
         for (int column = 0; column < columnCount; column++) {
@@ -368,9 +368,7 @@ internal sealed class RangeModel {
         }
 
         for (int row = 0; row < rowCount; row++) {
-            if (rowKinds[row] != other.rowKinds[row] || !rowWeights[row].Equals(other.rowWeights[row])
-                || (chestOfRow[row] < 0 && !rowAmounts[row].Equals(other.rowAmounts[row]))) {
-
+            if (rowKinds[row] != other.rowKinds[row] || (chestOfRow[row] < 0 && !rowAmounts[row].Equals(other.rowAmounts[row]))) {
                 return "row " + rowNames[row];
             }
 
@@ -403,9 +401,8 @@ internal sealed class RangeModel {
     /// Creates the range analysis model of a sheet from the linear program of its normal solve.
     /// </summary>
     /// <param name="model">The linear program, built in the range analysis mode (with its <see cref="SolverModel.chests"/>).</param>
-    /// <param name="settings">The settings with the deadlock tolerances.</param>
     /// <param name="root">The root table of the sheet, for the flows that the sizing reports; <see langword="null"/> to skip them.</param>
-    public static RangeModel Create(SolverModel model, ProjectSettings settings, ProductionTable? root = null) {
+    public static RangeModel Create(SolverModel model, ProductionTable? root = null) {
         int columns = model.recipes.Count;
         int rows = model.links.Count;
         RangeRowKind[] kinds = new RangeRowKind[rows];
@@ -467,9 +464,9 @@ internal sealed class RangeModel {
         }
 
         RangeChest[] chestArray = [.. chests];
+        double threshold = NoiseShare * AmountScale(kinds, amounts, chestArray);
 
-        return new RangeModel([.. model.columnNames], limits, [.. model.rowNames], kinds, amounts, weights, columnEntries, chestArray, itemTolerance,
-            [.. model.links]) {
+        return new RangeModel([.. model.columnNames], limits, [.. model.rowNames], kinds, amounts, columnEntries, chestArray, threshold, [.. model.links]) {
 
             columnCosts = [.. model.columnCosts],
             rowCosts = rowCosts,

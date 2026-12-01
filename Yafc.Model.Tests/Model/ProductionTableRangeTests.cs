@@ -489,9 +489,9 @@ public class ProductionTableRangeTests {
     }
 
     [Fact]
-    public async Task DeadlockOfStageB_StopsTheProofOfStageA() {
-        // Chests a and b each make 0.6 θ of waste, which only c consumes (1.2 θ). Alone, each chest is balanced within the tolerance, so Stage A
-        // needs its full proof; Stage B meets the deadlock "c full" in its simple states.
+    public async Task DeadlockOfStageB_IsReported_WhenStageAIsNotProven() {
+        // Chests a and b each make 0.6 θ of waste, which only c consumes (1.2 θ). Alone, each chest is balanced within the threshold, so the
+        // single chests do not prove the sheet; Stage B meets the deadlock "c full" in its simple states.
         const double threshold = 1e-3;
         RangeModelBuilder builder = new();
         int a = builder.Chest(0, 1), b = builder.Chest(0, 1), c = builder.Chest(0, 1);
@@ -502,22 +502,14 @@ public class ProductionTableRangeTests {
         builder.Column((c, 1));
         RangeModel model = builder.Build(threshold);
         Sheet sheet = CreateSheet();
-        bool stopped = false;
-        // Stage A waits at the start of its proof until Stage B stops it.
-        RangeAnalysis.proofStarting = token => stopped = token.WaitHandle.WaitOne(TimeSpan.FromSeconds(30));
+        Assert.Equal(StageAStatus.NotProven, RangeModelBuilder.RunStageA(model).status);
 
-        try {
-            RangeAnalysis analysis = new();
-            analysis.Update(model, sheet.table, sheet.page);
-            await analysis.task;
+        RangeAnalysis analysis = new();
+        analysis.Update(model, sheet.table, sheet.page);
+        await analysis.task;
 
-            Assert.True(stopped);
-            Assert.Equal(RangeAnalysisStatus.DeadlockFound, analysis.result.status);
-            Assert.True(analysis.result.sizing!.isFinished);
-        }
-        finally {
-            RangeAnalysis.proofStarting = null;
-        }
+        Assert.Equal(RangeAnalysisStatus.DeadlockFound, analysis.result.status);
+        Assert.True(analysis.result.sizing!.isFinished);
     }
 
     [Fact]

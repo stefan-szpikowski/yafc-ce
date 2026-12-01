@@ -619,7 +619,7 @@ public sealed class RangeAnalysis {
     }
 
     /// <summary>
-    /// Returns the description of a deadlocked state for the banner: among the solutions with the smallest weighted imbalance Φ, the one whose
+    /// Returns the description of a deadlocked state for the banner: among the solutions with the smallest imbalance Φ, the one whose
     /// unbalanced goods are the cheapest (the infeasibility diagnostics of the normal solve divide by the cost instead, so they prefer expensive
     /// goods). The phase-1 LP alone returns any of them, which often names a good that the sheet converts the surplus into. If the LP fails,
     /// the phase-1 solution is kept.
@@ -629,14 +629,15 @@ public sealed class RangeAnalysis {
             return phase1;
         }
 
-        double budget = (phase1.imbalance * (1 + 1e-6)) + (model.threshold * 1e-9);
+        // Half the threshold covers the rounding errors of Φ; the cheaper solution cannot move a reported amount (above the threshold) elsewhere.
+        double budget = phase1.imbalance + (model.threshold / 2);
         using LimitedLp lp = new(model, LimitedObjective.ImbalanceCost, relaxedTolerance: false);
 
         if (lp.Solve(phase1.chestAmounts, budget) is not double[] cheapest) {
             return phase1;
         }
 
-        double residual = model.WeightedImbalance(cheapest, phase1.chestAmounts, false);
+        double residual = model.Imbalance(cheapest, phase1.chestAmounts, false);
 
         // The direct imbalance of the cheapest solution must still be the smallest one (within the solver's precision).
         if (residual > Math.Max(budget, phase1.residual) * (1 + 1e-3)) {
