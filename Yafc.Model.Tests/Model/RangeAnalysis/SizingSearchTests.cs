@@ -70,9 +70,10 @@ public class SizingSearchTests {
     }
 
     [Fact]
-    public void SmallImbalance_IsSizedWithTheSmallestImbalance() {
-        // A by-product of 0.5 per run that nothing consumes is below the tolerance of 1, so the state is sized, not reported as a deadlock. The
-        // normal LP cannot solve it (its tolerance is 0.1), so the LP with the imbalance limit sizes it.
+    public void BalancedStateThatTheNormalLpCannotSolve_IsSizedWithinTheThreshold() {
+        // A model with a large threshold, to stand for a numerical failure of the normal LP: a by-product of 0.5 per run that nothing consumes is
+        // within the threshold of 1, so the state is balanced, but the normal LP cannot solve it (its tolerance is 0.1). The LP with the
+        // imbalance limit sizes it with the smallest imbalance, not with the threshold (which would allow it not to make a at all).
         RangeModelBuilder builder = new();
         int a = builder.Chest(0, 1);
         int waste = builder.Row();
@@ -86,7 +87,7 @@ public class SizingSearchTests {
         // The cheapest solution may use the small margin of the imbalance limit (a relative 1e-6) to produce a little less.
         Assert.Equal(1, result.recipesPerSecond![0], 5);
         Assert.Equal(0.5, result.phase1!.imbalance, 6);
-        Assert.Equal(1, evaluator.statistics.limited + evaluator.statistics.strictLimited);
+        Assert.Equal(1, evaluator.statistics.limited);
     }
 
     [Fact]
@@ -182,7 +183,7 @@ public class SizingSearchTests {
 
             StateSolution description = RangeAnalysis.DescribeDeadlock(model, phase1);
 
-            RangeRowImbalance imbalance = Assert.Single(Phase1Lp.Imbalances(model, description), i => i.weightedAmount > 1e-9);
+            RangeRowImbalance imbalance = Assert.Single(Phase1Lp.Imbalances(model, description), i => Math.Abs(i.amount) > 1e-9);
             Assert.Equal(cheap, imbalance.row);
             Assert.Equal(1, imbalance.amount, 6); // A surplus.
         }

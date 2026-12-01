@@ -56,10 +56,8 @@ public sealed class RangeAnalysisResult {
     public RangeSizing? sizing { get; init; }
 
     /// <summary>Returns this result with another <see cref="sizing"/>.</summary>
-    internal RangeAnalysisResult With(RangeSizing? newSizing) => new(status, step) {
+    internal RangeAnalysisResult With(RangeSizing? newSizing) => new(status) {
         witness = witness,
-        boundFactor = boundFactor,
-        proofSolverUnavailable = proofSolverUnavailable,
         error = error,
         sizing = newSizing,
     };
@@ -136,14 +134,6 @@ public sealed class RangeAnalysis {
 
     /// <summary>How long the sheet must stay unchanged before the analysis starts.</summary>
     internal static TimeSpan debounce { get; set; } = TimeSpan.FromMilliseconds(300);
-    /// <summary>The time budget of the full proof (the deadlock MILP).</summary>
-    internal static TimeSpan proofTimeLimit { get; set; } = TimeSpan.FromSeconds(60);
-    /// <summary>
-    /// For tests: called on the thread of Stage A when its full proof starts, with the token that stops Stage A when Stage B finds a deadlock.
-    /// </summary>
-    internal static Action<CancellationToken>? proofStarting { get; set; }
-    /// <summary>The smallest weighted imbalance of a link that the result reports, as a fraction of the tolerance.</summary>
-    private const double ReportedImbalance = 1e-3;
     /// <summary>
     /// The margin of an imbalance that the normal solve of a deadlocked scenario allows, as a fraction of the scale of its link: the production
     /// plus the consumption, plus the imbalance (see <see cref="SolveImbalances"/>). The model stores the coefficients as float (about 6e-8
@@ -229,7 +219,7 @@ public sealed class RangeAnalysis {
 
     /// <summary>
     /// Runs Stage A (the deadlock search) and Stage B (the sizing) in parallel, and publishes their results on the model thread. A
-    /// deadlock that Stage B meets is reported if Stage A finds none, and it stops the full proof of Stage A, which may take long.
+    /// deadlock that Stage B meets is reported if Stage A finds none.
     /// </summary>
     private async Task RunAsync(RangeModel model, List<bool[]> recheck, ProductionTable table, ProjectPage page, int currentGeneration,
         CancellationToken token) {
@@ -238,9 +228,7 @@ public sealed class RangeAnalysis {
         // Shared with the background threads, under the lock.
         Lock gate = new();
         RangeAnalysisResult? sizingDeadlock = null;
-        bool stageAInProof = false;
         bool stageAFinished = false;
-        using CancellationTokenSource stopStageA = CancellationTokenSource.CreateLinkedTokenSource(token);
         // Only used on the model thread.
         RangeAnalysisResult? deadlockResult = null;
         RangeSizing? sizing = null;
@@ -259,11 +247,7 @@ public sealed class RangeAnalysis {
             RangeAnalysisResult stageA;
 
             try {
-                stageA = await Task.Run(() => CreateResult(model, DeadlockProver.Run(model, proofTimeLimit, recheck, OnStageAStep, stopStageA.Token)),
-                    stopStageA.Token);
-            }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested) {
-                stageA = sizingDeadlock!; // null-forgiving: Stage A is only stopped after Stage B found a deadlock.
+                stageA = await Task.Run(() => CreateResult(model, DeadlockProver.Run(model, recheck, token)), token);
             }
             catch (Exception ex) when (ex is not OperationCanceledException) {
                 logger.Error(ex, "The deadlock search of the range analysis failed");
@@ -297,8 +281,7 @@ public sealed class RangeAnalysis {
             return;
         }
         finally {
-            // A cancellation stops Stage B too, but this method does not wait for it otherwise. Wait for it, so that its failure is not lost, and
-            // so that it does not use stopStageA after it is disposed.
+            // A cancellation stops Stage B too, but this method does not wait for it otherwise. Wait for it, so that its failure is not lost.
             if (stageB != null && !stageBObserved) {
                 try {
                     _ = await stageB;
@@ -358,24 +341,6 @@ public sealed class RangeAnalysis {
             page.ContentChanged(true);
         }
 
-        void OnStageAStep(RangeAnalysisStep step) {
-            lock (gate) {
-                if (step == RangeAnalysisStep.Proof) {
-                    stageAInProof = true;
-
-                    if (sizingDeadlock != null) {
-                        stopStageA.Cancel();
-                    }
-                }
-            }
-
-            _ = Publish(new RangeAnalysisResult(RangeAnalysisStatus.Analysing, step));
-
-            if (step == RangeAnalysisStep.Proof) {
-                proofStarting?.Invoke(stopStageA.Token);
-            }
-        }
-
         void OnSizingDeadlock(StageAResult deadlock) {
             RangeAnalysisResult found = CreateResult(model, deadlock);
             bool lateDeadlock;
@@ -383,10 +348,6 @@ public sealed class RangeAnalysis {
             lock (gate) {
                 sizingDeadlock = found;
                 lateDeadlock = stageAFinished;
-
-                if (stageAInProof && !stageAFinished) {
-                    stopStageA.Cancel();
-                }
             }
 
             if (lateDeadlock) {
@@ -404,9 +365,7 @@ public sealed class RangeAnalysis {
                 // null-forgiving: a deadlock always has a witness and its solution.
                 StateSolution description = DescribeDeadlock(model, stageA.witnessSolution!);
 
-                // The solution has numerical noise in many rows (about 1e-9 per hour); report only the imbalances that matter.
-                List<RangeRowImbalance> rows = [.. Phase1Lp.Imbalances(model, description)
-                    .Where(i => i.weightedAmount >= model.threshold * ReportedImbalance && model.rowLinks[i.row] != null)];
+                List<RangeRowImbalance> rows = ReportedImbalances(model, description);
                 List<RangeImbalance> imbalances = [.. rows.Select(i => new RangeImbalance(model.rowLinks[i.row]!, (float)i.amount))];
 
                 return new RangeAnalysisResult(RangeAnalysisStatus.DeadlockFound) {
@@ -452,7 +411,7 @@ public sealed class RangeAnalysis {
     }
 
     /// <summary>
-    /// Returns the description of a deadlocked state for the banner: among the solutions with the smallest weighted imbalance Φ, the one whose
+    /// Returns the description of a deadlocked state for the banner: among the solutions with the smallest imbalance Φ, the one whose
     /// unbalanced goods are the cheapest (the infeasibility diagnostics of the normal solve divide by the cost instead, so they prefer expensive
     /// goods). The phase-1 LP alone returns any of them, which often names a good that the sheet converts the surplus into. If the LP fails,
     /// the phase-1 solution is kept.
@@ -462,14 +421,15 @@ public sealed class RangeAnalysis {
             return phase1;
         }
 
-        double budget = (phase1.imbalance * (1 + 1e-6)) + (model.threshold * 1e-9);
+        // Half the threshold covers the rounding errors of Φ; the cheaper solution cannot move a reported amount (above the threshold) elsewhere.
+        double budget = phase1.imbalance + (model.threshold / 2);
         using LimitedLp lp = new(model, LimitedObjective.ImbalanceCost, relaxedTolerance: false);
 
         if (lp.Solve(phase1.chestAmounts, budget) is not double[] cheapest) {
             return phase1;
         }
 
-        double residual = model.WeightedImbalance(cheapest, phase1.chestAmounts, false);
+        double residual = model.Imbalance(cheapest, phase1.chestAmounts, false);
 
         // The direct imbalance of the cheapest solution must still be the smallest one (within the solver's precision).
         if (residual > Math.Max(budget, phase1.residual) * (1 + 1e-3)) {

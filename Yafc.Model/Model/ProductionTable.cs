@@ -772,7 +772,7 @@ match:
 
         if (rangeAnalysisEnabled) {
             rangeAnalysis ??= new RangeAnalysis();
-            rangeAnalysis.Update(RangeModel.Create(model, page.owner.settings, this), this, page);
+            rangeAnalysis.Update(RangeModel.Create(model, this), this, page);
         }
         else {
             rangeAnalysis?.Stop();
