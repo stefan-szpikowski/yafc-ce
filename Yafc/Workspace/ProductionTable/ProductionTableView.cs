@@ -1931,8 +1931,6 @@ goodsHaveNoProduction:;
         switch (result?.status) {
             case null or RangeAnalysisStatus.Waiting:
                 return (LSs.RangeAnalysisWaiting, null, SchemeColor.BackgroundTextFaint);
-            case RangeAnalysisStatus.Analysing when result.step == RangeAnalysisStep.Proof:
-                return (LSs.RangeAnalysisProof, LSs.RangeAnalysisProofHint, SchemeColor.BackgroundTextFaint);
             case RangeAnalysisStatus.Analysing:
                 return (LSs.RangeAnalysisSingleChests, LSs.RangeAnalysisSingleChestsHint, SchemeColor.BackgroundTextFaint);
             case RangeAnalysisStatus.DeadlockFound:
@@ -1943,10 +1941,6 @@ goodsHaveNoProduction:;
                 string hint = double.IsFinite(result.boundFactor)
                     ? LSs.RangeAnalysisNotProvenHint.L(DataUtils.FormatAmount((float)result.boundFactor, UnitOfMeasure.None))
                     : LSs.RangeAnalysisNotProvenNoBoundHint;
-
-                if (result.proofSolverUnavailable) {
-                    hint += "\n" + LSs.RangeAnalysisProofSolverUnavailable;
-                }
 
                 return (LSs.RangeAnalysisNotProven, hint, SchemeColor.BackgroundText);
             default:

@@ -287,7 +287,7 @@ public class ProductionTableRangeTests {
 
         Assert.Null(error);
         Assert.Equal(1, makeA.recipesPerSecond, 4);
-        Assert.Equal(RangeAnalysisStatus.NoDeadlockProven, result.status);
+        Assert.Equal(RangeAnalysisStatus.NoDeadlockNotProven, result.status); // The single chests do not cover the limit.
 
         sheet.table.rangeAnalysisEnabled = false;
         error = await sheet.table.Solve(sheet.page);
@@ -330,12 +330,12 @@ public class ProductionTableRangeTests {
         double maximum = RangeModelBuilder.BruteForceMaximum(model, out _);
         StageAResult result = RangeModelBuilder.RunStageA(model);
 
-        if (maximum > model.threshold) {
-            Assert.Equal(StageAStatus.Deadlock, result.status);
+        if (result.status == StageAStatus.Deadlock) {
+            Assert.True(maximum > model.threshold);
         }
         else {
-            Assert.NotEqual(StageAStatus.Deadlock, result.status);
             Assert.True(result.bound >= maximum - 1e-7);
+            Assert.True(result.status == StageAStatus.NotProven || maximum <= model.threshold);
         }
     }
 

@@ -2,7 +2,7 @@
 
 **Status:** a working implementation exists in a fork, as three stacked pull requests, not yet submitted: PR 1 (a refactor of the solve, no behaviour change), PR 2 (the mode and the deadlock search), PR 3 (the worst cases). The design, the scope and the split into PRs are open to discussion, and parts can be left out (§8). A follow-up proposal, *Full-load speed* (not yet published), builds on this one.
 
-**Target:** YAFC-CE, projects `Yafc.Model` and `Yafc`. No new dependency: the MILP solver SCIP is part of the Google OR-Tools package that YAFC already uses.
+**Target:** YAFC-CE, projects `Yafc.Model` and `Yafc`. No new dependency: the analysis uses the LP solver GLOP of the Google OR-Tools package that YAFC already uses.
 
 **Mathematics:** explained step by step, for readers without a background in optimisation, in the companion document [*Output chest mode: the mathematics explained*](OutputChestModeMathExplained.md).
 
@@ -137,9 +137,9 @@ So N + 1 ordinary LPs of the sheet (each chest alone, and all chests full, which
 * if a single chest deadlocks ($\Phi_i > \theta$), that scenario is the witness;
 * if the sum is within the tolerance ($\sum_i \Phi_i \le \theta$), no scenario deadlocks: **proven**. This proof does not depend on solver tolerances, because the summed plans are explicit and their imbalance is computed directly.
 
-On a homogeneous sheet without a tolerance, a deadlock would exist exactly when a single chest deadlocks; combinations matter only because many small imbalances can add up above the tolerance. In practice this test usually decides: on the sample sheet it finds the deadlock, and once the deadlock is fixed, it proves the whole sheet in under half a second. Sheets that are not homogeneous use a variant of the same argument (§10.2).
+On a homogeneous sheet without a tolerance, a deadlock would exist exactly when a single chest deadlocks; combinations matter only because many small imbalances can add up above the tolerance. In practice this test usually decides: on the sample sheet it finds the deadlock, and once the deadlock is fixed, it proves the whole sheet in under half a second. Sheets that are not homogeneous use a variant of the same argument (§10.2), which also checks each real scenario "only chest $i$ requests".
 
-**Otherwise, a mixed-integer program (MILP).** In general, deciding whether any scenario deadlocks is NP-hard: it asks for the worst optimal value of an LP whose right-hand sides lie in intervals (Gabrel, Murat & Remli 2010; Hladík 2018). The single-chest bound and the MILP below make it fast on real sheets, not on every sheet. By LP duality, the imbalance of a scenario equals the value of the best *certificate*: a price for each link such that no recipe gains value, valued at the link amounts. Only the chest terms of that value depend on the scenario, so a MILP with one yes/no variable per chest searches all scenarios at once. This is the flexibility test of chemical process design (Halemane & Grossmann 1983; Swaney & Grossmann 1985) in its duality-based MILP form (Zhang, Grossmann & Lima 2016). Plain, this MILP is weak on real sheets (it did not finish in 60 s on the sample sheet). Tight bounds of the chests' prices, from 2N small LPs (optimisation-based bound tightening, Gleixner et al. 2017), make it practical: chests that can never add an imbalance drop out, and the rest get strong bounds. SCIP stops at the first deadlock, or proves that there is none (60 s budget; when it runs out, the status gives the proven bound). A deadlock that SCIP finds is confirmed by the phase-1 LP; its proof that there is none holds within SCIP's numerical tolerances, unlike the single-chest proof.
+**Otherwise: not proven.** In general, deciding whether any scenario deadlocks is NP-hard: it asks for the worst optimal value of an LP whose right-hand sides lie in intervals (Gabrel, Murat & Remli 2010; Hladík 2018). When the single chests do not decide, the status is "No deadlock found; not proven" with the proven bound, and Stage B still reports every deadlock that it meets. This happens mostly on sheets that are not homogeneous: the homogeneous copy has no fixed rows, so a sheet whose fixed row takes a surplus is not proven. A full proof for such sheets, a mixed-integer program, was tried and is left to a separate proposal (§10.9).
 
 **The witness is simplified** before it is shown: each full chest in turn is switched back to requesting if the scenario still deadlocks, until no full chest can be switched back.
 
@@ -158,9 +158,9 @@ On random networks the search found the true maximum for 99% of the rows. On che
 The worst cases come from different scenarios, so their sum (1990 buildings on the sample sheet without deadlocks) is larger than the plan of the base scenario (1432). "The smallest set of buildings that suffices in every scenario" is a different, robust design problem; its exact methods were tried and are far too slow (§7).
 
 ### 6.3 In the background
-* The analysis of a sheet starts when YAFC solves the sheet: for every sheet with the mode on when a project is opened, then for the edited sheet. Each analysis keeps up to two CPU cores busy, one per stage: Stage A usually for a few seconds (at most about a minute), Stage B for 20–50 s on the sample sheet. It goes on when the player switches to another page, and its results stay with the sheet.
+* The analysis of a sheet starts when YAFC solves the sheet: for every sheet with the mode on when a project is opened, then for the edited sheet. Each analysis keeps up to two CPU cores busy, one per stage: Stage A usually for about a second, Stage B for 20–50 s on the sample sheet. It goes on when the player switches to another page, and its results stay with the sheet.
 * An edit that changes the problem cancels the running analysis, and a new one starts after the next solve. Other changes, such as showing a scenario, leave it running.
-* A deadlock that Stage B meets is reported if Stage A found none, and it stops the MILP of Stage A.
+* A deadlock that Stage B meets is reported if Stage A found none.
 * Numerical safety: the status of YAFC's normal LP is never used to classify a scenario (its relaxed tolerance accepts some deadlocked scenarios). A failed LP is retried and otherwise "unknown", never "no deadlock". Every LP has an iteration limit as a guard against a stalled solver (GLOP once stalled for minutes on one LP).
 
 ## 7. Design decisions and alternatives
@@ -174,8 +174,7 @@ Decisions:
 Alternatives considered and rejected:
 * **Enumerating scenarios**, or grouping heuristics: 2^N scenarios; heuristics miss rare multi-chest deadlocks.
 * **Splitting the chests into independent groups:** correct, but by-products such as ash (burnt fuel), coke and hydrogen couple almost everything; the sample sheet is one group. The single-chest bound of §6.1 is the extreme, always valid form of such a split.
-* **The plain MILP alone**, or **row scaling** to speed it up: too slow on real sheets, and scaling produced false witnesses (the effective threshold fell below SCIP's tolerance).
-* **Proving that the found building counts suffice for every scenario** (the MILP with the worst cases as limits, iterated as column-and-constraint generation): neither a witness nor a proof in 30–60 s on the sample sheet. The smallest robust set of buildings has the same subproblem.
+* **Proving that the found building counts suffice for every scenario** (a MILP like the one of §10.9, with the worst cases as limits, iterated as column-and-constraint generation): neither a witness nor a proof in 30–60 s on the sample sheet. The smallest robust set of buildings has the same subproblem.
 * **Additive capacities** (the sum of the single-chest plans, sufficient by construction): 3434 buildings against 1990 for the worst cases found. Too loose to show.
 * **Exact worst cases** by a strong-duality MILP, a KKT/big-M formulation, multiparametric LP or Benders decomposition: unbounded prices bring back big-M constants, Pyanodons coefficients (0.003 to 4000) make big-M badly conditioned, the number of regions grows exponentially, and Benders cuts are invalid when maximising over scenarios.
 * **Random scenarios after the search:** 500 never improved a maximum on the sample sheet; not used.
@@ -196,18 +195,17 @@ The PRs can stop at any point: PR 2 alone is useful (deadlock search, without wo
 Changes outside the new folder: `ProductionTable` (the mode, the shown scenario, the chest rows of the LP), `ProductionTableContent` (`amountMin`; the amounts of a row at any rate), `Project` (three tolerances), `SolverModel` (PR 1), `ProductionTableView` (banner, chests, `^max`, scroll anchoring), `PreferencesScreen`, `ProductionLinkSummaryScreen`, `DropDownPanel` (a fix: a text edit is kept when its menu closes) and the English locale. PR 1 is useful on its own: the LP of a sheet becomes plain data that other analyses can reuse, and the solve gets its first unit tests.
 
 ## 9. Questions for maintainers
-1. Can someone confirm SCIP and `InterruptSolve` on macOS? The native libraries of `Google.OrTools.runtime.osx-*` contain SCIP; Linux is tested and Windows is covered by the CI test. Without SCIP the common case is still proven (§6.1).
-2. Is a per-sheet toggle right, or should the mode be a page type?
-3. PR 1 is a standalone refactor. Is it welcome as the first PR?
-4. Any objection to the new saved properties (§10.6)?
-5. Is the scenario view acceptable: a sheet solved for a scenario that is not saved and not in the undo history, switched by the banner's buttons?
-6. Is "No deadlock found; not proven, the imbalance is at most K × the tolerance" acceptable for sheets that the single-chest bound and the MILP do not decide in time?
-7. Is a fixed building count as an upper limit in this mode acceptable, while the normal mode keeps the equality?
+1. Is a per-sheet toggle right, or should the mode be a page type?
+2. PR 1 is a standalone refactor. Is it welcome as the first PR?
+3. Any objection to the new saved properties (§10.6)?
+4. Is the scenario view acceptable: a sheet solved for a scenario that is not saved and not in the undo history, switched by the banner's buttons?
+5. Is "No deadlock found; not proven, the imbalance is at most K × the tolerance" acceptable for sheets that the single-chest bound does not decide, until a full proof (§10.9) is proposed?
+6. Is a fixed building count as an upper limit in this mode acceptable, while the normal mode keeps the equality?
 
 ## 10. Details
 
 ### 10.1 User interface
-* **Statuses** (banner and the tooltip of the magnifier): "Analysing…"; "Analysing: each chest alone…" (the N + 1 LPs); "Analysing: all combinations…" (the MILP, "up to a minute on large sheets"); "Deadlock found"; "No deadlock: proven"; "No deadlock found; not proven" (tooltip: "In every combination of chests the imbalance is at most K times the deadlock tolerance, but the full proof did not finish", or without K if no bound is known); "Analysis failed: ⟨message⟩". If SCIP is not available, the tooltip says that the full proof cannot run. The banner appends the sizing progress: "Worst cases: N scenarios analysed, still searching…" / "Worst cases: N scenarios analysed."
+* **Statuses** (banner and the tooltip of the magnifier): "Analysing…"; "Analysing: each chest alone…" (the N + 1 LPs); "Deadlock found"; "No deadlock: proven"; "No deadlock found; not proven" (tooltip: checking each chest alone does not prove that no combination deadlocks, and "In every combination of chests the imbalance is at most K times the deadlock tolerance", without K if no bound is known); "Analysis failed: ⟨message⟩". The banner appends the sizing progress: "Worst cases: N scenarios analysed, still searching…" / "Worst cases: N scenarios analysed."
 * **Magnifier color:** faint when off, neutral while running or not proven, green when proven, red for a deadlock or a failure.
 * **Banner texts.** Base scenario: "With all chests requesting, the factory cannot be balanced." (red, the base scenario itself deadlocks) or "The base scenario is balanced, but another scenario deadlocks. With some chests full, the factory cannot be balanced." (orange, *Show the failing scenario*). In a scenario: "This scenario deadlocks, so worst cases skip it." (red; its tooltip adds that the sheet leaves the links of the banner unbalanced to show a plan, so the numbers of this scenario may be above the worst cases); "This scenario is balanced now, but another scenario deadlocks." (orange, *Show the failing scenario*); "This scenario is balanced now. No other deadlock was found." (green). Each scenario view has *Back to base scenario*. The tooltip of the text lists "Full chests: …" and each unbalanced link, "⟨good⟩: a surplus of X that nothing can consume" or "⟨good⟩: a shortage of X that nothing can supply".
 * **Describing a deadlock.** Among the descriptions of the witness with the smallest imbalance, the banner names the cheapest goods by YAFC's cost analysis. (The existing infeasibility diagnostics also weigh the goods by their cost, but the other way round: they divide the imbalance by the cost, so they prefer to name expensive goods.) A requesting chest is named only if nothing else can carry the imbalance, because "a chest does not get its amount" describes every deadlock. If the sheet can turn the surplus into another good, the banner may name that good; this is correct (the factory runs if that much of it is voided), and a help icon explains it.
@@ -225,17 +223,13 @@ Changes outside the new folder: `ProductionTable` (the mode, the shown scenario,
 ### 10.2 Formulation
 * Rows: `Match` (=), `AllowOverProduction` (≥), `AllowOverConsumption` (≤); links without both a producer and a consumer are free and dropped. Chest rows are always present, also with the amount 0: the normal solve drops a link without consumers when its amount is 0, which would let a stopped line keep producing into nowhere and hide exactly these deadlocks. The scenario view keeps them too. Fixed rows: $0 \le r_m \le f_m$ in this mode. A scenario $z \in \{0,1\}^N$ gives the chest amounts $y_i = \text{Min}_i + z_i\Delta_i$, $\Delta_i = \text{Max}_i - \text{Min}_i$.
 * **Sheets that are not homogeneous** (Min > 0, fixed rows, constant links in nested tables, desired ingredients) use a *homogeneous copy* of the LP: chest rows get the amount $\Delta_i e_i$, every other row 0 (same senses), fixed columns are removed. With $r_0$ a phase-1 solution of the real model with all chests full and $r_i$ of the copy for chest $i$ alone, $r_0 + \sum_{i\in S} r_i$ is a plan for every scenario $S$ (removed columns stay at their value in $r_0$), so $\max_z \Phi \le \rho_0 + \sum_i \rho_i$, with $\rho$ the imbalance of each explicit solution, computed directly after the solution is clipped to the bounds of its columns ($0 \le r \le f$).
-* **Dual:** $\Phi(z) = \max_{u\in D} u^\top b(z)$ with $D = \{u : A^\top u \le 0 \text{ for unlimited columns},\ -w_\ell \le u_\ell \le w_\ell\}$, sign-restricted on one-sided rows; a column with a limit $f_m$ adds $v_m \ge 0$, $A_m^\top u - v_m \le 0$ and $-f_m v_m$ in the objective. Only the chest rows depend on $z$: $\Phi^* = \max_{u\in D,\,z}\ u^\top b_\text{Min} - \sum_m f_m v_m + \sum_i \Delta_i p_i$, $p_i = u_{\ell(i)} z_i$, linearised exactly with $L_i \le u_{\ell(i)} \le U_i$: $p_i \le U_i z_i$, $p_i \ge L_i z_i$, $p_i \le u_{\ell(i)} - L_i(1-z_i)$, $p_i \ge u_{\ell(i)} - U_i(1-z_i)$ (the McCormick envelope, McCormick 1976, exact for binary $z_i$).
-* **Tight bounds:** $U_i = \max_{u\in D} u_{\ell(i)}$, $L_i = \min_{u\in D} u_{\ell(i)}$; a failed LP keeps the box bound. A chest with $U_i \le 0$ is fixed full, one with $L_i \ge 0$ requesting. By duality $\Delta_i U_i$ is the imbalance of chest $i$ alone in the homogeneous copy, so the root relaxation is at least as strong as $\Phi(\text{Min}) + \sum_i \Delta_i \max(0, U_i)$. On the sample sheet the median $U_i$ is 0.0012 instead of the box bound 1.
 
 ### 10.3 Stage A, step by step
 1. The viewed scenarios are re-checked with the phase-1 LP; the first one that still deadlocks is reported as it is, without simplification.
 2. The base scenario, then "all chests full" ($r_0$, $\rho_0$); a deadlock there is the witness.
 3. Each chest alone in the homogeneous copy ($r_i$, $\rho_i$). On a homogeneous sheet these are the real scenarios "only chest $i$ requests"; otherwise those N scenarios are solved too. A single-chest deadlock is the witness.
-4. Proof: $\rho_0 + \sum_i \rho_i \le \theta_\text{item}$.
-5. Otherwise the MILP: tight bounds (2N LPs), then SCIP stops at the first scenario with an objective of at least θ. The phase-1 LP confirms the witness ($\Phi > \theta$); a witness that it does not confirm (SCIP's tolerances) is excluded by a no-good cut, and the search goes on. INFEASIBLE proves, within SCIP's tolerances, that no scenario deadlocks. The MILP has a time budget of 60 s; when it runs out, the reported bound is $K\theta = \min(\text{SCIP's dual bound},\ \rho_0 + \sum_i \rho_i)$, and a bound within the tolerance is still a proof.
-6. Witness simplification: in a fixed order, each full chest is switched to requesting if the scenario still deadlocks (one phase-1 LP per full chest, about 0.3 s for 49 chests). Φ is not monotonic in the set of full chests, so a chest kept full early in a pass might be switchable after later changes; the passes repeat until nothing changes (the later passes only check the chests that are still full). Then no single full chest of the witness can be switched back, although a smaller witness may exist. The deadlocks of Stage B are simplified the same way.
-7. If SCIP is not available, step 5 is skipped with a visible message; the other steps and Stage B still run. A cancelled MILP is interrupted with `InterruptSolve`.
+4. Proof: $\rho_0 + \sum_i \rho_i \le \theta_\text{item}$. Otherwise the result is not proven, with the bound $K\theta = \rho_0 + \sum_i \rho_i$ (infinite if an LP failed).
+5. Witness simplification: in a fixed order, each full chest is switched to requesting if the scenario still deadlocks (one phase-1 LP per full chest, about 0.3 s for 49 chests). Φ is not monotonic in the set of full chests, so a chest kept full early in a pass might be switchable after later changes; the passes repeat until nothing changes (the later passes only check the chests that are still full). Then no single full chest of the witness can be switched back, although a smaller witness may exist. The deadlocks of Stage B are simplified the same way.
 
 ### 10.4 Stage B, step by step
 * **Evaluator** of a scenario: (1) the normal LP, built exactly like the normal solve; its solution is used if its weighted imbalance, computed directly, is within the tolerance; (2) otherwise the phase-1 LP with strict tolerances: Φ > θ is a deadlock; (3) otherwise the cheapest plan with a weighted imbalance of at most Φ.
@@ -245,10 +239,10 @@ Changes outside the new folder: `ProductionTable` (the mode, the shown scenario,
 * The search is deterministic for a given sheet, but it depends on its path and on which of several equally cheap plans the LP returns.
 
 ### 10.5 Robustness and scheduling
-* A failed LP is retried once in a fresh GLOP instance with the other simplex. A result that is still not optimal is "unknown", never "balanced" and never "deadlock": Stage B skips the scenario, and in Stage A the single-chest bound is then unknown, so the MILP decides.
+* A failed LP is retried once in a fresh GLOP instance with the other simplex. A result that is still not optimal is "unknown", never "balanced" and never "deadlock": Stage B skips the scenario, and in Stage A the single-chest bound is then unknown, so the result is not proven.
 * Every GLOP solve has an iteration limit that grows with the size of the sheet and lies about ten times above what any LP needed on the sample sheets; a stopped solve is a failed one.
 * The analysis does not read the live model while it runs in the background, only its own copy of the LP (`RangeModel`); results are applied on the model thread, like the solve result, and the UI reads immutable result objects.
-* "Proven" comes only from explicit solutions whose imbalance is computed directly (§6.1, exact up to rounding) or from SCIP's INFEASIBLE in the witness form (within SCIP's tolerances).
+* "Proven" comes only from explicit solutions whose imbalance is computed directly (§6.1, exact up to rounding).
 
 ### 10.6 Data
 * The code calls the feature by the name of its method, *range analysis* (`rangeAnalysisEnabled`, `RangeAnalysis`, locale keys `range-analysis-*`); only the UI says "Output chest mode".
@@ -256,21 +250,16 @@ Changes outside the new folder: `ProductionTable` (the mode, the shown scenario,
 * Not saved and not in the undo history: the shown scenario, the history of viewed scenarios.
 
 ### 10.7 Tests
-Unit tests with synthetic Lua data and hand-built models compare Stage A (the whole stage and the MILP alone) and Stage B with brute force over all scenarios on random sheets, homogeneous and general (Min > 0, constant links, fixed rows). Hand-built sheets cover typical deadlocks, the tolerance, the witness, the scenario view, cancellation and saving; a SCIP smoke test also runs in CI on Windows. The descriptions of the PRs list the tests.
+Unit tests with synthetic Lua data and hand-built models compare Stage A and Stage B with brute force over all scenarios on random sheets, homogeneous and general (Min > 0, constant links, fixed rows). Hand-built sheets cover typical deadlocks, the tolerance, the witness, the scenario view, cancellation and saving. The descriptions of the PRs list the tests.
 
 ### 10.8 Measurements
-Sample sheet: Pyanodons, 322 recipe rows, 325 links (one is free and dropped, §10.2; the other 324 rows: 320 `=`, 4 `≥`; 233 item, 90 fluid and 1 energy row), 49 chests (all items, Max 0.001–2/s), no fixed rows, coefficients 0.003–4000. C#, OR-Tools 9.15.6755 with SCIP 10.0.0, Linux, one core. A variant without deadlocks allows a surplus of construction robots.
+Sample sheet: Pyanodons, 322 recipe rows, 325 links (one is free and dropped, §10.2; the other 324 rows: 320 `=`, 4 `≥`; 233 item, 90 fluid and 1 energy row), 49 chests (all items, Max 0.001–2/s), no fixed rows, coefficients 0.003–4000. C#, OR-Tools 9.15.6755, Linux, one core. A variant without deadlocks allows a surplus of construction robots.
 
 | Measurement | Result |
 |---|---|
 | Stage A, N + 1 LPs (benchmark) | ≈ 0.4 s; proves the variant without deadlocks, finds a single-chest witness on the original (only one chest requests; 1.01 items/h, just above the tolerance) |
 | Deadlocks of the original | up to about 31 items per hour (a surplus of construction robots) |
 | Stage A (implementation, from the edit, in parallel with Stage B) | the original: a deadlock after 1.7 s, witness with 3 full chests (a surplus of 2.3 construction robots per hour); the variant without deadlocks: proven after 0.7 s |
-| Tight bounds of the prices | 0.7 s (98 LPs) |
-| Witness MILP | 0.03 s with tight bounds, 0.04–0.7 s with box bounds |
-| Full proof with box bounds, chest subsets | 10 chests 0.06–0.6 s; 20 chests 0.06–119 s; 30+ chests not finished in 60–120 s |
-| Full proof with tight bounds | the 49-chest variant in 0.003 s (box bounds: not in 60 s); subsets usually much faster, once slower (0.7 s instead of 0.06 s) |
-| MILP vs brute force over $2^{10}$ scenarios | always identical, with every weighting |
 | Witness simplification (benchmark) | 48 full chests → 5, 0.3 s |
 | Normal LP / phase-1 LP / LP with imbalance limit | 1.2 / 7 / 3 ms |
 | Normal LP status with YAFC's tolerance | accepted 2 deadlocked scenarios; `ABNORMAL` for some balanced ones |
@@ -281,12 +270,15 @@ Sample sheet: Pyanodons, 322 recipe rows, 325 links (one is free and dropped, §
 | Sum of the worst cases, variant without deadlocks | 1990 buildings vs 1432 nominal |
 | Independent groups of chests | one group; only 1 of the 324 links, if cut, would separate any chests |
 
-Before the implementation, a Python prototype checked the mathematics on random layered networks: the MILP equal to brute force on 300/300 networks (also with minimums and capped recipes), the proof for 120 chests in 0.03 s, the simple scenarios alone right for 98.4% of the rows and the Jacobian search for 99.0% (48 of 60 networks fully right, about 118 solves). Its timings do not carry over to real sheets, whose by-products couple almost all rows.
+Before the implementation, a Python prototype checked the mathematics on random layered networks: the simple scenarios alone right for 98.4% of the rows and the Jacobian search for 99.0% (48 of 60 networks fully right, about 118 solves). Its timings do not carry over to real sheets, whose by-products couple almost all rows.
 
-### 10.9 Future work: alternative inputs ("Stage C")
+### 10.9 Future work: a full proof for every sheet
+Not part of this proposal; it was implemented and measured, and would be a separate pull request. By LP duality, the imbalance of a scenario equals the value of the best *certificate*: a price for each link such that no recipe gains value, valued at the link amounts. Only the chest terms of that value depend on the scenario, so a mixed-integer program (MILP) with one yes/no variable per chest searches all scenarios at once: the flexibility test of chemical process design (Halemane & Grossmann 1983; Swaney & Grossmann 1985) in its duality-based form (Zhang, Grossmann & Lima 2016), with the products of prices and chest variables linearised exactly (McCormick 1976). Plain, it did not finish in 60 s on the sample sheet; tight bounds of the chests' prices from 2N small LPs (optimisation-based bound tightening, Gleixner et al. 2017) proved the 49-chest variant in 0.003 s, and the MILP agreed with brute force on all tested networks. Open points: SCIP is native code, so a crash would take YAFC down; its tolerances limit the smallest deadlock that it can prove absent; and it needs a time budget, after which the status is not proven.
+
+### 10.10 Future work: alternative inputs ("Stage C")
 Not implemented and not part of this proposal; it would be a separate Feature Design. Raw inputs are goods without a producer in the sheet. A later version could give each input a lock (locked = always available, the default); unlocking an input adds the scenarios in which it is missing. Stages A and B would run once per such input scenario, on a copy of the model without that input, and show the peak load on the fallback lines. A shortage caused only by the missing input would be reported as a dependency, not as a deadlock.
 
-### 10.10 References
+### 10.11 References
 * J. Rohn, *Strong solvability of interval linear programming problems*, Computing 26 (1981), 79–82.
 * J. Rohn, *Solvability of systems of interval linear equations and inequalities*, chapter 2 of M. Fiedler, J. Nedoma, J. Ramík, J. Rohn, K. Zimmermann, *Linear Optimization Problems with Inexact Data*, Springer (2006).
 * V. Gabrel, C. Murat, N. Remli, *Linear programming with interval right hand sides*, International Transactions in Operational Research 17 (2010), 397–408.

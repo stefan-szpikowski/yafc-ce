@@ -99,64 +99,15 @@ In the tar factory, both chests alone deadlock ($\Phi = 1$ each), so YAFC shows 
 
 When other goods have fixed amounts too, plans no longer scale, but the trick still works with a small change: solve the scenario "all chests full" in the real sheet, and each chest alone in a copy of the sheet without the other fixed amounts. The real plan plus the single-chest plans of the copy serve every scenario.
 
-## 6. When the shortcut does not decide: certificates
+## 6. When the shortcut does not decide
 
-If the single chests are each fine but their sum is above the tolerance, the shortcut cannot tell. Then YAFC searches all scenarios at once. This section builds that search in four steps: prices that *prove* that a scenario is unbalanced; one problem that covers all scenarios; how a solver searches it; and what makes the search fast.
+If the single chests are each fine but their sum is above the tolerance, the shortcut cannot tell. The same happens more often on sheets with other fixed amounts, because the copy of section 5 leaves out the rows with a fixed number of machines: a chest alone may then fail in the copy although the real scenario balances. In general this question is hard (NP-hard): no method is known that is always fast. YAFC then says "no deadlock found; not proven", with the bound of the shortcut: no scenario leaves more than the sum unbalanced. The search for the worst cases (section 8) still evaluates thousands of scenarios and reports every deadlock that it meets.
 
-### Step 1: prices as a proof
-
-Give every good a price $u$, positive for something valuable, negative for a nuisance, between −1 and +1. Choose the prices so that **no recipe creates value**: for each recipe, the prices of its products minus the prices of its ingredients are at most 0. (Raw materials, which the sheet does not balance, get no price.) Now take the value of what the chests want:
-
-$$\text{value} = \sum_{\text{chests}} u_i \times \text{amount}_i .$$
-
-**If this value is positive, no balanced plan exists.** This is why. In a balanced plan, every intermediate good is consumed exactly as much as it is produced, so the only goods that come out of the factory are those in the chests, and their value is the value above. That value would have to be created by the recipes. But with these prices no recipe creates value, so no plan, however its recipes are combined, can create a positive value.
-
-A plan that is not balanced can make up the difference only with its imbalances: each unit of surplus thrown away or of shortage brought from nowhere changes the value by at most 1, because the prices lie between −1 and +1. So **every plan has an imbalance of at least the value**. The prices are a **certificate**: a proof that the scenario is unbalanced, and by how much at least. (For fluids the prices lie between −1/100 and +1/100, because a fluid unit counts 1/100 of an item; section 3.)
-
-**An example.** Tar factory, scenario "resin chest full". Prices: coke +1 (the coke chest wants it), tar −1 (it has nowhere to go), resin −1 (its chest is full, so it is a nuisance too). Check the recipes:
-* coking makes a coke (+1) and a tar (−1): together 0, no value created;
-* resin turns a tar (−1) into a resin (−1): 0 before and 0 after, no value created.
-
-The chests want 1 coke and 0 resin, worth +1. So every plan has an imbalance of at least 1, as we found in section 3.
-
-**When no certificate exists.** Add the tar void. Destroying a tar is a recipe too: it has no product and a tar as ingredient, so it creates the value 0 − (price of tar). For that to be at most 0, tar's price must be at least 0: tar is no longer a nuisance, because the void can always take it. Coking then forces coke's price to be at most 0 (coke + tar ≤ 0), so the value of the chests, 1 coke, is at most 0. No prices prove anything, and indeed the scenario now balances.
-
-The central fact of LP **duality** is that this always works perfectly: the best certificate proves *exactly* the smallest imbalance, no more and no less. (The idea goes back to Farkas' lemma, from 1902.)
-
-### Step 2: one problem for all scenarios
-
-The rules for the prices are the same in every scenario; only the chest amounts in the value change. So YAFC asks one question for all scenarios: *find prices and a scenario such that the value is above the tolerance.*
-
-Write $z_i = 1$ for a requesting chest and $z_i = 0$ for a full one. The amount of chest $i$ is then $\text{Min}_i + z_i \Delta_i$ (with $\Delta_i = \text{Max}_i - \text{Min}_i$), and the value contains the products $u_i z_i$. A product of two unknowns is not allowed in an LP. But $z_i$ can only be 0 or 1, and then the product can be replaced exactly by a new unknown $p_i$ with four rules. With $L_i$ and $U_i$ the lowest and the highest price that chest $i$'s good may have (−1 and +1 for now):
-
-$$p_i \le U_i z_i,\quad p_i \ge L_i z_i,\quad p_i \le u_i - L_i(1-z_i),\quad p_i \ge u_i - U_i(1-z_i).$$
-
-What the rules say in the two cases:
-
-| | first two rules | last two rules | together |
-|---|---|---|---|
-| $z_i = 0$ (full) | $0 \le p_i \le 0$ | always true for $p_i = 0$ | $p_i = 0$ |
-| $z_i = 1$ (requesting) | $L_i \le p_i \le U_i$ | $u_i \le p_i \le u_i$ | $p_i = u_i$ |
-
-So $p_i$ is exactly $u_i z_i$ (this trick is called a *McCormick envelope*; for a 0/1 unknown it is exact). The result is a **mixed-integer linear program (MILP)**: an LP in which some unknowns, here the $z_i$, must be whole numbers. Chemical engineers know this problem as the *flexibility test* of a process plant: can the plant cope with every combination of disturbances?
-
-In general this problem is hard (NP-hard): no method is known that is always fast. The next two steps are about making it fast on real sheets.
-
-### Step 3: how a MILP solver searches
-
-A MILP solver (YAFC uses SCIP, which comes with OR-Tools) does not try all scenarios. It first lets each $z_i$ be any fraction between 0 and 1. This *relaxed* problem is an ordinary LP, and it gives an *upper bound* of the best value. If that bound is below the tolerance, no scenario can deadlock, and the search is over: a proof. Otherwise it picks a chest, splits the problem into "$z_i = 0$" and "$z_i = 1$", and repeats in each half, dropping every half whose bound is already below the tolerance. This is **branch and bound**. It is fast when the bounds are tight, and it degenerates into trying everything when they are loose.
-
-### Step 4: tight bounds
-
-With prices allowed anywhere between −1 and +1, the bounds of step 3 are terribly loose. Take $z_i = \frac12$, which the relaxed problem allows, and the price $u_i = 0$, which no rule forbids (all prices 0 are always a certificate, of value 0). The four rules then allow $p_i$ up to $\frac12$. So the relaxed problem counts half of every chest's amount as value, without any real price behind it: thousands of times the tolerance. The solver then has to look at almost every scenario (on the sample sheet it did not finish in 60 seconds).
-
-The cure is cheap. Before the search, YAFC computes for each chest the highest and the lowest price that its good can have in *any* certificate, with two small LPs per chest, and uses them as $U_i$ and $L_i$. On the sample sheet the highest price is typically 0.0012 instead of 1, so with $z_i = \frac12$ the relaxed problem can count only 0.0006 of each unit of the chest's amount instead of 0.5. A chest whose price can never be positive never adds to the value when it requests, so it is fixed as full and drops out of the search. (This is called optimization-based bound tightening.) There is a nice link to section 5: on a sheet like the one at the start of that section, the highest price of chest $i$, times $\Delta_i$, is exactly the imbalance of that chest alone.
-
-With these bounds the MILP is usually quick. When it finds a scenario, YAFC checks it with the phase-1 LP of section 3, because the MILP solver works with its own small tolerances. When the solver proves that no scenario reaches the tolerance, that is a proof (within those tolerances). When its time (60 seconds) runs out, the solver still knows an upper bound, and the player gets "no deadlock found; the imbalance is at most K times the tolerance".
+A full search of all scenarios at once exists. By LP *duality*, the smallest imbalance of a scenario equals the value of the best *certificate*: prices for the goods such that no recipe creates value, applied to what the chests want. The rules for the prices do not depend on the scenario, so one mixed-integer program can search the prices and the scenario together; chemical engineers know this as the *flexibility test* of a process plant. It was tried, and it is left to a separate proposal: it needs a native solver and its own numerical care.
 
 ## 7. Making the answer readable
 
-The first deadlock that the MILP finds is often a strange scenario: in a test on the sample sheet, 48 of its 49 chests were full. That is a correct but useless example. So YAFC simplifies it: it switches the full chests back to requesting, one at a time, and keeps each change if the scenario still deadlocks. In that test 5 full chests were left. Switching a chest to requesting can create a deadlock as well as remove one. In the tar factory, "both chests full" balances (nothing runs), but switching the coke chest to requesting gives "only the resin chest full", a deadlock. So a chest that had to stay full early on might be switchable after later changes, and YAFC repeats the round until nothing changes. In the result, no single full chest can be switched back any more. It is still not necessarily the smallest possible example (finding that would be another hard search), but it has few full chests, and it looks like the sheet that the player knows.
+A deadlocked scenario that a search finds is often a strange one: in a test on the sample sheet, 48 of its 49 chests were full. That is a correct but useless example. So YAFC simplifies it: it switches the full chests back to requesting, one at a time, and keeps each change if the scenario still deadlocks. In that test 5 full chests were left. Switching a chest to requesting can create a deadlock as well as remove one. In the tar factory, "both chests full" balances (nothing runs), but switching the coke chest to requesting gives "only the resin chest full", a deadlock. So a chest that had to stay full early on might be switchable after later changes, and YAFC repeats the round until nothing changes. In the result, no single full chest can be switched back any more. It is still not necessarily the smallest possible example (finding that would be another hard search), but it has few full chests, and it looks like the sheet that the player knows.
 
 ## 8. Worst-case machine counts: a harder question
 
@@ -185,7 +136,6 @@ On random test networks, this search found the true worst case for 99% of the ro
 Textbooks:
 * J. Matoušek, B. Gärtner, *Understanding and Using Linear Programming*, Springer (2007). A short, friendly introduction to LP and duality.
 * R. J. Vanderbei, *Linear Programming: Foundations and Extensions*, 5th ed., Springer (2020). The simplex method, duality and much more.
-* L. A. Wolsey, *Integer Programming*, 2nd ed., Wiley (2020). Branch and bound and MILP.
 * S. Boyd, L. Vandenberghe, *Convex Optimization*, Cambridge University Press (2004), freely available online. Convex functions and duality.
 
 The research behind this feature:
@@ -193,7 +143,5 @@ The research behind this feature:
 * J. Rohn, *Strong solvability of interval linear programming problems*, Computing 26 (1981), and J. Rohn, *Solvability of systems of interval linear equations and inequalities*, chapter 2 of M. Fiedler et al., *Linear Optimization Problems with Inexact Data*, Springer (2006): why corners are enough.
 * K. P. Halemane, I. E. Grossmann, *Optimal process design under uncertainty*, AIChE Journal 29 (1983), and R. E. Swaney, I. E. Grossmann, *An index for operational flexibility in chemical process design. Part I*, AIChE Journal 31 (1985): the flexibility test.
 * Q. Zhang, I. E. Grossmann, R. M. Lima, *On the relation between flexibility analysis and robust optimization for linear systems*, AIChE Journal 62 (2016): the flexibility test through duality, as in section 6.
-* G. P. McCormick, *Computability of global solutions to factorable nonconvex programs: Part I*, Mathematical Programming 10 (1976): the four rules of section 6.
-* A. Gleixner, T. Berthold, B. Müller, S. Weltge, *Three enhancements for optimization-based bound tightening*, Journal of Global Optimization 67 (2017): tight bounds.
 * V. Gabrel, C. Murat, N. Remli, *Linear programming with interval right hand sides*, International Transactions in Operational Research 17 (2010), and M. Hladík, *The worst case finite optimal value in interval linear programming*, Croatian Operational Research Review 9 (2018): why the deadlock question is hard in general.
 * B. Zeng, L. Zhao, *Solving two-stage robust optimization problems using a column-and-constraint generation method*, Operations Research Letters 41 (2013): the robust design method that was tried.

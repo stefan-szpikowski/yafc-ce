@@ -14,26 +14,16 @@ namespace Yafc.Model;
 public enum RangeAnalysisStatus {
     /// <summary>The analysis has not started (it waits for the sheet to stop changing).</summary>
     Waiting,
-    /// <summary>The analysis is running; see <see cref="RangeAnalysisResult.step"/>.</summary>
+    /// <summary>The analysis is running.</summary>
     Analysing,
     /// <summary>A combination of full chests that the sheet cannot balance was found.</summary>
     DeadlockFound,
     /// <summary>No combination of full chests deadlocks, and this is proven.</summary>
     NoDeadlockProven,
-    /// <summary>No deadlock was found, but the proof did not finish; see <see cref="RangeAnalysisResult.boundFactor"/>.</summary>
+    /// <summary>No deadlock was found, but the single chests do not prove that there is none; see <see cref="RangeAnalysisResult.boundFactor"/>.</summary>
     NoDeadlockNotProven,
     /// <summary>The analysis failed; see <see cref="RangeAnalysisResult.error"/>.</summary>
     Failed,
-}
-
-/// <summary>
-/// The step that a running range analysis is in.
-/// </summary>
-public enum RangeAnalysisStep {
-    /// <summary>Checking the states with one requesting chest (fast).</summary>
-    SingleChests,
-    /// <summary>Searching all combinations of chests (may take long).</summary>
-    Proof,
 }
 
 /// <summary>
@@ -50,14 +40,9 @@ public sealed record RangeImbalance(IProductionLink link, float amount);
 public sealed class RangeAnalysisResult {
     internal static RangeAnalysisResult waiting { get; } = new(RangeAnalysisStatus.Waiting);
 
-    internal RangeAnalysisResult(RangeAnalysisStatus status, RangeAnalysisStep step = RangeAnalysisStep.SingleChests) {
-        this.status = status;
-        this.step = step;
-    }
+    internal RangeAnalysisResult(RangeAnalysisStatus status) => this.status = status;
 
     public RangeAnalysisStatus status { get; }
-    /// <summary>The step of a running analysis.</summary>
-    public RangeAnalysisStep step { get; }
     /// <summary><see langword="true"/> if the analysis has not finished yet.</summary>
     public bool isRunning => status is RangeAnalysisStatus.Waiting or RangeAnalysisStatus.Analysing;
     /// <summary>For <see cref="RangeAnalysisStatus.DeadlockFound"/>: the deadlocked state, with its full chests and its unbalanced links.</summary>
@@ -67,8 +52,6 @@ public sealed class RangeAnalysisResult {
     /// no bound.
     /// </summary>
     public double boundFactor { get; init; } = double.PositiveInfinity;
-    /// <summary><see langword="true"/> if the full proof was needed but the MILP solver (SCIP) is not available.</summary>
-    public bool proofSolverUnavailable { get; init; }
     /// <summary>For <see cref="RangeAnalysisStatus.Failed"/>: the error message.</summary>
     public string? error { get; init; }
 }
@@ -144,8 +127,6 @@ public sealed class RangeAnalysis {
 
     /// <summary>How long the sheet must stay unchanged before the analysis starts.</summary>
     internal static TimeSpan debounce { get; set; } = TimeSpan.FromMilliseconds(300);
-    /// <summary>The time budget of the full proof (the deadlock MILP).</summary>
-    internal static TimeSpan proofTimeLimit { get; set; } = TimeSpan.FromSeconds(60);
     /// <summary>The smallest weighted imbalance of a link that the result reports, as a fraction of the tolerance.</summary>
     private const double ReportedImbalance = 1e-3;
     /// <summary>
@@ -221,8 +202,7 @@ public sealed class RangeAnalysis {
         try {
             await Task.Delay(debounce, token);
             await Publish(new RangeAnalysisResult(RangeAnalysisStatus.Analysing));
-            StageAResult stageA = await Task.Run(() => DeadlockProver.Run(model, proofTimeLimit, recheck,
-                step => _ = Publish(new RangeAnalysisResult(RangeAnalysisStatus.Analysing, step)), token), token);
+            StageAResult stageA = await Task.Run(() => DeadlockProver.Run(model, recheck, token), token);
             final = CreateResult(model, stageA);
         }
         catch (OperationCanceledException) {
@@ -286,10 +266,7 @@ public sealed class RangeAnalysis {
             case StageAStatus.Proven:
                 return new RangeAnalysisResult(RangeAnalysisStatus.NoDeadlockProven) { boundFactor = boundFactor };
             default:
-                return new RangeAnalysisResult(RangeAnalysisStatus.NoDeadlockNotProven) {
-                    boundFactor = boundFactor,
-                    proofSolverUnavailable = stageA.milpUnavailable,
-                };
+                return new RangeAnalysisResult(RangeAnalysisStatus.NoDeadlockNotProven) { boundFactor = boundFactor };
         }
     }
 
