@@ -97,21 +97,18 @@ public class ProductionTableRangeTests {
         Assert.Same(analysis, sheet.table.rangeAnalysis.task);
     }
 
-    [Theory]
-    // The margin is 1e-3 of the tolerance, or 1e-5 of the scale of the waste link (production 1/s plus the surplus 1/s), whichever is larger.
-    [InlineData(100, 100e-3 / 3600)]
-    [InlineData(0.01, 2e-5)]
-    public async Task ScenarioSolve_AllowsTheImbalanceWithAMargin(float tolerancePerHour, double margin) {
+    [Fact]
+    public async Task ScenarioSolve_AllowsTheImbalanceWithAMargin() {
         // The analysis finds the smallest imbalance. A solve that allows exactly it has only solutions on the edge of its bounds, and its
         // rounding errors can leave it without any (then the diagnostics ignore the recipe costs).
         Sheet sheet = CreateSheet();
-        sheet.project.settings.deadlockToleranceItems = tolerancePerHour / 3600;
         ChestScenario witness = await AnalyseAndShowDeadlock(sheet);
 
         RangeImbalance shown = Assert.Single(witness.imbalances);
         RangeImbalance allowed = Assert.Single(witness.solveImbalances);
         Assert.Same(shown.link, allowed.link);
-        Assert.Equal(shown.amount + margin, allowed.amount, 1e-7);
+        // The margin is 1e-5 of the scale of the waste link (production 1/s plus the surplus 1/s), because that is above the threshold.
+        Assert.Equal(shown.amount + 2e-5, allowed.amount, 1e-7);
 
         // The sheet shows the imbalance of the banner, not the allowed one.
         Assert.Null(await sheet.table.Solve(sheet.page));
@@ -255,7 +252,7 @@ public class ProductionTableRangeTests {
         ChestScenario known = await AnalyseAndShowDeadlock(sheet);
         sheet.table.ShowNominal();
 
-        sheet.project.settings.deadlockToleranceItems = 2f / 3600; // A new tolerance restarts the analysis.
+        sheet.a.amount = 2; // An edit restarts the analysis.
         RangeAnalysisResult result = await SolveAndAnalyse(sheet);
 
         Assert.Equal(RangeAnalysisStatus.DeadlockFound, result.status);
@@ -343,7 +340,6 @@ public class ProductionTableRangeTests {
     public void RangeSettings_AreSavedAndLoaded() {
         Sheet sheet = CreateSheet();
         sheet.b.amountMin = 0.25f;
-        sheet.project.settings.deadlockToleranceFluids = 0.5f;
 
         ErrorCollector collector = new();
         using MemoryStream stream = new();
@@ -355,39 +351,26 @@ public class ProductionTableRangeTests {
         Assert.True(table.rangeAnalysisEnabled);
         Assert.Equal(0.25f, table.links.Single(l => l.goods == sheet.b.goods).amountMin);
         Assert.Null(table.links.Single(l => l.goods == sheet.a.goods).amountMin);
-        Assert.Equal(0.5f, loaded.settings.deadlockToleranceFluids);
-        Assert.Equal(1f / 3600, loaded.settings.deadlockToleranceItems);
     }
 
     [Theory]
-    [InlineData(0.5f, 0.5f)]
-    [InlineData(1e-9f, ProjectSettings.DefaultDeadlockToleranceFluids * ProjectSettings.MinimumDeadlockToleranceShare)] // Below the noise.
-    [InlineData(0f, ProjectSettings.DefaultDeadlockToleranceFluids)]
-    [InlineData(-1f, ProjectSettings.DefaultDeadlockToleranceFluids)]
-    [InlineData(float.NaN, ProjectSettings.DefaultDeadlockToleranceFluids)]
-    public void DeadlockTolerance_IsAboveTheMinimum(float value, float expected) {
-        ProjectSettings settings = LuaDependentTestHelper.GetProjectForLua().settings;
+    [InlineData(1e-6f)]
+    [InlineData(1)]
+    [InlineData(1e6f)]
+    public async Task Threshold_ScalesWithTheAmounts(float scale) {
+        // The same flaw at any scale: the imbalance scales with the amounts, and so do the threshold and the rounding errors of the solvers.
+        Sheet sheet = CreateSheet();
+        sheet.a.amount = scale;
+        sheet.b.amount = scale;
 
-        settings.deadlockToleranceFluids = value;
+        RangeAnalysisResult result = await SolveAndAnalyse(sheet);
+        RangeModel model = sheet.table.rangeAnalysis!.model!;
 
-        Assert.Equal(expected, settings.deadlockToleranceFluids);
-    }
-
-    [Fact]
-    public void DeadlockTolerance_IsAboveTheMinimum_WhenLoaded() {
-        // A project saved by hand, or by a version without the minimum.
-        Project project = LuaDependentTestHelper.GetProjectForLua();
-        project.settings.deadlockToleranceItems = 0.5f;
-        using MemoryStream stream = new();
-        project.Save(stream);
-        string json = System.Text.Encoding.UTF8.GetString(stream.ToArray());
-        Assert.Contains("\"deadlockToleranceItems\": 0.5,", json);
-        json = json.Replace("\"deadlockToleranceItems\": 0.5,", "\"deadlockToleranceItems\": 1E-12,");
-
-        ErrorCollector collector = new();
-        Project loaded = Project.Read(System.Text.Encoding.UTF8.GetBytes(json), collector);
-
-        Assert.Equal(ProjectSettings.DefaultDeadlockToleranceItems * ProjectSettings.MinimumDeadlockToleranceShare, loaded.settings.deadlockToleranceItems);
+        Assert.Equal(2 * scale, model.amountScale, 2 * scale * 1e-6);
+        Assert.Equal(RangeModel.NoiseShare * model.amountScale, model.threshold);
+        Assert.Equal(RangeAnalysisStatus.DeadlockFound, result.status);
+        Assert.Equal([sheet.b], result.witness!.fullChests);
+        Assert.Equal(scale, Assert.Single(result.witness.imbalances).amount, scale * 1e-4);
     }
 
     [Theory]

@@ -11,22 +11,20 @@ namespace Yafc.Model.Tests.Model;
 internal sealed class RangeModelBuilder {
     private readonly List<RangeRowKind> kinds = [];
     private readonly List<double> amounts = [];
-    private readonly List<double> weights = [];
     private readonly List<(double? limit, (int row, double amount)[] entries)> columns = [];
     private readonly List<RangeChest> chests = [];
 
     /// <summary>Adds a row that is not a chest, and returns its index.</summary>
-    public int Row(RangeRowKind kind = RangeRowKind.Equal, double amount = 0, double weight = 1) {
+    public int Row(RangeRowKind kind = RangeRowKind.Equal, double amount = 0) {
         kinds.Add(kind);
         amounts.Add(amount);
-        weights.Add(weight);
 
         return kinds.Count - 1;
     }
 
     /// <summary>Adds a chest with its own row, and returns the index of the row.</summary>
-    public int Chest(double min, double max, RangeRowKind kind = RangeRowKind.Equal, double weight = 1) {
-        int row = Row(kind, 0, weight);
+    public int Chest(double min, double max, RangeRowKind kind = RangeRowKind.Equal) {
+        int row = Row(kind, 0);
         chests.Add(new RangeChest(row, min, max, null));
 
         return row;
@@ -43,14 +41,9 @@ internal sealed class RangeModelBuilder {
         [.. kinds.Select((_, i) => "r" + i)],
         [.. kinds],
         [.. amounts],
-        [.. weights],
         [.. columns.Select(c => c.entries)],
         [.. chests],
         threshold);
-
-    /// <summary>Returns the same model with another deadlock threshold.</summary>
-    public static RangeModel WithThreshold(RangeModel model, double threshold) => new(model.columnNames, model.columnLimits, model.rowNames,
-        model.rowKinds, model.rowAmounts, model.rowWeights, model.columnEntries, model.chests, threshold, model.rowLinks);
 
     /// <summary>
     /// Returns the largest smallest imbalance Φ over all 2^N chest states, or NaN if the solver failed for a state.
@@ -103,8 +96,7 @@ internal sealed class RangeModelBuilder {
                 _ => RangeRowKind.Equal,
             };
             double amount = general && random.Next(3) == 0 ? Math.Round((random.NextDouble() - 0.5) * 2, 2) : 0;
-            double weight = random.Next(4) == 0 ? 0.01 : 1;
-            rows.Add(builder.Row(kind, amount, weight));
+            rows.Add(builder.Row(kind, amount));
         }
 
         int columnCount = n + intermediates + random.Next(1, 4);

@@ -35,10 +35,9 @@ internal sealed record RangeChest(int row, double min, double max, ProductionLin
 /// <param name="row">The row of the link.</param>
 /// <param name="amount">The imbalance in the link's units per second: positive for production that nothing can consume (surplus), negative for
 /// consumption that nothing can supply (shortage).</param>
-/// <param name="weightedAmount">The absolute imbalance, weighted like the deadlock tolerance (in item units per second).</param>
 /// <param name="throughput">The production plus the consumption of the row in the solution, in the link's units per second: the scale of the
 /// rounding errors of the row.</param>
-internal readonly record struct RangeRowImbalance(int row, double amount, double weightedAmount, double throughput);
+internal readonly record struct RangeRowImbalance(int row, double amount, double throughput);
 
 /// <summary>
 /// The linear program of one sheet, as the range analysis sees it: the rows of the links with their constant amounts, the columns of
@@ -46,35 +45,45 @@ internal readonly record struct RangeRowImbalance(int row, double amount, double
 /// background thread without touching the sheet.
 /// </summary>
 /// <remarks>
-/// The imbalance of a row is weighted with <see cref="rowWeights"/> (θ_item / θ of the row's link type), and a state deadlocks when
-/// its smallest total weighted imbalance Φ is above <see cref="threshold"/> (θ_item).
+/// A state deadlocks when its smallest total imbalance Φ (the sum over the rows, each in its own units) is above <see cref="threshold"/>.
+/// The threshold only separates real imbalances from the rounding errors of the solvers: <see cref="Create"/> sets it to
+/// <see cref="NoiseShare"/> of <see cref="amountScale"/>, so it scales with the amounts of the sheet, like the imbalances and the rounding errors.
 /// </remarks>
 internal sealed class RangeModel {
+    /// <summary>
+    /// The threshold of a sheet as a share of its <see cref="amountScale"/>. On the sample sheets, at 0.001 to 1000 times their amounts, the
+    /// rounding errors of the solvers stayed below 6e-11 of the amounts, and the smallest real imbalance was 3.5e-9 of them.
+    /// </summary>
+    public const double NoiseShare = 1e-9;
+    /// <summary>
+    /// The sum of the amounts in the linear programs of the analysis (see <see cref="solverFactor"/>). GLOP's tolerances are absolute: with
+    /// tiny amounts it reported a real imbalance as 0, with this scale it did not.
+    /// </summary>
+    public const double SolverAmountSum = 100;
+
     /// <param name="columnNames">The name of each column, for the solver's logs.</param>
     /// <param name="columnLimits">For each column, <see langword="null"/>, or the largest number of recipe runs per second (a row with fixed
     /// buildings).</param>
     /// <param name="rowNames">The name of each row, for the solver's logs.</param>
     /// <param name="rowKinds">How each row constrains the solution.</param>
     /// <param name="rowAmounts">The amount of each row that is not a chest.</param>
-    /// <param name="rowWeights">The weight of each row's imbalance.</param>
     /// <param name="columnEntries">For each column, the non-zero coefficients (row, production minus consumption of one recipe run).</param>
     /// <param name="chests">The chests. Each chest has its own row, and <see cref="RangeChest.delta"/> is above 0.</param>
-    /// <param name="threshold">The largest weighted imbalance that is not a deadlock, per second.</param>
+    /// <param name="threshold">The largest total imbalance that is not a deadlock, per second.</param>
     /// <param name="rowLinks">The link of each row, for the messages and the scenario view; <see langword="null"/> in tests.</param>
     public RangeModel(string[] columnNames, double?[] columnLimits, string[] rowNames, RangeRowKind[] rowKinds, double[] rowAmounts,
-        double[] rowWeights, (int row, double amount)[][] columnEntries, RangeChest[] chests, double threshold,
-        IProductionLink?[]? rowLinks = null) {
+        (int row, double amount)[][] columnEntries, RangeChest[] chests, double threshold, IProductionLink?[]? rowLinks = null) {
 
         this.columnNames = columnNames;
         this.columnLimits = columnLimits;
         this.rowNames = rowNames;
         this.rowKinds = rowKinds;
         this.rowAmounts = rowAmounts;
-        this.rowWeights = rowWeights;
         this.columnEntries = columnEntries;
         this.chests = chests;
         this.threshold = threshold;
         this.rowLinks = rowLinks ?? new IProductionLink?[rowNames.Length];
+        amountScale = AmountScale(rowKinds, rowAmounts, chests);
         chestOfRow = new int[rowNames.Length];
         Array.Fill(chestOfRow, -1);
         isHomogeneous = true;
@@ -102,10 +111,16 @@ internal sealed class RangeModel {
     public string[] rowNames { get; }
     public RangeRowKind[] rowKinds { get; }
     public double[] rowAmounts { get; }
-    public double[] rowWeights { get; }
     public (int row, double amount)[][] columnEntries { get; }
     public RangeChest[] chests { get; }
     public double threshold { get; }
+    /// <summary>The sum of the absolute amounts of the rows, with the chests at their maximum, per second: the scale of the sheet's numbers.</summary>
+    public double amountScale { get; }
+    /// <summary>
+    /// The linear programs of the analysis (except the normal one) solve for this factor times the rates, so that their amounts add up to
+    /// <see cref="SolverAmountSum"/>.
+    /// </summary>
+    public double solverFactor => amountScale > 0 ? SolverAmountSum / amountScale : 1;
     /// <summary>The link of each row. The analysis only reads its goods, which never change.</summary>
     public IProductionLink?[] rowLinks { get; }
 
@@ -168,13 +183,32 @@ internal sealed class RangeModel {
     };
 
     /// <summary>
-    /// Computes the weighted imbalance of an explicit solution directly, without relying on the tolerances of the solver.
+    /// Returns the sum of the absolute amounts of the constrained rows, with the chests at their maximum.
+    /// </summary>
+    private static double AmountScale(RangeRowKind[] rowKinds, double[] rowAmounts, RangeChest[] chests) {
+        double sum = 0;
+
+        foreach (RangeChest chest in chests) {
+            sum += chest.max;
+        }
+
+        for (int row = 0; row < rowKinds.Length; row++) {
+            if (rowKinds[row] != RangeRowKind.Free && Array.FindIndex(chests, c => c.row == row) < 0) {
+                sum += Math.Abs(rowAmounts[row]);
+            }
+        }
+
+        return sum;
+    }
+
+    /// <summary>
+    /// Computes the total imbalance of an explicit solution directly, without relying on the tolerances of the solver.
     /// </summary>
     /// <param name="recipesPerSecond">The solution. It must be within the bounds of the columns.</param>
     /// <param name="chestAmounts">The chest amounts of the state.</param>
     /// <param name="homogeneousCopy">Measure against the homogeneous copy instead of the real model.</param>
     /// <param name="imbalances">If not <see langword="null"/>, receives the rows that are not balanced.</param>
-    public double WeightedImbalance(double[] recipesPerSecond, double[] chestAmounts, bool homogeneousCopy, List<RangeRowImbalance>? imbalances = null) {
+    public double Imbalance(double[] recipesPerSecond, double[] chestAmounts, bool homogeneousCopy, List<RangeRowImbalance>? imbalances = null) {
         double[] rowSums = new double[rowCount];
         double[]? throughputs = imbalances == null ? null : new double[rowCount];
 
@@ -205,9 +239,8 @@ internal sealed class RangeModel {
             double violation = rowSums[row] > max ? rowSums[row] - max : rowSums[row] < min ? rowSums[row] - min : 0;
 
             if (violation != 0) {
-                double weighted = Math.Abs(violation) * rowWeights[row];
-                total += weighted;
-                imbalances?.Add(new RangeRowImbalance(row, violation, weighted, throughputs![row])); // null-forgiving: set with the imbalances.
+                total += Math.Abs(violation);
+                imbalances?.Add(new RangeRowImbalance(row, violation, throughputs![row])); // null-forgiving: set with the imbalances.
             }
         }
 
@@ -237,7 +270,7 @@ internal sealed class RangeModel {
         }
 
         for (int row = 0; row < rowCount; row++) {
-            if (rowKinds[row] != other.rowKinds[row] || rowWeights[row] != other.rowWeights[row] || !ProductionTable.SameLink(rowLinks[row], other.rowLinks[row])
+            if (rowKinds[row] != other.rowKinds[row] || !ProductionTable.SameLink(rowLinks[row], other.rowLinks[row])
                 || (chestOfRow[row] < 0 && rowAmounts[row] != other.rowAmounts[row])) {
 
                 return false;
@@ -257,18 +290,11 @@ internal sealed class RangeModel {
     /// Creates the range analysis model of a sheet from the linear program of its normal solve.
     /// </summary>
     /// <param name="model">The linear program, built in the range analysis mode (with its <see cref="SolverModel.chests"/>).</param>
-    /// <param name="settings">The settings with the deadlock tolerances.</param>
-    public static RangeModel Create(SolverModel model, ProjectSettings settings) {
+    public static RangeModel Create(SolverModel model) {
         int columns = model.recipes.Count;
         int rows = model.links.Count;
-        // The settings keep the tolerances positive and above the numerical noise.
-        double itemTolerance = settings.deadlockToleranceItems;
-        double fluidTolerance = settings.deadlockToleranceFluids;
-        double energyTolerance = settings.deadlockToleranceEnergy;
-
         RangeRowKind[] kinds = new RangeRowKind[rows];
         double[] amounts = new double[rows];
-        double[] weights = new double[rows];
 
         for (int row = 0; row < rows; row++) {
             (kinds[row], amounts[row]) = (double.IsInfinity(model.rowMin[row]), double.IsInfinity(model.rowMax[row])) switch {
@@ -277,12 +303,6 @@ internal sealed class RangeModel {
                 (true, false) => (RangeRowKind.AtMost, model.rowMax[row]),
                 _ => (RangeRowKind.Equal, model.rowMin[row]),
             };
-            double tolerance = model.links[row].goods.target switch {
-                Fluid => fluidTolerance,
-                Goods { isPower: true } => energyTolerance,
-                _ => itemTolerance,
-            };
-            weights[row] = itemTolerance / tolerance;
         }
 
         List<RangeChest> chests = [];
@@ -324,7 +344,9 @@ internal sealed class RangeModel {
             limits[i] = model.fixedRecipesPerSecond[i];
         }
 
-        return new RangeModel([.. model.columnNames], limits, [.. model.rowNames], kinds, amounts, weights, columnEntries, [.. chests], itemTolerance,
-            [.. model.links]);
+        RangeChest[] chestArray = [.. chests];
+        double threshold = NoiseShare * AmountScale(kinds, amounts, chestArray);
+
+        return new RangeModel([.. model.columnNames], limits, [.. model.rowNames], kinds, amounts, columnEntries, chestArray, threshold, [.. model.links]);
     }
 }

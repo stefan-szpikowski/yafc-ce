@@ -96,9 +96,6 @@ public class SerializationTreeChangeDetection {
             [nameof(ProjectSettings.reactorSizeY)] = typeof(int),
             [nameof(ProjectSettings.PollutionCostModifier)] = typeof(float),
             [nameof(ProjectSettings.spoilingRate)] = typeof(float),
-            [nameof(ProjectSettings.deadlockToleranceItems)] = typeof(float),
-            [nameof(ProjectSettings.deadlockToleranceFluids)] = typeof(float),
-            [nameof(ProjectSettings.deadlockToleranceEnergy)] = typeof(float),
         },
         [typeof(ProjectPreferences)] = new() {
             [nameof(ProjectPreferences.time)] = typeof(int),

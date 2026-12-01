@@ -9,9 +9,9 @@ namespace Yafc.Model;
 /// The classification of a chest state by the range analysis.
 /// </summary>
 internal enum StateClass {
-    /// <summary>An explicit solution balances the state within the tolerance.</summary>
+    /// <summary>An explicit solution balances the state, up to the threshold of the model (the rounding errors).</summary>
     Balanced,
-    /// <summary>The smallest weighted imbalance of the state is above the tolerance.</summary>
+    /// <summary>The smallest imbalance of the state is above the threshold of the model.</summary>
     Deadlock,
     /// <summary>The solver did not find the optimum, even after a retry. This is never read as "balanced" nor as "deadlock".</summary>
     Unknown,
@@ -21,21 +21,21 @@ internal enum StateClass {
 /// The result of the phase-1 linear program for one state.
 /// </summary>
 /// <param name="status">The classification of the state.</param>
-/// <param name="imbalance">The smallest weighted imbalance Φ found by the solver (its objective value), or NaN if it did not find the optimum.</param>
-/// <param name="residual">The weighted imbalance of <paramref name="recipesPerSecond"/>, computed directly; at least Φ.</param>
+/// <param name="imbalance">The smallest imbalance Φ found by the solver (its objective value), or NaN if it did not find the optimum.</param>
+/// <param name="residual">The imbalance of <paramref name="recipesPerSecond"/>, computed directly; at least Φ.</param>
 /// <param name="recipesPerSecond">The solution, within the bounds of the columns, or <see langword="null"/>.</param>
 /// <param name="chestAmounts">The chest amounts of the state.</param>
 internal sealed record StateSolution(StateClass status, double imbalance, double residual, double[]? recipesPerSecond, double[] chestAmounts);
 
 /// <summary>
-/// The phase-1 linear program: Φ = min Σ_ℓ w_ℓ (s⁺_ℓ + s⁻_ℓ) such that each row ℓ of A r + s⁺ - s⁻ is within its bounds and
-/// r ≥ 0, with the columns' limits. Φ is the smallest weighted imbalance of a state; the state deadlocks if Φ is above the tolerance.
+/// The phase-1 linear program: Φ = min Σ_ℓ (s⁺_ℓ + s⁻_ℓ) such that each row ℓ of A r + s⁺ - s⁻ is within its bounds and
+/// r ≥ 0, with the columns' limits. Φ is the smallest imbalance of a state; the state deadlocks if Φ is above the threshold of the model.
 /// </summary>
 /// <remarks>
 /// One instance is reused for many states (warm start): a state only changes the bounds of the chest rows. It can describe the real model or its
 /// homogeneous copy, in which the rows that are not chests have the amount 0 and the columns with a limit are removed.
-/// The rows are multiplied by their weights, so that the item rows keep the weight 1 (GLOP failed with weights 1 / θ in the
-/// benchmark). The default (strict) tolerances of GLOP are used, not the relaxed ones of the normal solve.
+/// The LP is solved in the scale of <see cref="RangeModel.solverFactor"/>, and its results are scaled back. The default (strict) tolerances of
+/// GLOP are used, not the relaxed ones of the normal solve.
 /// </remarks>
 internal sealed class Phase1Lp : IDisposable {
     private readonly RangeModel model;
@@ -58,7 +58,7 @@ internal sealed class Phase1Lp : IDisposable {
         vars = new Variable[model.columnCount];
 
         for (int column = 0; column < vars.Length; column++) {
-            vars[column] = solver.MakeNumVar(0, model.ColumnUpperBound(column, homogeneousCopy), model.columnNames[column]);
+            vars[column] = solver.MakeNumVar(0, model.ColumnUpperBound(column, homogeneousCopy) * model.solverFactor, model.columnNames[column]);
         }
 
         constraints = new Constraint?[model.rowCount];
@@ -82,7 +82,7 @@ internal sealed class Phase1Lp : IDisposable {
 
         for (int column = 0; column < vars.Length; column++) {
             foreach (var (row, amount) in model.columnEntries[column]) {
-                constraints[row]!.SetCoefficient(vars[column], amount * model.rowWeights[row]); // null-forgiving: entries are never on free rows.
+                constraints[row]!.SetCoefficient(vars[column], amount); // null-forgiving: entries are never on free rows.
             }
         }
     }
@@ -110,8 +110,8 @@ internal sealed class Phase1Lp : IDisposable {
 
     private void SetRowBounds(int row, double[] chestAmounts) {
         var (min, max) = RangeModel.Bounds(model.rowKinds[row], model.RowAmount(row, chestAmounts, homogeneousCopy));
-        double weight = model.rowWeights[row];
-        constraints[row]!.SetBounds(min * weight, max * weight); // null-forgiving: only called for rows that are not free.
+        double factor = model.solverFactor;
+        constraints[row]!.SetBounds(min * factor, max * factor); // null-forgiving: only called for rows that are not free.
     }
 
     /// <summary>
@@ -142,15 +142,15 @@ internal sealed class Phase1Lp : IDisposable {
             return new StateSolution(StateClass.Unknown, double.NaN, double.NaN, null, chestAmounts);
         }
 
-        double imbalance = solver.Objective().Value();
+        double imbalance = solver.Objective().Value() / model.solverFactor;
         double[] recipesPerSecond = new double[vars.Length];
 
         for (int column = 0; column < vars.Length; column++) {
             // The solution may be outside the bounds by the solver's tolerance; the direct check of the imbalance needs an exact solution.
-            recipesPerSecond[column] = Math.Clamp(vars[column].SolutionValue(), 0, model.ColumnUpperBound(column, homogeneousCopy));
+            recipesPerSecond[column] = Math.Clamp(vars[column].SolutionValue() / model.solverFactor, 0, model.ColumnUpperBound(column, homogeneousCopy));
         }
 
-        double residual = model.WeightedImbalance(recipesPerSecond, chestAmounts, homogeneousCopy);
+        double residual = model.Imbalance(recipesPerSecond, chestAmounts, homogeneousCopy);
         StateClass state = residual <= model.threshold ? StateClass.Balanced : imbalance > model.threshold ? StateClass.Deadlock : StateClass.Unknown;
 
         return new StateSolution(state, imbalance, residual, recipesPerSecond, chestAmounts);
@@ -163,10 +163,10 @@ internal sealed class Phase1Lp : IDisposable {
         List<RangeRowImbalance> imbalances = [];
 
         if (solution.recipesPerSecond != null) {
-            _ = model.WeightedImbalance(solution.recipesPerSecond, solution.chestAmounts, homogeneousCopy, imbalances);
+            _ = model.Imbalance(solution.recipesPerSecond, solution.chestAmounts, homogeneousCopy, imbalances);
         }
 
-        imbalances.Sort((a, b) => b.weightedAmount.CompareTo(a.weightedAmount));
+        imbalances.Sort((a, b) => Math.Abs(b.amount).CompareTo(Math.Abs(a.amount)));
 
         return imbalances;
     }

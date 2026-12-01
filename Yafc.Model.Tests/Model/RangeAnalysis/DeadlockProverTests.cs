@@ -13,11 +13,11 @@ public class DeadlockProverTests {
     /// Recipe A makes the product A and the by-product W; recipe B makes the product B from W (or from nothing). When chest B is full and
     /// chest A requests, nothing consumes W, unless there is a void recipe for it.
     /// </summary>
-    private static RangeModel WasteConsumer(double? voidLimit = null, double wasteWeight = 1, double threshold = Threshold) {
+    private static RangeModel WasteConsumer(double? voidLimit = null) {
         RangeModelBuilder builder = new();
         int a = builder.Chest(0, 1);
         int b = builder.Chest(0, 1);
-        int waste = builder.Row(weight: wasteWeight);
+        int waste = builder.Row();
         builder.Column((a, 1), (waste, 1));
         builder.Column((b, 1), (waste, -1));
         builder.Column((b, 1)); // B can also be made without W, so B never starves.
@@ -26,7 +26,7 @@ public class DeadlockProverTests {
             builder.Column(limit, (waste, -1));
         }
 
-        return builder.Build(threshold);
+        return builder.Build(Threshold);
     }
 
     [Fact]
@@ -76,10 +76,10 @@ public class DeadlockProverTests {
     }
 
     [Theory]
-    [InlineData(0.5, false)] // An imbalance of half the tolerance is not a deadlock,
-    [InlineData(2, true)] // twice the tolerance is.
-    public void Tolerance_SeparatesSmallImbalancesFromDeadlocks(double imbalanceInTolerances, bool deadlock) {
-        RangeModel model = WasteConsumer(1 - (imbalanceInTolerances * Threshold));
+    [InlineData(0.5, false)] // An imbalance of half the threshold is not a deadlock,
+    [InlineData(2, true)] // twice the threshold is.
+    public void Threshold_SeparatesSmallImbalancesFromDeadlocks(double imbalanceInThresholds, bool deadlock) {
+        RangeModel model = WasteConsumer(1 - (imbalanceInThresholds * Threshold));
 
         StageAResult result = RangeModelBuilder.RunStageA(model);
 
@@ -87,14 +87,35 @@ public class DeadlockProverTests {
     }
 
     [Theory]
-    [InlineData(1, true)]
-    [InlineData(0.01, false)] // A fluid link with a tolerance 100 times larger: 0.05 × 0.01 is below the item tolerance.
-    public void RowWeights_ApplyThePerTypeTolerance(double weight, bool deadlock) {
-        RangeModel model = WasteConsumer(0.95, weight, threshold: 0.001);
+    [InlineData(1e-12)]
+    [InlineData(1e-9)]
+    [InlineData(1)]
+    [InlineData(1e9)]
+    public void WasteConsumer_IsDecidedAtAnyScale(double scale) {
+        // GLOP's tolerances are absolute, so the LPs solve for scaled rates (RangeModel.solverFactor); the threshold is relative to the amounts.
+        static RangeModel Build(double scale, bool withVoid) {
+            RangeModelBuilder builder = new();
+            int a = builder.Chest(0, scale);
+            int b = builder.Chest(0, scale);
+            int waste = builder.Row();
+            builder.Column((a, 1), (waste, 1));
+            builder.Column((b, 1), (waste, -1));
+            builder.Column((b, 1));
 
+            if (withVoid) {
+                builder.Column((waste, -1));
+            }
+
+            return builder.Build(RangeModel.NoiseShare * 2 * scale);
+        }
+
+        RangeModel model = Build(scale, withVoid: false);
         StageAResult result = RangeModelBuilder.RunStageA(model);
 
-        Assert.Equal(deadlock ? StageAStatus.Deadlock : StageAStatus.NotProven, result.status);
+        Assert.Equal(StageAStatus.Deadlock, result.status);
+        Assert.Equal([true, false], result.witness);
+        Assert.Equal(scale, Assert.Single(Phase1Lp.Imbalances(model, result.witnessSolution!)).amount, scale * 1e-6);
+        Assert.Equal(StageAStatus.Proven, RangeModelBuilder.RunStageA(Build(scale, withVoid: true)).status);
     }
 
     [Fact]

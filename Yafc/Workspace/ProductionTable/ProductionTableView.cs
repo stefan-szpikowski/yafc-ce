@@ -1938,11 +1938,7 @@ goodsHaveNoProduction:;
             case RangeAnalysisStatus.NoDeadlockProven:
                 return (LSs.RangeAnalysisProven, LSs.RangeAnalysisProvenHint, SchemeColor.Green);
             case RangeAnalysisStatus.NoDeadlockNotProven:
-                string hint = double.IsFinite(result.boundFactor)
-                    ? LSs.RangeAnalysisNotProvenHint.L(DataUtils.FormatAmount((float)result.boundFactor, UnitOfMeasure.None))
-                    : LSs.RangeAnalysisNotProvenNoBoundHint;
-
-                return (LSs.RangeAnalysisNotProven, hint, SchemeColor.BackgroundText);
+                return (LSs.RangeAnalysisNotProven, LSs.RangeAnalysisNotProvenHint, SchemeColor.BackgroundText);
             default:
                 return (LSs.RangeAnalysisFailed.L(result.error ?? ""), null, SchemeColor.Error);
         }

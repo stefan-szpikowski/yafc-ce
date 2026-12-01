@@ -23,12 +23,12 @@ internal enum StageAStatus {
 /// <param name="status">The outcome.</param>
 /// <param name="witness">For a deadlock: for each chest, <see langword="true"/> if it requests (Max), <see langword="false"/> if it is full (Min).</param>
 /// <param name="witnessSolution">For a deadlock: the phase-1 solution of the witness state, which names the unbalanced links.</param>
-/// <param name="bound">A proven upper bound of the weighted imbalance of every state, per second (infinite if unknown).</param>
+/// <param name="bound">A proven upper bound of the imbalance of every state, per second (infinite if unknown).</param>
 internal sealed record StageAResult(StageAStatus status, bool[]? witness, StateSolution? witnessSolution, double bound);
 
 /// <summary>
-/// Stage A of the range analysis: finds a combination of full and requesting chests that the sheet cannot balance within the
-/// tolerance (a deadlock), or proves that there is none.
+/// Stage A of the range analysis: finds a combination of full and requesting chests that the sheet cannot balance (a deadlock), or proves
+/// that there is none.
 /// See "Deadlock search (Stage A)" in Docs/OutputChestModeRFC.md.
 /// </summary>
 /// <remarks>

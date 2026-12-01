@@ -33,7 +33,7 @@ Date:
         - Add buttons to copy, cut and paste a recipe or nested table, to move or duplicate it within a page, to another page, or to another project.
         - Add Ctrl+C, Ctrl+X and Ctrl+V to copy, cut and paste the recipe or nested table under the mouse.
         - Show the wait cursor while cost analysis reruns without a progress window, such as after changing milestones.
-        - Add an optional "Output chest mode" to production sheets. Each desired product becomes an output chest that can be full (it gets its minimum, 0 by default) or requesting, and YAFC checks the combinations of full chests for deadlocks: a by-product that nothing consumes, or an ingredient that nothing makes. A deadlock is described in a banner, and the sheet can show it as a scenario, with the links that cannot be balanced. In this mode, rows with a fixed building count may run below it. The deadlock tolerances are in Preferences.
+        - Add an optional "Output chest mode" to production sheets. Each desired product becomes an output chest that can be full (it gets its minimum, 0 by default) or requesting, and YAFC checks the combinations of full chests for deadlocks: a by-product that nothing consumes, or an ingredient that nothing makes. A deadlock is described in a banner, and the sheet can show it as a scenario, with the links that cannot be balanced. In this mode, rows with a fixed building count may run below it.
     Fixes:
         - Support prototype-stage JSON and string exports in mods. YAFC suppresses script-output file writes while continuing to load the mod.
         - Cost analysis: mining recipes in Factorio 2.0 were always penalized as if the resource was extremely rare. Mined resources are now considerably cheaper.
