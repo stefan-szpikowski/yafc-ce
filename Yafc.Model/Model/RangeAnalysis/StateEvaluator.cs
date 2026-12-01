@@ -17,11 +17,11 @@ internal sealed record StateResult(StateClass status, double[]? recipesPerSecond
 /// </summary>
 /// <remarks>
 /// <list type="number">
-/// <item>The normal linear program (minimum cost, the relaxed tolerance of the normal solve). If the weighted imbalance of its solution, computed
-/// directly, is within the tolerance, the state is balanced and that solution sizes it.</item>
-/// <item>Otherwise the phase-1 LP gives the smallest imbalance Φ. Above the tolerance, the state deadlocks; it is not sized.</item>
-/// <item>Otherwise the state is sized by the cheapest solution whose weighted imbalance is at most Φ. If the imbalance of that solution exceeds
-/// the tolerance, the LP is repeated with strict tolerances, and as a last resort the phase-1 solution is used.</item>
+/// <item>The normal linear program (minimum cost, the relaxed tolerance of the normal solve). If the imbalance of its solution, computed
+/// directly, is within the threshold of the model, the state is balanced and that solution sizes it.</item>
+/// <item>Otherwise the phase-1 LP gives the smallest imbalance Φ. Above the threshold, the state deadlocks; it is not sized.</item>
+/// <item>Otherwise the normal LP failed only numerically (on the sample sheets this did not happen at their own scale). The state is sized by
+/// the cheapest solution whose imbalance is at most Φ, or, if that LP fails too, by the phase-1 solution.</item>
 /// </list>
 /// Each LP is one instance that is reused for all states (warm start); a state only changes the bounds of the chest rows. The first state that
 /// the normal LP solves is solved cold, exactly like the normal solve, so the nominal state gets the same solution as the sheet.
@@ -31,7 +31,6 @@ internal sealed class StateEvaluator : IDisposable {
     private readonly CostLp cost;
     private readonly Phase1Lp phase1;
     private LimitedLp? limited;
-    private LimitedLp? strictLimited;
 
     public StateEvaluator(RangeModel model) {
         this.model = model;
@@ -49,7 +48,7 @@ internal sealed class StateEvaluator : IDisposable {
     /// Classifies the state with the given chest amounts and returns the solution that sizes it.
     /// </summary>
     public StateResult Evaluate(double[] chestAmounts) {
-        if (cost.Solve(chestAmounts) is double[] normal && model.WeightedImbalance(normal, chestAmounts, false) <= model.threshold) {
+        if (cost.Solve(chestAmounts) is double[] normal && model.Imbalance(normal, chestAmounts, false) <= model.threshold) {
             statistics.normal++;
 
             return new StateResult(StateClass.Balanced, normal, null);
@@ -64,38 +63,30 @@ internal sealed class StateEvaluator : IDisposable {
             return new StateResult(phase1Solution.status, null, phase1Solution);
         }
 
-        // A small imbalance that is not a deadlock: size the state with the smallest imbalance, with a margin for the solver.
+        // The state is balanced, but the normal LP failed: size it with the cheapest solution with the smallest imbalance, with a margin for the
+        // solver.
         double budget = (Math.Max(phase1Solution.imbalance, 0) * (1 + 1e-6)) + (model.threshold * 1e-9);
         limited ??= new LimitedLp(model, LimitedObjective.RecipeCost, relaxedTolerance: true);
 
-        if (limited.Solve(chestAmounts, budget) is double[] sized && model.WeightedImbalance(sized, chestAmounts, false) <= model.threshold) {
+        if (limited.Solve(chestAmounts, budget) is double[] sized && model.Imbalance(sized, chestAmounts, false) <= model.threshold) {
             statistics.limited++;
 
             return new StateResult(StateClass.Balanced, sized, phase1Solution);
         }
 
-        strictLimited ??= new LimitedLp(model, LimitedObjective.RecipeCost, relaxedTolerance: false);
-
-        if (strictLimited.Solve(chestAmounts, budget) is double[] strict && model.WeightedImbalance(strict, chestAmounts, false) <= model.threshold) {
-            statistics.strictLimited++;
-
-            return new StateResult(StateClass.Balanced, strict, phase1Solution);
-        }
-
-        // The phase-1 solution is balanced within the tolerance (that is how it was classified), but it is not the cheapest one.
+        // The phase-1 solution is balanced within the threshold (that is how it was classified), but it is not the cheapest one.
         statistics.phase1Fallback++;
 
         return new StateResult(StateClass.Balanced, phase1Solution.recipesPerSecond, phase1Solution);
     }
 
     /// <summary>How many evaluations ended in each step, for the log and the tests.</summary>
-    public (int normal, int limited, int strictLimited, int phase1Fallback, int deadlocks, int unknown) statistics;
+    public (int normal, int limited, int phase1Fallback, int deadlocks, int unknown) statistics;
 
     public void Dispose() {
         cost.Dispose();
         phase1.Dispose();
         limited?.Dispose();
-        strictLimited?.Dispose();
     }
 }
 
@@ -187,8 +178,8 @@ internal enum LimitedObjective {
 }
 
 /// <summary>
-/// A linear program in which the rows of the sheet may be unbalanced, with a limit on the total weighted imbalance:
-/// minimise the objective such that each row ℓ of A r + s⁺ - s⁻ is within its bounds, Σ_ℓ w_ℓ (s⁺_ℓ + s⁻_ℓ) ≤ budget and r ≥ 0, with the
+/// A linear program in which the rows of the sheet may be unbalanced, with a limit on the total imbalance:
+/// minimise the objective such that each row ℓ of A r + s⁺ - s⁻ is within its bounds, Σ_ℓ (s⁺_ℓ + s⁻_ℓ) ≤ budget and r ≥ 0, with the
 /// columns' limits. It uses the dual simplex (3 ms instead of 54 ms with the primal one); a failed solve is retried once in a fresh
 /// instance with the primal simplex.
 /// </summary>
@@ -214,7 +205,7 @@ internal sealed class LimitedLp : IDisposable {
         vars = new Variable[model.columnCount];
 
         for (int column = 0; column < vars.Length; column++) {
-            vars[column] = solver.MakeNumVar(0, model.ColumnUpperBound(column, false), model.columnNames[column]);
+            vars[column] = solver.MakeNumVar(0, model.ColumnUpperBound(column, false) * model.solverFactor, model.columnNames[column]);
 
             if (objective == LimitedObjective.RecipeCost) {
                 target.SetCoefficient(vars[column], model.columnCosts[column]);
@@ -232,13 +223,13 @@ internal sealed class LimitedLp : IDisposable {
             }
 
             var (min, max) = RangeModel.Bounds(model.rowKinds[row], model.RowAmount(row, new double[model.chests.Length], false));
-            Constraint constraint = solver.MakeConstraint(min, max, model.rowNames[row]);
+            Constraint constraint = solver.MakeConstraint(min * model.solverFactor, max * model.solverFactor, model.rowNames[row]);
             Variable positive = solver.MakeNumVar(0, double.PositiveInfinity, "s+" + row);
             Variable negative = solver.MakeNumVar(0, double.PositiveInfinity, "s-" + row);
             constraint.SetCoefficient(positive, 1);
             constraint.SetCoefficient(negative, -1);
-            budget.SetCoefficient(positive, model.rowWeights[row]);
-            budget.SetCoefficient(negative, model.rowWeights[row]);
+            budget.SetCoefficient(positive, 1);
+            budget.SetCoefficient(negative, 1);
 
             if (objective == LimitedObjective.ImbalanceCost) {
                 double cost = model.chestOfRow[row] >= 0 ? chestCost : model.rowCosts[row];
@@ -257,7 +248,8 @@ internal sealed class LimitedLp : IDisposable {
     }
 
     /// <summary>
-    /// Solves the state with the given chest amounts and the limit on the weighted imbalance. Returns the solution, within the bounds of the
+    /// Solves the state with the given chest amounts and the limit on the imbalance. The LP is solved in the scale of
+    /// <see cref="RangeModel.solverFactor"/>, like the phase-1 LP. Returns the solution, within the bounds of the
     /// columns, or <see langword="null"/> if the solver did not find the optimum, also after the retry.
     /// </summary>
     public double[]? Solve(double[] chestAmounts, double maximumImbalance) {
@@ -273,10 +265,10 @@ internal sealed class LimitedLp : IDisposable {
     private double[]? SolveOnce(double[] chestAmounts, double maximumImbalance) {
         foreach (var chest in model.chests) {
             var (min, max) = RangeModel.Bounds(model.rowKinds[chest.row], model.RowAmount(chest.row, chestAmounts, false));
-            constraints[chest.row]!.SetBounds(min, max); // null-forgiving: chest rows are never free.
+            constraints[chest.row]!.SetBounds(min * model.solverFactor, max * model.solverFactor); // null-forgiving: chest rows are never free.
         }
 
-        budget.SetBounds(0, maximumImbalance);
+        budget.SetBounds(0, maximumImbalance * model.solverFactor);
 
         if (solver.Solve() != Solver.ResultStatus.OPTIMAL) {
             return null;
@@ -285,7 +277,7 @@ internal sealed class LimitedLp : IDisposable {
         double[] recipesPerSecond = new double[vars.Length];
 
         for (int column = 0; column < vars.Length; column++) {
-            recipesPerSecond[column] = Math.Clamp(vars[column].SolutionValue(), 0, model.ColumnUpperBound(column, false));
+            recipesPerSecond[column] = Math.Clamp(vars[column].SolutionValue() / model.solverFactor, 0, model.ColumnUpperBound(column, false));
         }
 
         return recipesPerSecond;

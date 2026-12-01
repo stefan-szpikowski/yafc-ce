@@ -84,10 +84,10 @@ internal sealed class SizingSearch : IDisposable {
         }
 
         RunJacobianSearch();
-        var (normal, limited, strict, fallback, deadlocks, unknown) = evaluator.statistics;
+        var (normal, limited, fallback, deadlocks, unknown) = evaluator.statistics;
         logger.Information("Sizing: {States} states and their perturbations in {Time} ms; sized by the normal LP {Normal}, by the LP with the "
-            + "imbalance limit {Limited} (strict {Strict}), by the phase-1 LP {Fallback}; deadlocks {Deadlocks}; unknown {Unknown}",
-            visited.Count, time.ElapsedMilliseconds, normal, limited, strict, fallback, deadlocks, unknown);
+            + "imbalance limit {Limited}, by the phase-1 LP {Fallback}; deadlocks {Deadlocks}; unknown {Unknown}",
+            visited.Count, time.ElapsedMilliseconds, normal, limited, fallback, deadlocks, unknown);
 
         return new RangeSizing(model, accumulator, isFinished: true);
     }

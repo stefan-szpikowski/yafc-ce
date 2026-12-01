@@ -751,7 +751,7 @@ match:
     internal void UpdateRangeAnalysis(SolverModel model, ProjectPage page) {
         if (rangeAnalysisEnabled) {
             chestMode.rangeAnalysis ??= new RangeAnalysis();
-            chestMode.rangeAnalysis.Update(RangeModel.Create(model, page.owner.settings, this), this, page);
+            chestMode.rangeAnalysis.Update(RangeModel.Create(model, this), this, page);
         }
         else {
             rangeAnalysis?.Stop();
