@@ -29,7 +29,7 @@ Terms used below:
 | worst case, `^max` | the largest value found over the analysed scenarios |
 | sizing | finding how many machines each row needs, and how much of each good flows; here: the worst cases over the scenarios |
 | imbalance | the amount per second that the factory cannot balance in a scenario: a surplus that nothing consumes or a shortage that nothing supplies |
-| deadlock | a scenario whose imbalance is above the deadlock tolerance (by default 1 item per hour) |
+| deadlock | a scenario whose imbalance is above the rounding errors of the solvers (§4.5) |
 | witness | the deadlocked scenario that the banner shows as the example |
 
 ## 2. The problem
@@ -98,8 +98,8 @@ The worst case of a summary, for example the iron ore that the whole sheet consu
 
 The nominal values are the plan of the base scenario, the same plan as with the mode off. The intended use: the player designs for the nominal values and adds capacity where a worst case is higher, or changes the design (a void, a sink, another recipe) where the worst case comes from a by-product that loses its consumer.
 
-### 4.5 Deadlock tolerance
-Three settings in Preferences say how large an imbalance must be to count as a deadlock: **items** (default 1 per hour), **fluids** (100 units per hour) and **energy** (electricity and heat, 100 MJ per hour). Fluids flow in hundreds of units per second and energy in megawatts, so their defaults are larger: 100 MJ per hour is under 30 kW, less than a single solar panel delivers. The tolerance keeps the player from being stopped by imbalances that do not matter in practice: less than an item per hour can be handled by hand or by a small buffer. On the sample sheet about 9% of the scenarios that the worst-case search visits have such an imbalance (0.006 to 0.9 items per hour), besides its real deadlocks (up to about 31 items per hour). The tolerance is not a performance device.
+### 4.5 No tolerance
+Any imbalance counts as a deadlock, however small; only the rounding errors of the solvers are ignored. A scenario deadlocks when its imbalance is above a billionth ($10^{-9}$) of the sum of the sheet's amounts (the chests at their maximum and the other fixed amounts), and there is no setting for it. The imbalance of a design flaw grows with the amounts, and so do the rounding errors, so the answer is the same at any scale; a tolerance in items per hour would hide a flaw at one scale and report it at another. A player who accepts a small surplus says so in the sheet, as today: a link that allows over-production, or a void recipe. On the sample sheets, at 0.001 to 1000 times their amounts, the rounding errors stayed below $6 \cdot 10^{-11}$ of the amounts and the smallest real imbalance was $3.5 \cdot 10^{-9}$ of them. Small imbalances are real: on the sample sheet they come from the same flaws as its large deadlocks (down to 0.0004 items per hour, in scenarios that use little of the flawed line).
 
 ## 5. What is computed
 
@@ -109,16 +109,16 @@ The mathematics behind this section and the next one is explained in the compani
 
 **Scenarios.** In a scenario each chest is full (its amount is Min) or requesting (exactly Max). A deadlock therefore means "the requesting chests cannot be served at their full rates while the other chests are full". The model does not describe what the factory physically does then (a line halts); it tells the player that the design has such a scenario.
 
-**Imbalance and deadlock.** The imbalance Φ of a scenario is the smallest total amount that the factory cannot balance: an LP may leave links unbalanced and minimises the total (the "phase 1" of the simplex method). Each link counts relative to the tolerance θ of its type:
+**Imbalance and deadlock.** The imbalance Φ of a scenario is the smallest total amount that the factory cannot balance: an LP may leave links unbalanced and minimises the total (the "phase 1" of the simplex method). Each link counts in its own units:
 
-$$\Phi(z)=\min\ \sum_\ell w_\ell\,(s^+_\ell+s^-_\ell)\quad\text{such that}\quad A r - s^+ + s^- = b(z),\ r\ge 0,\ s^\pm\ge 0,\qquad w_\ell=\theta_\text{item}/\theta_\ell ,$$
+$$\Phi(z)=\min\ \sum_\ell (s^+_\ell+s^-_\ell)\quad\text{such that}\quad A r - s^+ + s^- = b(z),\ r\ge 0,\ s^\pm\ge 0 ,$$
 
-where $r$ are the recipe rates, $A$ the link coefficients of the recipes, $b(z)$ the link amounts in scenario $z$, and $s^\pm$ the surplus and shortage of each link (with the senses of one-sided links and the limits of fixed rows). A scenario **deadlocks** when $\Phi > \theta_\text{item}$, that is, when the imbalances, each divided by its tolerance, add up to more than 1. A scenario with a small imbalance ($0 < \Phi \le \theta_\text{item}$) is not a deadlock, and its plan counts for the worst cases like any other.
+where $r$ are the recipe rates, $A$ the link coefficients of the recipes, $b(z)$ the link amounts in scenario $z$, and $s^\pm$ the surplus and shortage of each link (with the senses of one-sided links and the limits of fixed rows). A scenario **deadlocks** when $\Phi > \theta$, with the threshold $\theta = 10^{-9}$ times the sum of the amounts (§4.5).
 
 **Why full and requesting are enough.** Φ is a convex function of the chest amounts (the optimal value of an LP is convex in its right-hand side). Its largest value over all amounts in between (half-full chests, machines at 37%, time-sharing between scenarios) is therefore at a corner, where each chest is full or requesting. Likewise, machine counts that cover the corners also cover every mix of them. For a system without tolerance this is Rohn's theorem on strong solvability: a linear system with interval right-hand sides is solvable for every right-hand side if it is solvable at the corners (Rohn 1981). One caveat: the *cheapest* plan at a point in between can use a recipe that no corner uses. The sizing still suffices, but the sheet for that point would show a row that the analysis reported as 0 (rare: once in 34 random networks of the prototype).
 
 **What is reported.**
-* Deadlock search: "Deadlock found" with a witness, "No deadlock: proven", or "No deadlock found; not proven" with the proven bound "the imbalance of every scenario is at most K × the tolerance".
+* Deadlock search: "Deadlock found" with a witness, "No deadlock: proven", or "No deadlock found; not proven".
 * Worst case of a row: its largest rate (shown as buildings) in YAFC's cheapest plan over the analysed scenarios, with the scenario that produced it; flows likewise. Deadlocked scenarios do not count for the worst cases.
 * Nominal values: the base scenario, solved exactly like the normal solve, so the numbers match the mode off (except fixed rows, which may run below their count).
 
@@ -135,30 +135,30 @@ $$\max_i \Phi_i\ \le\ \max_{\text{scenarios}} \Phi\ \le\ \sum_i \Phi_i .$$
 
 So N + 1 ordinary LPs of the sheet (each chest alone, and all chests full, which is trivially balanced on a homogeneous sheet but needed on the others) usually decide:
 * if a single chest deadlocks ($\Phi_i > \theta$), that scenario is the witness;
-* if the sum is within the tolerance ($\sum_i \Phi_i \le \theta$), no scenario deadlocks: **proven**. This proof does not depend on solver tolerances, because the summed plans are explicit and their imbalance is computed directly.
+* if the sum is within the threshold ($\sum_i \Phi_i \le \theta$), no scenario deadlocks: **proven**. This proof does not depend on solver tolerances, because the summed plans are explicit and their imbalance is computed directly.
 
-On a homogeneous sheet without a tolerance, a deadlock would exist exactly when a single chest deadlocks; combinations matter only because many small imbalances can add up above the tolerance. In practice this test usually decides: on the sample sheet it finds the deadlock, and once the deadlock is fixed, it proves the whole sheet in under half a second. Sheets that are not homogeneous use a variant of the same argument (§10.2), which also checks each real scenario "only chest $i$ requests".
+So on a homogeneous sheet a deadlock exists exactly when a single chest deadlocks; combinations could only matter if imbalances below the threshold added up above it. In practice this test usually decides: on the sample sheet it finds the deadlock, and once the deadlock is fixed, it proves the whole sheet in under half a second. Sheets that are not homogeneous use a variant of the same argument (§10.2), which also checks each real scenario "only chest $i$ requests".
 
-**Otherwise: not proven.** In general, deciding whether any scenario deadlocks is NP-hard: it asks for the worst optimal value of an LP whose right-hand sides lie in intervals (Gabrel, Murat & Remli 2010; Hladík 2018). When the single chests do not decide, the status is "No deadlock found; not proven" with the proven bound, and Stage B still reports every deadlock that it meets. This happens mostly on sheets that are not homogeneous: the homogeneous copy has no fixed rows, so a sheet whose fixed row takes a surplus is not proven. A full proof for such sheets, a mixed-integer program, was tried and is left to a separate proposal (§10.9).
+**Otherwise: not proven.** In general, deciding whether any scenario deadlocks is NP-hard: it asks for the worst optimal value of an LP whose right-hand sides lie in intervals (Gabrel, Murat & Remli 2010; Hladík 2018). When the single chests do not decide, the status is "No deadlock found; not proven", and Stage B still reports every deadlock that it meets. This happens mostly on sheets that are not homogeneous: the homogeneous copy has no fixed rows, so a sheet whose fixed row takes a surplus is not proven. A full proof for such sheets, a mixed-integer program, was tried and is left to a separate proposal (§10.9).
 
 **The witness is simplified** before it is shown: each full chest in turn is switched back to requesting if the scenario still deadlocks, until no full chest can be switched back.
 
 ### 6.2 Worst-case search (Stage B)
 The largest rate of a row in the *cheapest* plan over all scenarios is a problem on two levels (the cheapest plan inside, the worst scenario outside), with no shortcut like the single-chest bound: the cheapest plans of single chests do not add up to the cheapest plan of a scenario. So Stage B is an *anytime* search. It evaluates many scenarios, keeps for every row and flow the largest value with its scenario, and publishes the results while it runs; hence "worst case found".
 
-A scenario is evaluated by YAFC's normal LP; if the imbalance of its solution, computed directly, is within the tolerance, that is the plan (about 1 ms). Otherwise a phase-1 LP measures Φ: a deadlock is reported and does not count for the worst cases, and a small imbalance is sized by the cheapest plan with that imbalance.
+A scenario is evaluated by YAFC's normal LP; if the imbalance of its solution, computed directly, is within the threshold, that is the plan (about 1 ms). Otherwise a phase-1 LP measures Φ: a deadlock is reported and does not count for the worst cases; a balanced scenario that the normal LP failed to solve (a numerical failure) is sized by the cheapest plan with that imbalance.
 
 The order of the scenarios:
 1. the base scenario, then the scenarios that the player viewed, so the first published worst cases already cover the scenario on the screen;
 2. all *simple* scenarios: at most two chests changed from "all requesting" or from "all full" (about 2450 for 49 chests);
 3. a **Jacobian-guided search**: from the scenario that produced a row's largest value, each chest is moved by 1% of its range to see in which direction every row grows; for each row the search jumps to the scenario in which every chest moves the way that increases that row, and it repeats from every scenario that raised a maximum.
 
-On random networks the search found the true maximum for 99% of the rows. On chest subsets of the sample sheet without deadlocks it matched a full enumeration, and its Jacobian phase raised 120 rows above the simple scenarios. Stage B takes about 20 s on the sample sheet without deadlocks (about 8500 scenarios) and 50 s with them.
+On random networks the search found the true maximum for 99% of the rows. On chest subsets of the sample sheet without deadlocks it matched a full enumeration, and its Jacobian phase raised 120 rows above the simple scenarios. Stage B takes about 20 s on the sample sheet without deadlocks (about 8500 scenarios) and 27 s with them.
 
 The worst cases come from different scenarios, so their sum (1990 buildings on the sample sheet without deadlocks) is larger than the plan of the base scenario (1432). "The smallest set of buildings that suffices in every scenario" is a different, robust design problem; its exact methods were tried and are far too slow (§7).
 
 ### 6.3 In the background
-* The analysis of a sheet starts when YAFC solves the sheet: for every sheet with the mode on when a project is opened, then for the edited sheet. Each analysis keeps up to two CPU cores busy, one per stage: Stage A usually for about a second, Stage B for 20–50 s on the sample sheet. It goes on when the player switches to another page, and its results stay with the sheet.
+* The analysis of a sheet starts when YAFC solves the sheet: for every sheet with the mode on when a project is opened, then for the edited sheet. Each analysis keeps up to two CPU cores busy, one per stage: Stage A usually for about a second, Stage B for 20–30 s on the sample sheet. It goes on when the player switches to another page, and its results stay with the sheet.
 * An edit that changes the problem cancels the running analysis, and a new one starts after the next solve. Other changes, such as showing a scenario, leave it running.
 * A deadlock that Stage B meets is reported if Stage A found none.
 * Numerical safety: the status of YAFC's normal LP is never used to classify a scenario (its relaxed tolerance accepts some deadlocked scenarios). A failed LP is retried and otherwise "unknown", never "no deadlock". Every LP has an iteration limit as a guard against a stalled solver (GLOP once stalled for minutes on one LP).
@@ -167,7 +167,8 @@ The worst cases come from different scenarios, so their sum (1990 buildings on t
 
 Decisions:
 * **Fixed building counts are upper limits** in this mode (§5). With the equality the mode would report a deadlock on every sheet with a fixed row that feeds a chest. Edge case not modelled: a nuclear reactor burns fuel whether or not its heat is used.
-* **Tolerances per type, summed.** A scenario deadlocks when the *sum* of its imbalances, each divided by its tolerance, is above 1, not only when a single link exceeds its tolerance, so an imbalance spread over many links is not missed. The weights are relative ($\theta_\text{item}/\theta_\ell$, so item links keep the weight 1); the equivalent form "weights $1/\theta_\ell$, threshold 1" multiplies all rows by 3600, which GLOP handles badly (failed LPs and missed deadlocks in the benchmark).
+* **No tolerance, a threshold relative to the amounts** (§4.5). An earlier version had tolerances per type in Preferences (1 item, 100 fluid units, 100 MJ per hour), summed with weights. They were removed: the imbalances below them were not rounding errors but the same flaws, scaled with the requested amounts; the weight of fluids made a surplus look smaller when the sheet could turn it into a fluid; and a fixed threshold fails at large scales (at 1000 times the amounts of a sample sheet, a threshold of $10^{-6}$ items per hour reported rounding errors as deadlocks, and the search took 320 s instead of 22 s).
+* **Scaled LPs.** The LPs of the analysis solve for rates scaled so that the amounts add up to 100 per second. GLOP's tolerances are absolute: with tiny amounts it reported a real imbalance as 0.
 * **Classification by the phase-1 LP**, not by the normal LP's status (relaxed tolerance) and not by a single penalty LP (min cost + large penalty × imbalance). The penalty LP was faster but reported 1–2 false deadlocks near the tolerance.
 * **The scenario view only on request**, never automatic (§4.3).
 
@@ -189,36 +190,36 @@ The PRs can stop at any point: PR 2 alone is useful (deadlock search, without wo
 | PR | Content |
 |---|---|
 | 1 | `ProductionTable.Solve` split into building a `SolverModel`, solving it and applying the solution; no behaviour change |
-| 2 | the mode, minimums, tolerances, Stage A, the banner, the scenario view |
+| 2 | the mode, minimums, Stage A, the banner, the scenario view |
 | 3 | Stage B, worst cases in the sheet, the cheapest deadlock description, scroll anchoring |
 
-Changes outside the new folder: `ProductionTable` (the mode, the shown scenario, the chest rows of the LP), `ProductionTableContent` (`amountMin`; the amounts of a row at any rate), `Project` (three tolerances), `SolverModel` (PR 1), `ProductionTableView` (banner, chests, `^max`, scroll anchoring), `PreferencesScreen`, `ProductionLinkSummaryScreen`, `DropDownPanel` (a fix: a text edit is kept when its menu closes) and the English locale. PR 1 is useful on its own: the LP of a sheet becomes plain data that other analyses can reuse, and the solve gets its first unit tests.
+Changes outside the new folder: `ProductionTable` (the mode, the shown scenario, the chest rows of the LP), `ProductionTableContent` (`amountMin`; the amounts of a row at any rate), `SolverModel` (PR 1), `ProductionTableView` (banner, chests, `^max`, scroll anchoring), `ProductionLinkSummaryScreen`, `DropDownPanel` (a fix: a text edit is kept when its menu closes) and the English locale. PR 1 is useful on its own: the LP of a sheet becomes plain data that other analyses can reuse, and the solve gets its first unit tests.
 
 ## 9. Questions for maintainers
 1. Is a per-sheet toggle right, or should the mode be a page type?
 2. PR 1 is a standalone refactor. Is it welcome as the first PR?
 3. Any objection to the new saved properties (§10.6)?
 4. Is the scenario view acceptable: a sheet solved for a scenario that is not saved and not in the undo history, switched by the banner's buttons?
-5. Is "No deadlock found; not proven, the imbalance is at most K × the tolerance" acceptable for sheets that the single-chest bound does not decide, until a full proof (§10.9) is proposed?
+5. Is "No deadlock found; not proven" acceptable for the sheets that the single chests do not decide (mostly sheets with fixed rows), until a full proof (§10.9) is proposed?
 6. Is a fixed building count as an upper limit in this mode acceptable, while the normal mode keeps the equality?
 
 ## 10. Details
 
 ### 10.1 User interface
-* **Statuses** (banner and the tooltip of the magnifier): "Analysing…"; "Analysing: each chest alone…" (the N + 1 LPs); "Deadlock found"; "No deadlock: proven"; "No deadlock found; not proven" (tooltip: checking each chest alone does not prove that no combination deadlocks, and "In every combination of chests the imbalance is at most K times the deadlock tolerance", without K if no bound is known); "Analysis failed: ⟨message⟩". The banner appends the sizing progress: "Worst cases: N scenarios analysed, still searching…" / "Worst cases: N scenarios analysed."
+* **Statuses** (banner and the tooltip of the magnifier): "Analysing…"; "Analysing: each chest alone…" (the N + 1 LPs); "Deadlock found"; "No deadlock: proven"; "No deadlock found; not proven" (tooltip: "No deadlock found, but checking each chest alone does not prove that no combination of full chests deadlocks."); "Analysis failed: ⟨message⟩". The banner appends the sizing progress: "Worst cases: N scenarios analysed, still searching…" / "Worst cases: N scenarios analysed."
 * **Magnifier color:** faint when off, neutral while running or not proven, green when proven, red for a deadlock or a failure.
 * **Banner texts.** Base scenario: "With all chests requesting, the factory cannot be balanced." (red, the base scenario itself deadlocks) or "The base scenario is balanced, but another scenario deadlocks. With some chests full, the factory cannot be balanced." (orange, *Show the failing scenario*). In a scenario: "This scenario deadlocks, so worst cases skip it." (red; its tooltip adds that the sheet leaves the links of the banner unbalanced to show a plan, so the numbers of this scenario may be above the worst cases); "This scenario is balanced now, but another scenario deadlocks." (orange, *Show the failing scenario*); "This scenario is balanced now. No other deadlock was found." (green). Each scenario view has *Back to base scenario*. The tooltip of the text lists "Full chests: …" and each unbalanced link, "⟨good⟩: a surplus of X that nothing can consume" or "⟨good⟩: a shortage of X that nothing can supply".
 * **Describing a deadlock.** Among the descriptions of the witness with the smallest imbalance, the banner names the cheapest goods by YAFC's cost analysis. (The existing infeasibility diagnostics also weigh the goods by their cost, but the other way round: they divide the imbalance by the cost, so they prefer to name expensive goods.) A requesting chest is named only if nothing else can carry the imbalance, because "a chest does not get its amount" describes every deadlock. If the sheet can turn the surplus into another good, the banner may name that good; this is correct (the factory runs if that much of it is voided), and a help icon explains it.
 * **Chest menu.** *Show with this chest full* / *Show with this chest requesting* starts from the shown scenario, or from the base scenario; without full chests the sheet returns to the base scenario. *Show alone* is offered when at least one other chest can be full. Chests with Min = Max have neither (they do not change between scenarios). The amount box accepts `a..b`, `a-b` and `a–b`.
 * **Chests in a scenario view:** a full chest is grey and its tooltip says "The chest is full in the scenario shown: Min instead of Max"; a chest whose link is unbalanced is red.
-* **Solve of a deadlocked scenario.** The normal solve allows the imbalances of the banner, each larger by a margin: 1/1000 of the tolerance or 1e-5 of the link's production plus consumption, whichever is larger. With exactly the smallest imbalance, the solve has only solutions on the edge of its bounds, and its rounding errors can leave it without any; then YAFC's infeasibility diagnostics ignore the recipe costs. The marked links show the imbalance of the banner.
+* **Solve of a deadlocked scenario.** The normal solve allows the imbalances of the banner, each larger by a margin: the threshold or 1e-5 of the link's production plus consumption, whichever is larger. With exactly the smallest imbalance, the solve has only solutions on the edge of its bounds, and its rounding errors can leave it without any; then YAFC's infeasibility diagnostics ignore the recipe costs. The marked links show the imbalance of the banner.
 * **History:** the viewed scenarios (at most 10, the latest first) are kept in memory; after an edit of a chest, the shown and the viewed scenarios keep their full chests with the new amounts; a chest that was removed or became a fixed target (Min = Max) is no longer full, and a scenario without full chests is the base scenario.
 * **`^max` details.** The worst case is a second line under the number, written `^` because the default font has no arrows: light grey when it equals the number above it, dark grey when it is larger, with "…" while the search runs. In the base scenario it is at least the shown amount (the base scenario is one of the analysed scenarios). Deadlocked scenarios have no plan to size, so the worst cases leave them out; while a deadlock is reported, the tooltip says so. When clicked, it stays at its place on the screen while the sheet switches to the scenario. Its tooltip gives the number of analysed scenarios, says that a rare scenario might need more and, for a total, that it is the largest total in one scenario. The accumulators of solar panels and lightning attractors (the only quantity that is not linear in the recipe rates) get the count at the row's worst-case building count. The link summary shows the worst case of the link.
 * **Electricity and fuel** are ordinary goods in YAFC, made by ordinary generator rows, so they get worst cases like any other good; a linked electricity is an ordinary intermediate good. Generators follow the demand like any other recipe, so electricity takes part in a deadlock only through other goods: a fuel that is a by-product and must be burnt, or a fuel that comes only from a line whose chest is full.
 * **Built building count.** YAFC lets the player enter how many buildings of a row are built, and warns when the plan needs more ("This recipe requires more buildings than are currently built."). In this mode the warning compares the built count with the worst case.
 * **Goods with a flow of 0.** YAFC's flow calculation drops goods of a nested table whose users outside the table are idle; in this mode goods with a flow of exactly 0 are kept, so they do not disappear exactly when they matter. Summaries and collapsed tables list goods whose shown amount is 0 when some scenario uses them.
 * **Scroll anchoring.** Showing a scenario adds or removes the banner, and the analysis changes the heights of rows. The view keeps the clicked worst case, otherwise the first visible row, at the same place on the screen after each new layout, like web browsers do; at the top of the sheet nothing moves. This applies to every production sheet.
-* **Tolerances** are stored per second and edited per hour in Preferences. Each is at least 1/1000 of its default (0.001 items, 0.1 fluid units, 0.1 MJ per hour), also in a loaded file: below that the rounding errors of the solvers come close. On the sample sheets the analysis missed a deadlock at 1e-8 items per hour and reported rounding noise as deadlocks at 1e-10. Other special goods use the item tolerance.
+* **Reported imbalances.** The banner lists the links whose imbalance is above the threshold (the others carry rounding errors), or the largest one if the imbalance is spread over links that are each below it. The description of a deadlock may move at most half the threshold to cheaper goods.
 
 ### 10.2 Formulation
 * Rows: `Match` (=), `AllowOverProduction` (≥), `AllowOverConsumption` (≤); links without both a producer and a consumer are free and dropped. Chest rows are always present, also with the amount 0: the normal solve drops a link without consumers when its amount is 0, which would let a stopped line keep producing into nowhere and hide exactly these deadlocks. The scenario view keeps them too. Fixed rows: $0 \le r_m \le f_m$ in this mode. A scenario $z \in \{0,1\}^N$ gives the chest amounts $y_i = \text{Min}_i + z_i\Delta_i$, $\Delta_i = \text{Max}_i - \text{Min}_i$.
@@ -228,11 +229,11 @@ Changes outside the new folder: `ProductionTable` (the mode, the shown scenario,
 1. The viewed scenarios are re-checked with the phase-1 LP; the first one that still deadlocks is reported as it is, without simplification.
 2. The base scenario, then "all chests full" ($r_0$, $\rho_0$); a deadlock there is the witness.
 3. Each chest alone in the homogeneous copy ($r_i$, $\rho_i$). On a homogeneous sheet these are the real scenarios "only chest $i$ requests"; otherwise those N scenarios are solved too. A single-chest deadlock is the witness.
-4. Proof: $\rho_0 + \sum_i \rho_i \le \theta_\text{item}$. Otherwise the result is not proven, with the bound $K\theta = \rho_0 + \sum_i \rho_i$ (infinite if an LP failed).
+4. Proof: $\rho_0 + \sum_i \rho_i \le \theta$. Otherwise the result is not proven.
 5. Witness simplification: in a fixed order, each full chest is switched to requesting if the scenario still deadlocks (one phase-1 LP per full chest, about 0.3 s for 49 chests). Φ is not monotonic in the set of full chests, so a chest kept full early in a pass might be switchable after later changes; the passes repeat until nothing changes (the later passes only check the chests that are still full). Then no single full chest of the witness can be switched back, although a smaller witness may exist. The deadlocks of Stage B are simplified the same way.
 
 ### 10.4 Stage B, step by step
-* **Evaluator** of a scenario: (1) the normal LP, built exactly like the normal solve; its solution is used if its weighted imbalance, computed directly, is within the tolerance; (2) otherwise the phase-1 LP with strict tolerances: Φ > θ is a deadlock; (3) otherwise the cheapest plan with a weighted imbalance of at most Φ.
+* **Evaluator** of a scenario: (1) the normal LP, built exactly like the normal solve; its solution is used if its imbalance, computed directly, is within the threshold; (2) otherwise the phase-1 LP with strict tolerances: Φ > θ is a deadlock; (3) otherwise the normal LP failed only numerically (not seen on the sample sheets at their own scale): the cheapest plan with an imbalance of at most Φ, or the phase-1 plan if that LP fails too.
 * The base scenario is solved first and cold, like the normal solve, so degenerate optima cannot make the nominal numbers differ from the mode off.
 * The first worst cases are published after the base and the viewed scenarios, then at most once per second. The search stops after 20 000 solves of the normal LP.
 * Jacobian search: the derivatives at a scenario are finite differences, one perturbed solve per chest (a requesting chest moved down, a full chest up, by 1% of its range), evaluated by the same evaluator as the scenarios, so a perturbed scenario with a small imbalance does not stall the search. For each row, a chest becomes requesting if its derivative is positive and full if it is negative.
@@ -246,25 +247,25 @@ Changes outside the new folder: `ProductionTable` (the mode, the shown scenario,
 
 ### 10.6 Data
 * The code calls the feature by the name of its method, *range analysis* (`rangeAnalysisEnabled`, `RangeAnalysis`, locale keys `range-analysis-*`); only the UI says "Output chest mode".
-* Saved: `ProductionTable.rangeAnalysisEnabled` (bool, root table, default false), `ProductionLink.amountMin` (`float?`, null = 0; ignored with the mode off, kept in the file), and in `ProjectSettings` `deadlockToleranceItems`, `deadlockToleranceFluids` and `deadlockToleranceEnergy`. Changing a tolerance restarts the analysis. Files without these properties load as before; older versions of YAFC skip the new properties when they load a file (with a log entry) and drop them when they save it.
+* Saved: `ProductionTable.rangeAnalysisEnabled` (bool, root table, default false), `ProductionLink.amountMin` (`float?`, null = 0; ignored with the mode off, kept in the file). Files without these properties load as before; older versions of YAFC skip the new properties when they load a file (with a log entry) and drop them when they save it.
 * Not saved and not in the undo history: the shown scenario, the history of viewed scenarios.
 
 ### 10.7 Tests
-Unit tests with synthetic Lua data and hand-built models compare Stage A and Stage B with brute force over all scenarios on random sheets, homogeneous and general (Min > 0, constant links, fixed rows). Hand-built sheets cover typical deadlocks, the tolerance, the witness, the scenario view, cancellation and saving. The descriptions of the PRs list the tests.
+Unit tests with synthetic Lua data and hand-built models compare Stage A and Stage B with brute force over all scenarios on random sheets, homogeneous and general (Min > 0, constant links, fixed rows). Hand-built sheets cover typical deadlocks, the threshold at scales from $10^{-12}$ to $10^{9}$, the witness, the scenario view, cancellation and saving. The descriptions of the PRs list the tests.
 
 ### 10.8 Measurements
 Sample sheet: Pyanodons, 322 recipe rows, 325 links (one is free and dropped, §10.2; the other 324 rows: 320 `=`, 4 `≥`; 233 item, 90 fluid and 1 energy row), 49 chests (all items, Max 0.001–2/s), no fixed rows, coefficients 0.003–4000. C#, OR-Tools 9.15.6755, Linux, one core. A variant without deadlocks allows a surplus of construction robots.
 
 | Measurement | Result |
 |---|---|
-| Stage A, N + 1 LPs (benchmark) | ≈ 0.4 s; proves the variant without deadlocks, finds a single-chest witness on the original (only one chest requests; 1.01 items/h, just above the tolerance) |
+| Stage A, N + 1 LPs (benchmark) | ≈ 0.4 s; proves the variant without deadlocks, finds a single-chest witness on the original (only one chest requests; 1.01 items/h) |
 | Deadlocks of the original | up to about 31 items per hour (a surplus of construction robots) |
 | Stage A (implementation, from the edit, in parallel with Stage B) | the original: a deadlock after 1.7 s, witness with 3 full chests (a surplus of 2.3 construction robots per hour); the variant without deadlocks: proven after 0.7 s |
 | Witness simplification (benchmark) | 48 full chests → 5, 0.3 s |
 | Normal LP / phase-1 LP / LP with imbalance limit | 1.2 / 7 / 3 ms |
 | Normal LP status with YAFC's tolerance | accepted 2 deadlocked scenarios; `ABNORMAL` for some balanced ones |
-| Scenarios with $0 < \Phi \le \theta$ | about 9% of the visited scenarios |
-| Stage B (implementation) | 49–51 s with deadlocks (8688 scenarios), 22 s without (8540); in the benchmark 46–84 s with deadlocks, depending on the tolerances |
+| Threshold (sample sheets at 0.001–1000 times their amounts) | rounding errors below $6 \cdot 10^{-11}$ of the amounts, the smallest real imbalance $3.5 \cdot 10^{-9}$ of them; same results at every scale |
+| Stage B (implementation) | 27 s with deadlocks (6114 scenarios), 22 s without (8540) |
 | Stage B vs brute force on chest subsets | without deadlocks 100% of the maxima, with deadlocks 241/260 |
 | Rows above their nominal value | 132 of 322 on the original (a void recipe: 0 → 52 buildings) |
 | Sum of the worst cases, variant without deadlocks | 1990 buildings vs 1432 nominal |
