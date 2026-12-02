@@ -58,7 +58,7 @@ Non-goals:
 ## 4. What the player sees
 
 ### 4.1 Switching the mode on
-A small magnifier button in the left corner of the column headers (left of "Recipe") switches the mode for the sheet. It is off by default, saved with the sheet and undoable. Its color shows the result (green: no deadlock, proven; red: deadlock found), and its tooltip explains the mode and gives the status.
+A small magnifier button in the left corner of the column headers (left of "Recipe") switches the mode for the sheet. It is off whenever a project is loaded: the mode is switched on demand, so it is not saved and not in the undo history. Its color shows the result (green: no deadlock, proven; red: deadlock found), and its tooltip explains the mode and gives the status.
 
 Switching on keeps all amounts: each desired product becomes a chest with Min 0 and Max = its amount, shown as the range `min–max`. Its menu gets a **Minimum** field, the amount when the chest is full (Min = Max is a fixed target that never stops), and the amount box also accepts a range such as `0.5..2` (0 ≤ Min ≤ Max is enforced). Switching off restores today's view exactly; the minimums stay in the file for the next time.
 
@@ -198,7 +198,7 @@ Changes outside the new folder: `ProductionTable` (the mode, the shown scenario,
 ## 9. Questions for maintainers
 1. Is a per-sheet toggle right, or should the mode be a page type?
 2. PR 1 is a standalone refactor. Is it welcome as the first PR?
-3. Any objection to the new saved properties (§10.6)?
+3. Any objection to the new saved property (§10.6)?
 4. Is the scenario view acceptable: a sheet solved for a scenario that is not saved and not in the undo history, switched by the banner's buttons?
 5. Is "No deadlock found; not proven" acceptable for the sheets that the single chests do not decide (mostly sheets with fixed rows), until a full proof (§10.9) is proposed?
 6. Is a fixed building count as an upper limit in this mode acceptable, while the normal mode keeps the equality?
@@ -247,8 +247,8 @@ Changes outside the new folder: `ProductionTable` (the mode, the shown scenario,
 
 ### 10.6 Data
 * The code calls the feature by the name of its method, *range analysis* (`rangeAnalysisEnabled`, `RangeAnalysis`, locale keys `range-analysis-*`); only the UI says "Output chest mode".
-* Saved: `ProductionTable.rangeAnalysisEnabled` (bool, root table, default false), `ProductionLink.amountMin` (`float?`, null = 0; ignored with the mode off, kept in the file). Files without these properties load as before; older versions of YAFC skip the new properties when they load a file (with a log entry) and drop them when they save it.
-* Not saved and not in the undo history: the shown scenario, the history of viewed scenarios.
+* Saved: `ProductionLink.amountMin` (`float?`, null = 0; ignored with the mode off, kept in the file). Files without it load as before; older versions of YAFC skip it when they load a file (with a log entry) and drop it when they save it.
+* Not saved and not in the undo history: the mode (`ProductionTable.rangeAnalysisEnabled`, off after loading), the shown scenario, the history of viewed scenarios.
 
 ### 10.7 Tests
 Unit tests with synthetic Lua data and hand-built models compare Stage A and Stage B with brute force over all scenarios on random sheets, homogeneous and general (Min > 0, constant links, fixed rows). Hand-built sheets cover typical deadlocks, the threshold at scales from $10^{-12}$ to $10^{9}$, the witness, the scenario view, cancellation and saving. The descriptions of the PRs list the tests.

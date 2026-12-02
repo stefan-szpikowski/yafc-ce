@@ -1923,7 +1923,7 @@ goodsHaveNoProduction:;
             gui.ShowTooltip(rect, tooltip, 25f);
         }
         else if (evt == ButtonEvent.Click) {
-            model.RecordUndo().rangeAnalysisEnabled = !enabled;
+            model.rangeAnalysisEnabled = !enabled;
         }
     }
 

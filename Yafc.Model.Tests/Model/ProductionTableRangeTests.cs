@@ -337,7 +337,7 @@ public class ProductionTableRangeTests {
     }
 
     [Fact]
-    public void RangeSettings_AreSavedAndLoaded() {
+    public void ChestMinimum_IsSavedButNotTheMode() {
         Sheet sheet = CreateSheet();
         sheet.b.amountMin = 0.25f;
 
@@ -348,9 +348,21 @@ public class ProductionTableRangeTests {
 
         Assert.Equal(ErrorSeverity.None, collector.severity);
         ProductionTable table = (ProductionTable)loaded.pages.Single().content;
-        Assert.True(table.rangeAnalysisEnabled);
+        Assert.False(table.rangeAnalysisEnabled);
         Assert.Equal(0.25f, table.links.Single(l => l.goods == sheet.b.goods).amountMin);
         Assert.Null(table.links.Single(l => l.goods == sheet.a.goods).amountMin);
+    }
+
+    [Fact]
+    public async Task SwitchingTheMode_SolvesAgainWithoutAnEdit() {
+        Sheet sheet = CreateSheet();
+        _ = await sheet.page.ExternalSolve();
+        uint version = sheet.project.projectVersion;
+
+        sheet.table.rangeAnalysisEnabled = false;
+
+        Assert.True(sheet.page.IsSolutionStale());
+        Assert.Equal(version, sheet.project.projectVersion);
     }
 
     [Theory]

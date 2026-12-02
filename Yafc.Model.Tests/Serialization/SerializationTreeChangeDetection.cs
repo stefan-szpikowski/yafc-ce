@@ -42,7 +42,6 @@ public class SerializationTreeChangeDetection {
             [nameof(ProductionTable.recipes)] = typeof(List<RecipeRow>),
             [nameof(ProductionTable.modules)] = typeof(ModuleFillerParameters),
             [nameof(ProductionTable.selectedSurface)] = typeof(SelectedSurface),
-            [nameof(ProductionTable.rangeAnalysisEnabled)] = typeof(bool),
         },
         [typeof(RecipeRowCustomModule)] = new() {
             [nameof(RecipeRowCustomModule.module)] = typeof(IObjectWithQuality<Module>),

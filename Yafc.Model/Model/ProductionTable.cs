@@ -55,9 +55,19 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
     /// Gets or sets whether the range analysis mode is on for this sheet. Only the value of the root table is used. In this mode each desired
     /// product of the root table is an output chest that may be full (its amount is <see cref="ProductionLink.rangeMin"/>) or requesting (its
     /// <see cref="ProductionLink.amount"/>), rows with fixed buildings may run below their fixed count, and <see cref="rangeAnalysis"/> looks for
-    /// combinations of full chests that the sheet cannot balance.
+    /// combinations of full chests that the sheet cannot balance. The mode is switched on demand: it is not saved and not recorded in the undo
+    /// history.
     /// </summary>
-    public bool rangeAnalysisEnabled { get; set; }
+    [SkipSerialization]
+    public bool rangeAnalysisEnabled {
+        get;
+        set {
+            if (field != value) {
+                field = value;
+                (owner as ProjectPage)?.SetToRecalculate();
+            }
+        }
+    }
 
     /// <summary>
     /// Gets the range analysis of this sheet, or <see langword="null"/> if it has not run since the sheet was loaded. Only the root table has one.
