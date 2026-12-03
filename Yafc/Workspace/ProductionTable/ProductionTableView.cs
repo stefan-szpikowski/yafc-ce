@@ -1860,9 +1860,8 @@ goodsHaveNoProduction:;
                 shown == null ? SchemeColor.BackgroundText : SchemeColor.ErrorText, updating, UnbalancedHelp(described), [.. rows]);
         }
         else if (target != null) {
-            string text = OtherScenarioText(target);
-
-            text = (shown != null ? LSs.RangeAnalysisScenarioBalancedNow : LSs.RangeAnalysisNominalBalanced) + " " + text;
+            string clause = OtherScenarioClause(target);
+            string text = (shown != null ? LSs.RangeAnalysisScenarioBalancedNow : LSs.RangeAnalysisNominalBalanced).L(clause);
 
             BuildRangeAnalysisBanner(gui, shown == null ? SchemeColor.TagColorOrange : SchemeColor.BannerOrangeStrong,
                 shown == null ? SchemeColor.BackgroundText : SchemeColor.PureForeground, updating, LSs.RangeAnalysisConversionHint,
@@ -1907,6 +1906,15 @@ goodsHaveNoProduction:;
         }
 
         return inScenario ? LSs.RangeAnalysisUnbalancedThis : LSs.RangeAnalysisUnbalancedAllRequesting;
+    }
+
+    /// <summary>Returns <see cref="OtherScenarioText"/> as a clause for "…, but __1__.".</summary>
+    private static string OtherScenarioClause(ChestScenario scenario) {
+        bool baseScenario = scenario.fullChests.Count == 0;
+
+        return scenario.stall ? baseScenario ? LSs.RangeAnalysisClauseStallBase : LSs.RangeAnalysisClauseStallFullChests
+            : !double.IsNaN(scenario.share) ? baseScenario ? LSs.RangeAnalysisClauseSlowdownBase : LSs.RangeAnalysisClauseSlowdownFullChests
+            : baseScenario ? LSs.RangeAnalysisClauseUnbalancedBase : LSs.RangeAnalysisClauseUnbalancedFullChests;
     }
 
     /// <summary>Returns the short description of an unbalanced scenario that the sheet does not show (it has no share).</summary>
