@@ -1827,19 +1827,18 @@ goodsHaveNoProduction:;
                     UnbalancedText(shown) + "\n" + UnbalancedDetails(shown), LSs.RangeAnalysisConversionHint, backToBase);
             }
             else if (witness != null) {
-                BuildRangeAnalysisBanner(gui, SchemeColor.Warning, SchemeColor.WarningText, updating,
+                BuildRangeAnalysisBanner(gui, SchemeColor.BannerOrangeStrong, SchemeColor.PureForeground, updating,
                     LSs.RangeAnalysisScenarioBalancedOtherUnbalanced + " " + UnbalancedText(witness), UnbalancedDetails(witness), LSs.RangeAnalysisConversionHint,
                     (LSs.RangeAnalysisShowScenario, () => model.ShowScenario(witness)), backToBase);
             }
             else {
-                // Not GreenText: it is black also in the dark mode, where the green is dark.
-                BuildRangeAnalysisBanner(gui, SchemeColor.Green, SchemeColor.BackgroundText, updating, LSs.RangeAnalysisScenarioBalanced,
+                BuildRangeAnalysisBanner(gui, SchemeColor.BannerGreenStrong, SchemeColor.PureForeground, updating, LSs.RangeAnalysisScenarioBalanced,
                     ChestsDetails(shown), null, backToBase);
             }
         }
         else if (witness?.fullChests.Count == 0) {
             // The base scenario itself is unbalanced.
-            BuildRangeAnalysisBanner(gui, SchemeColor.TagColorRed, SchemeColor.BackgroundText, updating, UnbalancedText(witness), UnbalancedDetails(witness),
+            BuildRangeAnalysisBanner(gui, SchemeColor.BannerRed, SchemeColor.BackgroundText, updating, UnbalancedText(witness), UnbalancedDetails(witness),
                 LSs.RangeAnalysisConversionHint);
         }
         else if (witness != null) {
@@ -1852,9 +1851,9 @@ goodsHaveNoProduction:;
             // blend with the tabs above it.
             var (status, hint, color) = DescribeRangeAnalysis(model.rangeAnalysis?.result);
             var (background, text) = color switch {
-                SchemeColor.Green => (SchemeColor.TagColorGreen, SchemeColor.BackgroundText),
-                SchemeColor.Error => (SchemeColor.TagColorRed, SchemeColor.BackgroundText),
-                _ => (SchemeColor.TagColorYellow, SchemeColor.BackgroundText),
+                SchemeColor.Green => (SchemeColor.BannerGreen, SchemeColor.BackgroundText),
+                SchemeColor.Error => (SchemeColor.BannerRed, SchemeColor.BackgroundText),
+                _ => (SchemeColor.BannerYellow, SchemeColor.BackgroundText),
             };
             BuildRangeAnalysisBanner(gui, background, text, false, status, hint, null);
         }

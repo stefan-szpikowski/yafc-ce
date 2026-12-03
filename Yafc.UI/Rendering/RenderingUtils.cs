@@ -164,12 +164,19 @@ public static class RenderingUtils {
         Set(SchemeColor.TagColorBlueIconAlt, ColorFromHex(0x1976d2));      // Darker blue for icons
 
         // Orange tag
-        Set(SchemeColor.TagColorOrange, ColorFromHex(0xffe6c4));
+        Set(SchemeColor.TagColorOrange, ColorFromHex(0xffd8a0));
         Set(SchemeColor.TagColorOrangeAlt, ColorFromHex(0xffecd2));
         Set(SchemeColor.TagColorOrangeText, ColorFromHex(0xa8793f));
         Set(SchemeColor.TagColorOrangeTextFaint, ColorFromHex(0x0));
         Set(SchemeColor.TagColorOrangeIcon, ColorFromHex(0xff9800));       // Bright orange for icons
         Set(SchemeColor.TagColorOrangeIconAlt, ColorFromHex(0xf57c00));    // Darker orange for icons
+
+        // Banners (text: BackgroundText on the light ones, PureForeground on the strong ones)
+        Set(SchemeColor.BannerRed, ColorFromHex(0xffcccc));
+        Set(SchemeColor.BannerGreen, ColorFromHex(0xbfe8bf));
+        Set(SchemeColor.BannerGreenStrong, ColorFromHex(0x6abf69));
+        Set(SchemeColor.BannerOrangeStrong, ColorFromHex(0xff9800));
+        Set(SchemeColor.BannerYellow, ColorFromHex(0xfff0a0));
 
         return colors;
     }
@@ -296,12 +303,19 @@ public static class RenderingUtils {
         Set(SchemeColor.TagColorBlueIconAlt, ColorFromHex(0x2196f3));      // Lighter blue for dark mode icons
 
         // Orange tag
-        Set(SchemeColor.TagColorOrange, ColorFromHex(0x291b0b));
+        Set(SchemeColor.TagColorOrange, ColorFromHex(0x5e3c12));
         Set(SchemeColor.TagColorOrangeAlt, ColorFromHex(0x1a1207));
         Set(SchemeColor.TagColorOrangeText, MutedGrey);
         Set(SchemeColor.TagColorOrangeTextFaint, ColorFromHex(0x0));
         Set(SchemeColor.TagColorOrangeIcon, ColorFromHex(0xffa726));       // Bright orange for dark mode icons
         Set(SchemeColor.TagColorOrangeIconAlt, ColorFromHex(0xff9800));    // Lighter orange for dark mode icons
+
+        // Banners (text: BackgroundText on the light ones, PureForeground on the strong ones)
+        Set(SchemeColor.BannerRed, ColorFromHex(0x5e2020));
+        Set(SchemeColor.BannerGreen, ColorFromHex(0x2a5232));
+        Set(SchemeColor.BannerGreenStrong, ColorFromHex(0x2e7d32));
+        Set(SchemeColor.BannerOrangeStrong, ColorFromHex(0xa85a00));
+        Set(SchemeColor.BannerYellow, ColorFromHex(0x544a16));
 
         return colors;
     }
