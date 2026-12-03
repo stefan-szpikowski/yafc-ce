@@ -47,6 +47,11 @@ public sealed class RangeAnalysisResult {
     public bool isRunning => status is RangeAnalysisStatus.Waiting or RangeAnalysisStatus.Analysing;
     /// <summary>For <see cref="RangeAnalysisStatus.UnbalancedFound"/>: the unbalanced state, with its full chests and its unbalanced links.</summary>
     public ChestScenario? witness { get; init; }
+    /// <summary>
+    /// The scenario that the sheet showed when the analysis started, <see cref="ChestScenario.analysed"/>, or <see langword="null"/> for the base
+    /// scenario or a failed analysis.
+    /// </summary>
+    public ChestScenario? shown { get; init; }
     /// <summary>For <see cref="RangeAnalysisStatus.Failed"/>: the error message.</summary>
     public string? error { get; init; }
 }
@@ -64,18 +69,26 @@ public sealed class ChestScenario {
     /// <param name="imbalances">For an unbalanced scenario: the links that the sheet cannot balance in this state.</param>
     /// <param name="solveImbalances">The imbalances that the normal solve of this scenario allows (see <see cref="solveImbalances"/>), or
     /// <see langword="null"/> for exactly the <paramref name="imbalances"/>.</param>
+    /// <param name="analysed">See <see cref="analysed"/>.</param>
     internal ChestScenario(IEnumerable<ProductionLink> fullChests, IEnumerable<(ProductionLink link, float min, float max)> chests,
-        IReadOnlyList<RangeImbalance> imbalances, IReadOnlyList<RangeImbalance>? solveImbalances = null) {
+        IReadOnlyList<RangeImbalance> imbalances, IReadOnlyList<RangeImbalance>? solveImbalances = null, bool analysed = false) {
 
         this.chests = [.. chests];
         full = [.. fullChests];
         this.fullChests = [.. this.chests.Select(c => c.link).Where(full.Contains)];
         this.imbalances = imbalances;
         this.solveImbalances = solveImbalances ?? imbalances;
+        this.analysed = analysed;
     }
 
     /// <summary>The desired products whose chests are full, in the order of the sheet.</summary>
     public IReadOnlyList<ProductionLink> fullChests { get; }
+
+    /// <summary>
+    /// <see langword="true"/> if the range analysis evaluated this scenario with these amounts: it is unbalanced exactly when it has
+    /// <see cref="imbalances"/>. A scenario that the player picks, or that an edit changed, is not analysed yet.
+    /// </summary>
+    public bool analysed { get; }
 
     /// <summary>
     /// For an unbalanced scenario: the links that the sheet cannot balance in this state, the largest imbalance first. The normal solve may accept such a
@@ -106,10 +119,6 @@ public sealed class ChestScenario {
     /// </summary>
     internal bool[] StateFor(RangeModel model) => [.. model.chests.Select(c => c.link == null || !full.Contains(c.link))];
 
-    /// <summary>
-    /// Returns this scenario without unbalanced links: the analysis found that the player balanced it.
-    /// </summary>
-    internal ChestScenario Balanced() => imbalances.Count == 0 ? this : new ChestScenario(fullChests, chests, []);
 }
 
 /// <summary>
@@ -143,15 +152,25 @@ public sealed class RangeAnalysis {
     /// <summary>The running analysis, for tests.</summary>
     internal Task task { get; private set; } = Task.CompletedTask;
 
+    /// <summary>The latest evaluation of a scenario that the player picked (<see cref="EvaluateShown"/>), for tests.</summary>
+    internal Task shownTask { get; private set; } = Task.CompletedTask;
+
+    /// <summary>The scenario of <see cref="shownTask"/>, so that each scenario is evaluated once.</summary>
+    private ChestScenario? evaluating;
+
     /// <summary>The model of the current analysis, or <see langword="null"/> if it was stopped.</summary>
     internal RangeModel? model { get; private set; }
 
     /// <summary>
-    /// Starts the analysis of <paramref name="newModel"/>, unless the current analysis is of the same problem. Called on the model thread
-    /// after the sheet was built for the normal solve.
+    /// Starts the analysis of <paramref name="newModel"/>, unless the current analysis is of the same problem. Then only a scenario that the
+    /// player picked is evaluated. Called on the model thread after the sheet was built for the normal solve.
     /// </summary>
     internal void Update(RangeModel newModel, ProductionTable table, ProjectPage page) {
         if (model != null && model.SameAs(newModel)) {
+            if (table.scenario is { analysed: false } shown && shown != evaluating) {
+                EvaluateShown(model, shown, table, page);
+            }
+
             return;
         }
 
@@ -161,8 +180,39 @@ public sealed class RangeAnalysis {
         int currentGeneration = ++generation;
         // Check the scenarios that the player knows first, so the banner keeps showing them while they are still unbalanced.
         List<bool[]> recheck = [.. table.scenarioHistory.Select(s => s.StateFor(newModel))];
+        bool[]? shownState = table.scenario?.StateFor(newModel);
         result = new RangeAnalysisResult(RangeAnalysisStatus.Waiting);
-        task = RunAsync(newModel, recheck, table, page, currentGeneration, cancellation.Token);
+        task = RunAsync(newModel, recheck, shownState, table, page, currentGeneration, cancellation.Token);
+    }
+
+    /// <summary>
+    /// Evaluates a scenario that the player picked while the analysis of the same problem runs or after it finished, and applies the result to
+    /// the sheet if it still shows that scenario. This is one linear program, so it is not cancelled.
+    /// </summary>
+    private void EvaluateShown(RangeModel model, ChestScenario shown, ProductionTable table, ProjectPage page) {
+        evaluating = shown;
+        int currentGeneration = generation;
+        bool[] state = shown.StateFor(model);
+        shownTask = EvaluateAsync();
+
+        async Task EvaluateAsync() {
+            ChestScenario evaluated;
+
+            try {
+                evaluated = await Task.Run(() => Evaluate(model, state));
+            }
+            catch (Exception ex) {
+                logger.Error(ex, "The evaluation of a scenario failed");
+
+                return;
+            }
+
+            await page.owner.modelThreadSwitcher.SwitchToForeground();
+
+            if (currentGeneration == generation) {
+                table.ApplyScenarioEvaluation(evaluated);
+            }
+        }
     }
 
     /// <summary>
@@ -183,11 +233,12 @@ public sealed class RangeAnalysis {
 
         cancellation = null;
         model = null;
+        evaluating = null;
         generation++;
     }
 
-    private async Task RunAsync(RangeModel model, List<bool[]> recheck, ProductionTable table, ProjectPage page, int currentGeneration,
-        CancellationToken token) {
+    private async Task RunAsync(RangeModel model, List<bool[]> recheck, bool[]? shownState, ProductionTable table, ProjectPage page,
+        int currentGeneration, CancellationToken token) {
 
         IModelThreadSwitcher switcher = page.owner.modelThreadSwitcher;
         RangeAnalysisResult final;
@@ -195,8 +246,7 @@ public sealed class RangeAnalysis {
         try {
             await Task.Delay(debounce, token);
             await Publish(new RangeAnalysisResult(RangeAnalysisStatus.Analysing));
-            StageAResult stageA = await Task.Run(() => BalanceProver.Run(model, recheck, token), token);
-            final = CreateResult(model, stageA);
+            final = await Task.Run(() => CreateResult(model, BalanceProver.Run(model, recheck, token), shownState), token);
         }
         catch (OperationCanceledException) {
             return;
@@ -227,36 +277,60 @@ public sealed class RangeAnalysis {
         }
     }
 
-    private static RangeAnalysisResult CreateResult(RangeModel model, StageAResult stageA) {
-        switch (stageA.status) {
-            case StageAStatus.Unbalanced:
-                // null-forgiving: an unbalanced result always has a witness and its solution.
-                bool[] witness = stageA.witness!;
-                List<ProductionLink> full = [];
-                List<(ProductionLink link, float min, float max)> chests = [];
+    /// <param name="shownState">The state of the scenario that the sheet showed when the analysis started, or <see langword="null"/> for the
+    /// base scenario.</param>
+    private static RangeAnalysisResult CreateResult(RangeModel model, StageAResult stageA, bool[]? shownState) {
+        // null-forgiving: an unbalanced result always has a witness and its solution.
+        ChestScenario? witness = stageA.status == StageAStatus.Unbalanced ? Scenario(model, stageA.witness!, stageA.witnessSolution!) : null;
+        ChestScenario? shown = shownState == null ? null
+            : witness != null && shownState.SequenceEqual(stageA.witness!) ? witness
+            : Evaluate(model, shownState);
 
-                for (int i = 0; i < model.chests.Length; i++) {
-                    // The amounts come from the model, not from the links: this runs on a background thread.
-                    if (model.chests[i].link is ProductionLink link) {
-                        chests.Add((link, (float)model.chests[i].min, (float)model.chests[i].max));
+        RangeAnalysisStatus status = stageA.status switch {
+            StageAStatus.Unbalanced => RangeAnalysisStatus.UnbalancedFound,
+            StageAStatus.Proven => RangeAnalysisStatus.BalanceProven,
+            _ => RangeAnalysisStatus.BalanceNotProven,
+        };
 
-                        if (!witness[i]) {
-                            full.Add(link);
-                        }
-                    }
+        return new RangeAnalysisResult(status) { witness = witness, shown = shown };
+    }
+
+    /// <summary>
+    /// Evaluates one state with its own phase-1 linear program.
+    /// </summary>
+    private static ChestScenario Evaluate(RangeModel model, bool[] state) {
+        using Phase1Lp real = new(model, homogeneousCopy: false);
+
+        return Scenario(model, state, real.Evaluate(model.ChestAmounts(state)));
+    }
+
+    /// <summary>
+    /// Returns a state and its phase-1 solution as a scenario of the sheet: with the reported imbalances if it is unbalanced, without them if it
+    /// is balanced, and not <see cref="ChestScenario.analysed"/> if the solver failed.
+    /// </summary>
+    private static ChestScenario Scenario(RangeModel model, bool[] state, StateSolution solution) {
+        List<ProductionLink> full = [];
+        List<(ProductionLink link, float min, float max)> chests = [];
+
+        for (int i = 0; i < model.chests.Length; i++) {
+            // The amounts come from the model, not from the links: this runs on a background thread.
+            if (model.chests[i].link is ProductionLink link) {
+                chests.Add((link, (float)model.chests[i].min, (float)model.chests[i].max));
+
+                if (!state[i]) {
+                    full.Add(link);
                 }
-
-                List<RangeRowImbalance> rows = ReportedImbalances(model, stageA.witnessSolution!);
-                List<RangeImbalance> imbalances = [.. rows.Select(i => new RangeImbalance(model.rowLinks[i.row]!, (float)i.amount))];
-
-                return new RangeAnalysisResult(RangeAnalysisStatus.UnbalancedFound) {
-                    witness = new ChestScenario(full, chests, imbalances, SolveImbalances(model, rows)),
-                };
-            case StageAStatus.Proven:
-                return new RangeAnalysisResult(RangeAnalysisStatus.BalanceProven);
-            default:
-                return new RangeAnalysisResult(RangeAnalysisStatus.BalanceNotProven);
+            }
         }
+
+        if (solution.status != StateClass.Unbalanced) {
+            return new ChestScenario(full, chests, [], analysed: solution.status == StateClass.Balanced);
+        }
+
+        List<RangeRowImbalance> rows = ReportedImbalances(model, solution);
+        List<RangeImbalance> imbalances = [.. rows.Select(i => new RangeImbalance(model.rowLinks[i.row]!, (float)i.amount))];
+
+        return new ChestScenario(full, chests, imbalances, SolveImbalances(model, rows), analysed: true);
     }
 
     /// <summary>

@@ -1816,8 +1816,11 @@ goodsHaveNoProduction:;
         (string label, Action action) backToBase = (LSs.RangeAnalysisBackToNominal, model.ShowNominal);
 
         if (shown != null) {
-            // While the analysis runs again after an edit, the scenario keeps the imbalances of the previous analysis.
-            if (witness?.SameState(shown) ?? shown.imbalances.Count > 0) {
+            // While the analysis runs again after an edit, the scenario keeps the imbalances of the previous analysis. A scenario that the
+            // player picked or changed is not analysed yet: until it is, the banner assumes that only the witness is unbalanced.
+            updating |= !shown.analysed;
+
+            if (shown.analysed ? shown.imbalances.Count > 0 : witness?.SameState(shown) == true) {
                 // The kind of the imbalance (with some chests full, or with all chests requesting) is the first line of the tooltip.
                 BuildRangeAnalysisBanner(gui, SchemeColor.Error, SchemeColor.ErrorText, updating, LSs.RangeAnalysisShowingScenario,
                     UnbalancedText(shown) + "\n" + UnbalancedDetails(shown), LSs.RangeAnalysisConversionHint, backToBase);

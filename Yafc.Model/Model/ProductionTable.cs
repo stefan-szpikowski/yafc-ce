@@ -187,18 +187,21 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
     }
 
     /// <summary>
-    /// Applies a final result of the <see cref="rangeAnalysis"/> to the scenario that the sheet shows: with the unbalanced links of the
-    /// new analysis if it is still unbalanced, or without them if the player balanced it. The sheet stays on the scenario in both cases.
+    /// Applies a final result of the <see cref="rangeAnalysis"/> to the scenario that the sheet shows (see <see cref="ApplyScenarioEvaluation"/>).
     /// </summary>
     internal void ApplyRangeAnalysisResult(RangeAnalysisResult result) {
-        if (scenario == null || result.status is RangeAnalysisStatus.Failed) {
-            return;
+        if (result.shown != null) {
+            ApplyScenarioEvaluation(result.shown);
         }
+    }
 
-        ChestScenario updated = result.witness?.SameState(scenario) == true ? result.witness : scenario.Balanced();
-
-        if (updated != scenario) {
-            scenario = updated;
+    /// <summary>
+    /// Replaces the shown scenario with its evaluation by the <see cref="rangeAnalysis"/>, if the sheet still shows it: with the unbalanced links
+    /// if it is unbalanced, or without them if it is balanced. The sheet stays on the scenario in both cases.
+    /// </summary>
+    internal void ApplyScenarioEvaluation(ChestScenario evaluated) {
+        if (evaluated.analysed && scenario?.SameState(evaluated) == true && scenario != evaluated) {
+            scenario = evaluated;
             (owner as ProjectPage)?.SetToRecalculate();
         }
     }

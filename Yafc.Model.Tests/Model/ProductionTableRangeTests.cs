@@ -155,7 +155,7 @@ public class ProductionTableRangeTests {
         IProductionLink implicitLink = Assert.Single(table.implicitLinks);
 
         // A scenario as the analysis would report it, with an imbalance on the implicit link of this build.
-        table.ShowScenario(new ChestScenario([a], [(a, a.rangeMin, a.amount)], [new RangeImbalance(implicitLink, 0.5f)]));
+        table.ShowScenario(new ChestScenario([a], [(a, a.rangeMin, a.amount)], [new RangeImbalance(implicitLink, 0.5f)], analysed: true));
         _ = await table.Solve(page);
 
         IProductionLink rebuilt = Assert.Single(table.implicitLinks);
@@ -244,6 +244,40 @@ public class ProductionTableRangeTests {
         Assert.Empty(sheet.table.scenario!.imbalances);
         Assert.Null(error);
         Assert.Equal(0, sheet.waste.notMatchedFlow);
+    }
+
+    [Fact]
+    public async Task ScenarioFromTheMenu_IsEvaluatedWithoutRestartingTheAnalysis() {
+        // With a chest for the waste (0.5/s), the witness is "b full": half of the waste of make-a has nowhere to go. "b and waste full" is
+        // unbalanced too, but it is not the witness.
+        Sheet sheet = CreateSheet();
+        sheet.waste.amount = 0.5f;
+        RangeAnalysisResult result = await SolveAndAnalyse(sheet);
+        Assert.Equal([sheet.b], result.witness!.fullChests);
+        Task analysis = sheet.table.rangeAnalysis!.task;
+
+        sheet.table.ShowChestToggled(sheet.b);
+        sheet.table.ShowChestToggled(sheet.waste);
+        _ = await sheet.table.Solve(sheet.page);
+        await sheet.table.rangeAnalysis.shownTask;
+
+        Assert.Same(analysis, sheet.table.rangeAnalysis.task);
+        ChestScenario shown = sheet.table.scenario!;
+        Assert.Equal([sheet.b, sheet.waste], shown.fullChests);
+        Assert.True(shown.analysed);
+        // A surplus of 1/s: of waste, or of b if make-b consumes the waste.
+        RangeImbalance imbalance = Assert.Single(shown.imbalances);
+        Assert.Contains(imbalance.link, new[] { sheet.waste, sheet.b });
+        Assert.Equal(1, imbalance.amount, 4);
+
+        // A balanced scenario from the menu is evaluated too.
+        sheet.table.ShowChestToggled(sheet.b);
+        _ = await sheet.table.Solve(sheet.page);
+        await sheet.table.rangeAnalysis.shownTask;
+
+        Assert.Equal([sheet.waste], sheet.table.scenario!.fullChests);
+        Assert.True(sheet.table.scenario.analysed);
+        Assert.Empty(sheet.table.scenario.imbalances);
     }
 
     [Fact]
