@@ -164,8 +164,8 @@ public static class RenderingUtils {
         Set(SchemeColor.TagColorBlueIconAlt, ColorFromHex(0x1976d2));      // Darker blue for icons
 
         // Orange tag
-        Set(SchemeColor.TagColorOrange, ColorFromHex(0xfff2e0));
-        Set(SchemeColor.TagColorOrangeAlt, ColorFromHex(0xfff5e8));
+        Set(SchemeColor.TagColorOrange, ColorFromHex(0xffe6c4));
+        Set(SchemeColor.TagColorOrangeAlt, ColorFromHex(0xffecd2));
         Set(SchemeColor.TagColorOrangeText, ColorFromHex(0xa8793f));
         Set(SchemeColor.TagColorOrangeTextFaint, ColorFromHex(0x0));
         Set(SchemeColor.TagColorOrangeIcon, ColorFromHex(0xff9800));       // Bright orange for icons
