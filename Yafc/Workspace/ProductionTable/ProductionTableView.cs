@@ -1846,7 +1846,8 @@ goodsHaveNoProduction:;
         }
 
         // The links to the witness, unless the sheet shows it, or it is milder than the unbalanced scenario that the sheet shows, and to a worse
-        // witness. Each has the description of its target.
+        // witness. Each has the description of its target. Side by side, the link to the viewed witness is the rightmost, where the button that
+        // leads to the previous view was: a double click then does not lose it.
         List<(ChestScenario scenario, bool worse, (string label, Action action, string? tooltip) button)> links = [];
 
         if (target != null && !target.SameState(shown ?? described) && !(unbalanced && described?.IsWorseThan(target) == true)) {
@@ -1880,7 +1881,7 @@ goodsHaveNoProduction:;
 
             BuildRangeAnalysisBanner(gui, shown == null ? SchemeColor.TagColorOrange : SchemeColor.BannerOrangeStrong,
                 shown == null ? SchemeColor.BackgroundText : SchemeColor.PureForeground, updating, LSs.RangeAnalysisConversionHint,
-                new BannerRow(text, UnbalancedDetails(target), [.. links.Select(l => l.button), .. back]));
+                new BannerRow(text, UnbalancedDetails(target), [.. links.Select(l => l.button).Reverse(), .. back]));
         }
         else if (shown != null) {
             BuildRangeAnalysisBanner(gui, SchemeColor.BannerGreenStrong, SchemeColor.PureForeground, updating, null,
