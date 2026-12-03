@@ -188,10 +188,15 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
 
     /// <summary>
     /// Shows a witness of the <see cref="rangeAnalysis"/>, as the link of the banner does, and remembers it as the witness that the player viewed
-    /// (<see cref="RangeAnalysis.viewedWitness"/>).
+    /// (<see cref="RangeAnalysis.viewedWitness"/>). A witness without full chests is the base scenario: the sheet shows the nominal state.
     /// </summary>
     public void ShowWitness(ChestScenario witness) {
-        ShowScenario(witness);
+        if (witness.fullChests.Count == 0) {
+            ShowNominal();
+        }
+        else {
+            ShowScenario(witness);
+        }
 
         if (rangeAnalysis != null) {
             rangeAnalysis.viewedWitness = witness;

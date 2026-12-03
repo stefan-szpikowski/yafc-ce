@@ -328,6 +328,22 @@ public class ProductionTableRangeTests {
     }
 
     [Fact]
+    public async Task ShowWitness_ShowsTheBaseScenarioForAWitnessWithoutFullChests() {
+        Sheet sheet = CreateSheet();
+        sheet.waste.algorithm = LinkAlgorithm.AllowOverProduction;
+        sheet.table.recipes.Single(r => r.recipe.target.name == "make-a").fixedBuildings = 0.5f;
+        RangeAnalysisResult result = await SolveAndAnalyse(sheet);
+        Assert.Empty(result.witness!.fullChests); // The base scenario is the worst slowdown.
+        sheet.table.ShowChestToggled(sheet.b);
+        Assert.NotNull(sheet.table.scenario);
+
+        sheet.table.ShowWitness(result.witness);
+
+        Assert.Null(sheet.table.scenario);
+        Assert.Same(result.witness, sheet.table.rangeAnalysis!.viewedWitness);
+    }
+
+    [Fact]
     public async Task ViewedWitness_IsRememberedUntilAnEdit() {
         Sheet sheet = CreateSheet();
         RangeAnalysisResult result = await SolveAndAnalyse(sheet);
