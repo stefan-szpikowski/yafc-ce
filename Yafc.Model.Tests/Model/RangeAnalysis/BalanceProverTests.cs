@@ -266,6 +266,104 @@ public class BalanceProverTests {
     }
 
     /// <summary>
+    /// B and C each make 1 W2 per run; D consumes 2 W2 per run, X 1 W2 per run, and a void at most 0.5 W2. X can also be made without W2, with
+    /// 1 W1 per run, which E consumes or a void at most 0.3 W1 (E and D can also be made from nothing). The candidates of Stage A find "X alone"
+    /// (X gets 0.3), and its minimisation cannot reach the worse state "B and C requesting" (each gets 0.25), in which X is full: X requesting
+    /// consumes the W2. Only Stage B meets that state.
+    /// </summary>
+    internal static RangeModel HiddenSlowdown() {
+        RangeModelBuilder builder = new();
+        int x = builder.Chest(0, 1), b = builder.Chest(0, 1), c = builder.Chest(0, 1), d = builder.Chest(0, 1), e = builder.Chest(0, 1);
+        int w1 = builder.Row(), w2 = builder.Row();
+        builder.Column((x, 1), (w2, -1));
+        builder.Column((x, 1), (w1, 1));
+        builder.Column((b, 1), (w2, 1));
+        builder.Column((c, 1), (w2, 1));
+        builder.Column((d, 1), (w2, -2));
+        builder.Column((d, 1));
+        builder.Column((e, 1), (w1, -1));
+        builder.Column((e, 1));
+        builder.Column(0.3, (w1, -1));
+        builder.Column(0.5, (w2, -1));
+
+        return builder.Build(Threshold);
+    }
+
+    [Fact]
+    public void RankState_MakesAWorseStateOfStageBTheWitness() {
+        RangeModel model = HiddenSlowdown();
+        StageAResult stageA = RangeModelBuilder.RunStageA(model);
+        Assert.Equal(StageAStatus.Slowdown, stageA.status);
+        Assert.Equal(0.3, stageA.description!.share, 2 * Threshold);
+        using Phase1Lp real = new(model, RangeCopy.Real);
+        using Phase1Lp cone = BalanceProver.CreateCone(model);
+        using ShareLp shares = new(model);
+
+        Assert.Null(BalanceProver.RankState(model, real, cone, shares, [false, true, false, false, false], stageA, CancellationToken.None));
+        StageAResult worse = BalanceProver.RankState(model, real, cone, shares, [false, true, true, false, false], stageA, CancellationToken.None);
+
+        Assert.NotNull(worse);
+        Assert.Equal(StageAStatus.Slowdown, worse.status);
+        // The minimisation moves E back to requesting (it is made from nothing), but neither X nor D.
+        Assert.Equal([false, true, true, false, true], worse.witness);
+        Assert.Equal(0.25, worse.description!.share, 2 * Threshold);
+        AssertMinimalSlowdown(model, worse);
+    }
+
+    /// <summary>
+    /// The ranking of the unbalanced states that Stage B meets (on small sheets, all states): after it, the witness is the worst slowdown of all
+    /// states, up to the noise of the solver. Homogeneous sheets have no slowdown without a stall, so only general sheets are ranked.
+    /// </summary>
+    [Fact]
+    public void RankState_OfAllUnbalancedStates_FindsTheWorstSlowdown() {
+        Random random = new(5);
+        int ranked = 0;
+
+        for (int instance = 0; instance < 60; instance++) {
+            RangeModel model = RangeModelBuilder.Random(random, 0.01, general: true);
+            StageAResult best = RangeModelBuilder.RunStageA(model);
+
+            if (best.status is not (StageAStatus.Slowdown or StageAStatus.NotProven)) {
+                continue;
+            }
+
+            using Phase1Lp real = new(model, RangeCopy.Real);
+            using Phase1Lp cone = BalanceProver.CreateCone(model);
+            using ShareLp shares = new(model);
+            double lowest = double.PositiveInfinity;
+
+            for (int mask = 0; mask < 1 << model.chests.Length; mask++) {
+                bool[] state = [.. Enumerable.Range(0, model.chests.Length).Select(i => (mask & (1 << i)) != 0)];
+                double[] amounts = model.ChestAmounts(state);
+
+                if (real.Evaluate(amounts).status != StateClass.Unbalanced) {
+                    continue;
+                }
+
+                double share = shares.Evaluate(amounts);
+                Assert.False(double.IsNaN(share), $"Instance {instance}: the share LP failed.");
+                lowest = Math.Min(lowest, share);
+
+                if (BalanceProver.RankState(model, real, cone, shares, state, best, CancellationToken.None) is StageAResult worse) {
+                    best = worse;
+                }
+            }
+
+            if (double.IsPositiveInfinity(lowest)) {
+                Assert.Equal(StageAStatus.NotProven, best.status);
+                continue;
+            }
+
+            ranked++;
+            Assert.Equal(StageAStatus.Slowdown, best.status);
+            Assert.InRange(best.description!.share, lowest - (2 * ShareLp.Noise), lowest + (2 * ShareLp.Noise));
+            AssertMinimalSlowdown(model, best);
+        }
+
+        Assert.True(ranked >= 3, $"Only {ranked} ranked models.");
+    }
+
+    /// <summary>
     /// Checks that the goal of a stall gets nothing in the witness, and that it gets something if any full chest of the witness requests instead.
     /// </summary>
     private static void AssertMinimalStall(RangeModel model, StageAResult result) {

@@ -490,6 +490,48 @@ public class ProductionTableRangeTests {
     }
 
     [Fact]
+    public async Task UnbalancedStateOfStageB_IsRanked_WhenStageAIsNotProven() {
+        // Chests a and b each make 0.6 θ of waste, which only c consumes (1.2 θ). Alone, each chest is balanced within the threshold, so the
+        // single chests do not prove the sheet; Stage B meets the slowdown "c full" in its simple states. At an equal split, a and b get
+        // 1/1.2 of their amounts: the waste of that is the threshold.
+        const double threshold = 1e-3;
+        RangeModelBuilder builder = new();
+        int a = builder.Chest(0, 1), b = builder.Chest(0, 1), c = builder.Chest(0, 1);
+        int waste = builder.Row();
+        builder.Column((a, 1), (waste, 0.6 * threshold));
+        builder.Column((b, 1), (waste, 0.6 * threshold));
+        builder.Column((c, 1), (waste, -1.2 * threshold));
+        builder.Column((c, 1));
+        RangeModel model = builder.Build(threshold);
+        Sheet sheet = CreateSheet();
+        Assert.Equal(StageAStatus.NotProven, RangeModelBuilder.RunStageA(model).status);
+
+        RangeAnalysis analysis = new();
+        analysis.Update(model, sheet.table, sheet.page);
+        await analysis.task;
+
+        Assert.Equal(RangeAnalysisStatus.SlowdownFound, analysis.result.status);
+        Assert.Same(analysis.result, analysis.finishedResult);
+        Assert.Equal(1 / 1.2, analysis.result.witness!.share, 1e-4);
+        Assert.True(analysis.result.sizing!.isFinished);
+    }
+
+    [Fact]
+    public async Task WorseSlowdownOfStageB_ReplacesTheWitnessOfStageA() {
+        RangeModel model = BalanceProverTests.HiddenSlowdown();
+        Sheet sheet = CreateSheet();
+
+        RangeAnalysis analysis = new();
+        analysis.Update(model, sheet.table, sheet.page);
+        await analysis.task;
+
+        Assert.Equal(RangeAnalysisStatus.SlowdownFound, analysis.result.status);
+        Assert.Same(analysis.result, analysis.finishedResult);
+        Assert.Equal(0.25, analysis.result.witness!.share, 1e-3);
+        Assert.True(analysis.result.sizing!.isFinished);
+    }
+
+    [Fact]
     public async Task Sizing_ReportsTheSurplusOfAnOverproductionLink() {
         Sheet sheet = CreateSheet();
         sheet.waste.algorithm = LinkAlgorithm.AllowOverProduction;

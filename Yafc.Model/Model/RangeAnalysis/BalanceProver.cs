@@ -65,6 +65,7 @@ internal sealed record StateDescription(StateSolution solution, bool stall, doub
 /// scenario, all chests full and, on a sheet that is not homogeneous, each chest alone. The worst one has the lowest share λ*
 /// (<see cref="ShareLp"/>), and it is minimised (<see cref="MinimiseSlowdown"/>). If no candidate is unbalanced, the result is not
 /// proven.</item>
+/// <item>After that, the unbalanced states that Stage B meets are ranked against the witness the same way (<see cref="RankState"/>).</item>
 /// </list>
 /// </remarks>
 internal static class BalanceProver {
@@ -302,6 +303,34 @@ internal static class BalanceProver {
         }
 
         return state;
+    }
+
+    /// <summary>
+    /// Ranks an unbalanced state that Stage B met against the result of Stage A (a slowdown, or not proven). Returns the new result if the state
+    /// is a worse slowdown than the witness (a lower share λ*, beyond <see cref="ShareLp.Noise"/>) or the first unbalanced state of a result that
+    /// is not proven, with the state minimised like a witness of Stage A (<see cref="MinimiseSlowdown"/>); otherwise <see langword="null"/>.
+    /// </summary>
+    internal static StageAResult? RankState(RangeModel model, Phase1Lp real, Phase1Lp cone, ShareLp shares, bool[] state, StageAResult best,
+        CancellationToken token) {
+
+        token.ThrowIfCancellationRequested();
+        double share = shares.Evaluate(model.ChestAmounts(state));
+
+        if (best.description is StateDescription witness && !(share < witness.share - ShareLp.Noise)) {
+            return null;
+        }
+
+        bool[] minimal = double.IsNaN(share) ? state : MinimiseSlowdown(model, real, shares, state, share, token);
+        // Without a proof that nothing stalls, the state may stall: then all goals are checked.
+        StateDescription description = Describe(model, real, cone, shares, minimal, best.noStallProven ? [] : null);
+
+        if (description.solution.status != StateClass.Unbalanced) {
+            // Stage B classified the state differently, by its rounding errors.
+            return null;
+        }
+
+        return new StageAResult(description.stall ? StageAStatus.Stall : StageAStatus.Slowdown, minimal, description, double.PositiveInfinity,
+            description.stall ? description.slowestGoals : best.stallingGoals, best.noStallProven);
     }
 
     /// <summary>

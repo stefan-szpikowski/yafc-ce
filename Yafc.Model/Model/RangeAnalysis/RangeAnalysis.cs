@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using Serilog;
 using Yafc.Core;
@@ -331,6 +332,7 @@ public sealed class RangeAnalysis {
 
     /// <summary>
     /// Runs Stage A (the search for unbalanced scenarios) and Stage B (the sizing) in parallel, and publishes their results on the model thread.
+    /// After its own search, the thread of Stage A ranks the unbalanced states that Stage B meets, and publishes each worse witness.
     /// </summary>
     private async Task RunAsync(RangeModel model, List<bool[]> recheck, bool[]? shownState, ProductionTable table, ProjectPage page,
         int currentGeneration, CancellationToken token) {
@@ -340,6 +342,9 @@ public sealed class RangeAnalysis {
         object gate = new();
         RangeAnalysisResult? pending = null;
         bool late = false;
+        // The unbalanced states that Stage B meets, for the ranking.
+        Channel<bool[]> unbalancedStates = Channel.CreateUnbounded<bool[]>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+        Task ranking = Task.CompletedTask;
         // Only used on the model thread.
         RangeSizing? sizing = null;
         Task<RangeSizing>? stageB = null;
@@ -350,22 +355,38 @@ public sealed class RangeAnalysis {
             await Publish(new RangeAnalysisResult(RangeAnalysisStatus.Analysing));
             _ = PublishAfterDelay();
             stageB = Task.Run(() => {
-                using SizingSearch search = new(model, recheck, s => _ = PublishSizing(s), token);
+                try {
+                    using SizingSearch search = new(model, recheck, s => _ = PublishSizing(s), s => unbalancedStates.Writer.TryWrite(s), token);
 
-                return search.Run();
+                    return search.Run();
+                }
+                finally {
+                    _ = unbalancedStates.Writer.TryComplete();
+                }
             }, token);
 
-            RangeAnalysisResult stageA;
+            StageAResult? stageA = null;
+            RangeAnalysisResult stageAResult;
 
             try {
-                stageA = await Task.Run(() => CreateResult(model, BalanceProver.Run(model, recheck, token, Progress), shownState), token);
+                (stageA, stageAResult) = await Task.Run(() => {
+                    StageAResult found = BalanceProver.Run(model, recheck, token, Progress);
+
+                    return (found, CreateResult(model, found, shownState));
+                }, token);
             }
             catch (Exception ex) when (ex is not OperationCanceledException) {
                 logger.Error(ex, "The search for unbalanced scenarios failed");
-                stageA = new RangeAnalysisResult(RangeAnalysisStatus.Failed) { error = ex.Message };
+                stageAResult = new RangeAnalysisResult(RangeAnalysisStatus.Failed) { error = ex.Message };
             }
 
-            await FinishStageA(stageA);
+            await PublishStageA(stageAResult);
+
+            // A stall is the worst witness already, and a proof leaves no unbalanced state to rank.
+            if (stageA?.status is StageAStatus.Slowdown or StageAStatus.NotProven) {
+                ranking = Task.Run(() => RankUnbalancedStates(stageA, stageAResult), token);
+            }
+
             RangeSizing finalSizing;
             stageBObserved = true;
 
@@ -379,23 +400,19 @@ public sealed class RangeAnalysis {
             }
 
             await PublishSizing(finalSizing);
+            await ranking;
         }
         catch (OperationCanceledException) {
             return;
         }
         finally {
-            // A cancellation stops Stage B too, but this method does not wait for it otherwise. Wait for it, so that its failure is not lost.
+            // A cancellation stops Stage B and the ranking too, but this method does not wait for them otherwise. Wait for them, so that their
+            // failures are not lost.
             if (stageB != null && !stageBObserved) {
-                try {
-                    _ = await stageB;
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException) {
-                    logger.Error(ex, "The sizing of the range analysis failed");
-                }
-                catch (OperationCanceledException) {
-                    // Stage B stopped at the cancellation.
-                }
+                await Observe(stageB, "The sizing of the range analysis failed");
             }
+
+            await Observe(ranking, "The ranking of the unbalanced states of the sizing failed");
         }
 
         async Task Publish(RangeAnalysisResult progress) {
@@ -437,7 +454,8 @@ public sealed class RangeAnalysis {
             page.ContentChanged(true);
         }
 
-        async Task FinishStageA(RangeAnalysisResult final) {
+        // Publishes the result of Stage A, and then each worse witness of the ranking.
+        async Task PublishStageA(RangeAnalysisResult final) {
             await switcher.SwitchToForeground();
 
             if (currentGeneration != generation) {
@@ -449,6 +467,33 @@ public sealed class RangeAnalysis {
             stallingGoals = final.stallingGoals;
             table.ApplyRangeAnalysisResult(final);
             page.ContentChanged(true);
+        }
+
+        // Runs on a background thread. Each witness is published without waiting, so that the ranking does not continue on the model thread.
+        async Task RankUnbalancedStates(StageAResult best, RangeAnalysisResult published) {
+            using Phase1Lp real = new(model, RangeCopy.Real);
+            using Phase1Lp cone = BalanceProver.CreateCone(model);
+            using ShareLp shares = new(model);
+
+            await foreach (bool[] state in unbalancedStates.Reader.ReadAllAsync(token)) {
+                if (best.status == StageAStatus.Stall) {
+                    // The ranking found a stall, which only a sheet without the proof that nothing stalls can have.
+                    return;
+                }
+
+                if (BalanceProver.RankState(model, real, cone, shares, state, best, token) is not StageAResult worse) {
+                    continue;
+                }
+
+                best = worse;
+                _ = PublishStageA(new RangeAnalysisResult(StatusOf(worse.status)) {
+                    witness = Scenario(model, worse.witness!, worse.description!), // null-forgiving: the ranking returns only witnesses.
+                    shown = published.shown,
+                    baseScenario = published.baseScenario,
+                    noStallProven = worse.noStallProven,
+                    stallingGoals = worse.stallingGoals,
+                });
+            }
         }
 
         // Called on the thread of the analysis.
@@ -494,6 +539,19 @@ public sealed class RangeAnalysis {
             if (progress != null) {
                 await Publish(progress);
             }
+        }
+    }
+
+    /// <summary>Waits for a background task that may fail or be cancelled, and logs its failure.</summary>
+    private static async Task Observe(Task task, string message) {
+        try {
+            await task;
+        }
+        catch (OperationCanceledException) {
+            // The task stopped at the cancellation.
+        }
+        catch (Exception ex) {
+            logger.Error(ex, message);
         }
     }
 
