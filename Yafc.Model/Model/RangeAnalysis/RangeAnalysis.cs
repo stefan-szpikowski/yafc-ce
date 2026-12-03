@@ -323,7 +323,10 @@ public sealed class RangeAnalysis {
         };
 
         return new RangeAnalysisResult(status) {
-            witness = witness, shown = shown, noStallProven = stageA.noStallProven, stallingGoals = stageA.stallingGoals,
+            witness = witness,
+            shown = shown,
+            noStallProven = stageA.noStallProven,
+            stallingGoals = stageA.stallingGoals,
         };
     }
 
