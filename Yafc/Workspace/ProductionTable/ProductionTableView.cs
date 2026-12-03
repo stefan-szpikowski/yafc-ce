@@ -1829,9 +1829,17 @@ goodsHaveNoProduction:;
 
         if (shown != null) {
             // While the analysis runs again after an edit, the scenario keeps the imbalances of the previous analysis. A scenario that the
-            // player picked or changed is not analysed yet: until it is, the banner assumes that only the witness is unbalanced.
+            // player picked or changed is not analysed yet: until it is, the banner assumes that only the witnesses are unbalanced, and
+            // describes the scenario as the witness with the same full chests.
             updating |= !shown.analysed;
-            unbalanced = shown.analysed ? shown.imbalances.Count > 0 : target?.SameState(shown) == true;
+
+            if (!shown.analysed && (viewed?.SameState(shown) == true ? viewed : best?.SameState(shown) == true ? best : null) is ChestScenario known) {
+                described = known;
+                unbalanced = true;
+            }
+            else {
+                unbalanced = shown.analysed && shown.imbalances.Count > 0;
+            }
         }
         else {
             unbalanced = described?.imbalances.Count > 0;
