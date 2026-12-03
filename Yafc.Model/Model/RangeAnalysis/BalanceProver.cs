@@ -8,42 +8,42 @@ namespace Yafc.Model;
 /// The outcome of Stage A.
 /// </summary>
 internal enum StageAStatus {
-    /// <summary>A state deadlocks; see <see cref="StageAResult.witness"/>.</summary>
-    Deadlock,
-    /// <summary>No state deadlocks, and this is proven.</summary>
+    /// <summary>A state is unbalanced; see <see cref="StageAResult.witness"/>.</summary>
+    Unbalanced,
+    /// <summary>No state is unbalanced, and this is proven.</summary>
     Proven,
-    /// <summary>No deadlock was found, but the single chests do not prove that there is none; <see cref="StageAResult.bound"/> limits the
+    /// <summary>No unbalanced state was found, but the single chests do not prove that there is none; <see cref="StageAResult.bound"/> limits the
     /// imbalance of every state.</summary>
     NotProven,
 }
 
 /// <summary>
-/// The result of <see cref="DeadlockProver.Run"/>.
+/// The result of <see cref="BalanceProver.Run"/>.
 /// </summary>
 /// <param name="status">The outcome.</param>
-/// <param name="witness">For a deadlock: for each chest, <see langword="true"/> if it requests (Max), <see langword="false"/> if it is full (Min).</param>
-/// <param name="witnessSolution">For a deadlock: the phase-1 solution of the witness state, which names the unbalanced links.</param>
+/// <param name="witness">For an unbalanced state: for each chest, <see langword="true"/> if it requests (Max), <see langword="false"/> if it is full (Min).</param>
+/// <param name="witnessSolution">For an unbalanced state: the phase-1 solution of the witness state, which names the unbalanced links.</param>
 /// <param name="bound">A proven upper bound of the imbalance of every state, per second (infinite if unknown).</param>
 internal sealed record StageAResult(StageAStatus status, bool[]? witness, StateSolution? witnessSolution, double bound);
 
 /// <summary>
-/// Stage A of the range analysis: finds a combination of full and requesting chests that the sheet cannot balance (a deadlock), or proves
+/// Stage A of the range analysis: finds a combination of full and requesting chests that the sheet cannot balance (an unbalanced state), or proves
 /// that there is none.
-/// See "Deadlock search (Stage A)" in Docs/OutputChestModeRFC.md.
+/// See "Search for unbalanced scenarios (Stage A)" in Docs/OutputChestModeRFC.md.
 /// </summary>
 /// <remarks>
 /// <list type="number">
 /// <item>The single chests: the phase-1 LPs of the state "all chests full" (r₀, ρ₀) and of each chest alone in the homogeneous copy (rᵢ, ρᵢ).
-/// For every state S, r₀ + Σ_{i∈S} rᵢ is an explicit solution, so ρ₀ + Σᵢ ρᵢ ≤ θ proves that no state deadlocks.</item>
+/// For every state S, r₀ + Σ_{i∈S} rᵢ is an explicit solution, so ρ₀ + Σᵢ ρᵢ ≤ θ proves that no state is unbalanced.</item>
 /// <item>On a sheet that is not homogeneous, each state with a single requesting chest is also checked in the real model. If the bound is
-/// above θ and none of these states deadlocks, the result is not proven.</item>
-/// <item>Every witness is minimised: its full chests are moved back to requesting while the state still deadlocks.</item>
+/// above θ and none of these states is unbalanced, the result is not proven.</item>
+/// <item>Every witness is minimised: its full chests are moved back to requesting while the state is still unbalanced.</item>
 /// </list>
 /// </remarks>
-internal static class DeadlockProver {
+internal static class BalanceProver {
     /// <param name="model">The model to analyse.</param>
     /// <param name="recheck">States to check first, in order: the scenario that the sheet shows and the scenarios that the player viewed before.
-    /// The first one that still deadlocks is returned without minimisation, so the player keeps working on scenarios they know.</param>
+    /// The first one that is still unbalanced is returned without minimisation, so the player keeps working on scenarios they know.</param>
     /// <param name="token">Cancels the analysis by throwing <see cref="OperationCanceledException"/>.</param>
     public static StageAResult Run(RangeModel model, IReadOnlyList<bool[]>? recheck, CancellationToken token) {
         int n = model.chests.Length;
@@ -55,8 +55,8 @@ internal static class DeadlockProver {
             if (state.Length == n) {
                 StateSolution check = real.Evaluate(model.ChestAmounts(state));
 
-                if (check.status == StateClass.Deadlock) {
-                    return new StageAResult(StageAStatus.Deadlock, state, check, double.PositiveInfinity);
+                if (check.status == StateClass.Unbalanced) {
+                    return new StageAResult(StageAStatus.Unbalanced, state, check, double.PositiveInfinity);
                 }
             }
         }
@@ -66,14 +66,14 @@ internal static class DeadlockProver {
         Array.Fill(allRequesting, true);
         StateSolution nominal = real.Evaluate(model.ChestAmounts(allRequesting));
 
-        if (nominal.status == StateClass.Deadlock) {
-            return new StageAResult(StageAStatus.Deadlock, allRequesting, nominal, double.PositiveInfinity);
+        if (nominal.status == StateClass.Unbalanced) {
+            return new StageAResult(StageAStatus.Unbalanced, allRequesting, nominal, double.PositiveInfinity);
         }
 
         bool[] allFull = new bool[n];
         StateSolution baseState = real.Evaluate(model.ChestAmounts(allFull));
 
-        if (baseState.status == StateClass.Deadlock) {
+        if (baseState.status == StateClass.Unbalanced) {
             return Minimise(model, real, allFull, baseState, token);
         }
 
@@ -86,7 +86,7 @@ internal static class DeadlockProver {
                 StateSolution single = copy.Evaluate(amounts);
                 bound += single.status == StateClass.Unknown ? double.PositiveInfinity : single.residual;
 
-                if (model.isHomogeneous && single.status == StateClass.Deadlock) {
+                if (model.isHomogeneous && single.status == StateClass.Unbalanced) {
                     // In a homogeneous model the copy is the model, and this is the state in which only chest i requests.
                     bool[] onlyThis = new bool[n];
                     onlyThis[i] = true;
@@ -99,7 +99,7 @@ internal static class DeadlockProver {
                     onlyThis[i] = true;
                     StateSolution state = real.Evaluate(model.ChestAmounts(onlyThis));
 
-                    if (state.status == StateClass.Deadlock) {
+                    if (state.status == StateClass.Unbalanced) {
                         return Minimise(model, real, onlyThis, state, token);
                     }
                 }
@@ -110,8 +110,8 @@ internal static class DeadlockProver {
     }
 
     /// <summary>
-    /// Moves the full chests of a deadlocked state back to requesting (Max, the nominal state) one by one, in the order of the chests, keeping each
-    /// change while the state still deadlocks. The passes repeat until nothing changes, because the imbalance is not monotonic in the full chests:
+    /// Moves the full chests of an unbalanced state back to requesting (Max, the nominal state) one by one, in the order of the chests, keeping each
+    /// change while the state is still unbalanced. The passes repeat until nothing changes, because the imbalance is not monotonic in the full chests:
     /// a chest that had to stay full can become movable after a later change. Then no single full chest of the result can be moved back.
     /// </summary>
     internal static StageAResult Minimise(RangeModel model, Phase1Lp real, bool[] witness, StateSolution solution, CancellationToken token) {
@@ -130,7 +130,7 @@ internal static class DeadlockProver {
                 state[i] = true;
                 StateSolution candidate = real.Evaluate(model.ChestAmounts(state));
 
-                if (candidate.status == StateClass.Deadlock) {
+                if (candidate.status == StateClass.Unbalanced) {
                     solution = candidate;
                     changed = true;
                 }
@@ -140,6 +140,6 @@ internal static class DeadlockProver {
             }
         }
 
-        return new StageAResult(StageAStatus.Deadlock, state, solution, double.PositiveInfinity);
+        return new StageAResult(StageAStatus.Unbalanced, state, solution, double.PositiveInfinity);
     }
 }

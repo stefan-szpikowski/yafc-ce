@@ -112,7 +112,7 @@ internal sealed class SolverModel(List<ISolverRow> recipes, List<IProductionLink
     public double[] rowMax { get; } = new double[links.Count];
     /// <summary>
     /// For each row, an imbalance that the solve allows in addition to <see cref="rowMin"/> and <see cref="rowMax"/>: a positive value raises the
-    /// upper bound (a surplus), a negative value lowers the lower bound (a shortage). In a deadlocked scenario of the range analysis, these are
+    /// upper bound (a surplus), a negative value lowers the lower bound (a shortage). In an unbalanced scenario of the range analysis, these are
     /// the imbalances that the analysis found, with a small margin (<see cref="ChestScenario.solveImbalances"/>), so the sheet shows the same
     /// imbalance as the banner. They are not part of the problem that the range analysis analyses.
     /// </summary>

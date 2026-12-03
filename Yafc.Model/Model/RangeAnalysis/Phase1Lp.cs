@@ -12,8 +12,8 @@ internal enum StateClass {
     /// <summary>An explicit solution balances the state, up to the threshold of the model (the rounding errors).</summary>
     Balanced,
     /// <summary>The smallest imbalance of the state is above the threshold of the model.</summary>
-    Deadlock,
-    /// <summary>The solver did not find the optimum, even after a retry. This is never read as "balanced" nor as "deadlock".</summary>
+    Unbalanced,
+    /// <summary>The solver did not find the optimum, even after a retry. This is never read as "balanced" nor as "unbalanced".</summary>
     Unknown,
 }
 
@@ -29,7 +29,7 @@ internal sealed record StateSolution(StateClass status, double imbalance, double
 
 /// <summary>
 /// The phase-1 linear program: Φ = min Σ_ℓ (s⁺_ℓ + s⁻_ℓ) such that each row ℓ of A r + s⁺ - s⁻ is within its bounds and
-/// r ≥ 0, with the columns' limits. Φ is the smallest imbalance of a state; the state deadlocks if Φ is above the threshold of the model.
+/// r ≥ 0, with the columns' limits. Φ is the smallest imbalance of a state; the state is unbalanced if Φ is above the threshold of the model.
 /// </summary>
 /// <remarks>
 /// One instance is reused for many states (warm start): a state only changes the bounds of the chest rows. It can describe the real model or its
@@ -151,7 +151,7 @@ internal sealed class Phase1Lp : IDisposable {
         }
 
         double residual = model.Imbalance(recipesPerSecond, chestAmounts, homogeneousCopy);
-        StateClass state = residual <= model.threshold ? StateClass.Balanced : imbalance > model.threshold ? StateClass.Deadlock : StateClass.Unknown;
+        StateClass state = residual <= model.threshold ? StateClass.Balanced : imbalance > model.threshold ? StateClass.Unbalanced : StateClass.Unknown;
 
         return new StateSolution(state, imbalance, residual, recipesPerSecond, chestAmounts);
     }

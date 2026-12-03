@@ -124,5 +124,5 @@ internal sealed class RangeModelBuilder {
         return builder.Build(threshold);
     }
 
-    public static StageAResult RunStageA(RangeModel model) => DeadlockProver.Run(model, null, CancellationToken.None);
+    public static StageAResult RunStageA(RangeModel model) => BalanceProver.Run(model, null, CancellationToken.None);
 }

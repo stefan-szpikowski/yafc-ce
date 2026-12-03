@@ -81,7 +81,7 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
     [SkipSerialization] public ChestScenario? scenario { get; private set; }
 
     /// <summary>
-    /// The scenarios that the player viewed, the most recent first. The analysis checks them before it searches for new deadlocks, so the player
+    /// The scenarios that the player viewed, the most recent first. The analysis checks them before it searches for new unbalanced scenarios, so the player
     /// keeps working on scenarios they know. Only the root table uses it; it is not saved.
     /// </summary>
     [SkipSerialization] public IReadOnlyList<ChestScenario> scenarioHistory => history;
@@ -188,7 +188,7 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
 
     /// <summary>
     /// Applies a final result of the <see cref="rangeAnalysis"/> to the scenario that the sheet shows: with the unbalanced links of the
-    /// new analysis if it still deadlocks, or without them if the player balanced it. The sheet stays on the scenario in both cases.
+    /// new analysis if it is still unbalanced, or without them if the player balanced it. The sheet stays on the scenario in both cases.
     /// </summary>
     internal void ApplyRangeAnalysisResult(RangeAnalysisResult result) {
         if (scenario == null || result.status is RangeAnalysisStatus.Failed) {
@@ -843,7 +843,7 @@ match:
     }
 
     /// <summary>
-    /// In a deadlocked scenario of the range analysis, marks the links that the analysis found unbalanced, like
+    /// In an unbalanced scenario of the range analysis, marks the links that the analysis found unbalanced, like
     /// <see cref="ApplyInfeasibilityDiagnostics"/> does. The solve allowed these imbalances with a small margin
     /// (<see cref="SolverModel.rowAllowedImbalance"/>), so the sheet shows the same imbalance as the banner.
     /// </summary>

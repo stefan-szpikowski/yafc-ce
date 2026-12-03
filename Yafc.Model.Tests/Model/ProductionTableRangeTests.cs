@@ -46,8 +46,8 @@ public class ProductionTableRangeTests {
         return sheet.table.rangeAnalysis.result;
     }
 
-    /// <summary>Analyses the sheet and shows the deadlock that the analysis found, as the player does with the button of the banner.</summary>
-    private static async Task<ChestScenario> AnalyseAndShowDeadlock(Sheet sheet) {
+    /// <summary>Analyses the sheet and shows the unbalanced scenario that the analysis found, as the player does with the button of the banner.</summary>
+    private static async Task<ChestScenario> AnalyseAndShowWitness(Sheet sheet) {
         RangeAnalysisResult result = await SolveAndAnalyse(sheet);
         ChestScenario witness = Assert.IsType<ChestScenario>(result.witness);
         sheet.table.ShowScenario(witness);
@@ -56,12 +56,12 @@ public class ProductionTableRangeTests {
     }
 
     [Fact]
-    public async Task Deadlock_IsFound_WithoutSwitchingTheView() {
+    public async Task UnbalancedScenario_IsFound_WithoutSwitchingTheView() {
         Sheet sheet = CreateSheet();
 
         RangeAnalysisResult result = await SolveAndAnalyse(sheet);
 
-        Assert.Equal(RangeAnalysisStatus.DeadlockFound, result.status);
+        Assert.Equal(RangeAnalysisStatus.UnbalancedFound, result.status);
         Assert.Same(result, sheet.table.rangeAnalysis!.finishedResult);
         Assert.Equal([sheet.b], result.witness!.fullChests);
         RangeImbalance imbalance = Assert.Single(result.witness.imbalances);
@@ -73,7 +73,7 @@ public class ProductionTableRangeTests {
     [Fact]
     public async Task Scenario_KeepsTheFullChestAsAConstraint_WithoutUndoOrRestart() {
         Sheet sheet = CreateSheet();
-        _ = await AnalyseAndShowDeadlock(sheet);
+        _ = await AnalyseAndShowWitness(sheet);
         Task analysis = sheet.table.rangeAnalysis!.task;
         uint version = sheet.project.projectVersion;
 
@@ -102,7 +102,7 @@ public class ProductionTableRangeTests {
         // The analysis finds the smallest imbalance. A solve that allows exactly it has only solutions on the edge of its bounds, and its
         // rounding errors can leave it without any (then the diagnostics ignore the recipe costs).
         Sheet sheet = CreateSheet();
-        ChestScenario witness = await AnalyseAndShowDeadlock(sheet);
+        ChestScenario witness = await AnalyseAndShowWitness(sheet);
 
         RangeImbalance shown = Assert.Single(witness.imbalances);
         RangeImbalance allowed = Assert.Single(witness.solveImbalances);
@@ -116,12 +116,12 @@ public class ProductionTableRangeTests {
     }
 
     [Fact]
-    public async Task SmallDeadlock_IsMarkedInTheScenarioView() {
+    public async Task SmallImbalance_IsMarkedInTheScenarioView() {
         Sheet sheet = CreateSheet();
-        // With b full at 0.9995/s, make-b consumes almost all the waste: a surplus of 0.0005/s (1.8/h) remains. That is a deadlock, but the
+        // With b full at 0.9995/s, make-b consumes almost all the waste: a surplus of 0.0005/s (1.8/h) remains. That is an unbalanced scenario, but the
         // normal solve accepts it within its relaxed tolerance.
         sheet.b.amountMin = 0.9995f;
-        _ = await AnalyseAndShowDeadlock(sheet);
+        _ = await AnalyseAndShowWitness(sheet);
 
         string error = await sheet.table.Solve(sheet.page);
 
@@ -208,9 +208,9 @@ public class ProductionTableRangeTests {
     [Fact]
     public async Task EditingAChest_KeepsTheScenarioWithTheNewAmounts() {
         Sheet sheet = CreateSheet();
-        ChestScenario shown = await AnalyseAndShowDeadlock(sheet);
+        ChestScenario shown = await AnalyseAndShowWitness(sheet);
 
-        // The player tries to fix the deadlock with a minimum for b: make-b now consumes half of the waste, so half of it is still a surplus.
+        // The player tries to fix the imbalance with a minimum for b: make-b now consumes half of the waste, so half of it is still a surplus.
         sheet.b.amountMin = 0.5f;
         RangeAnalysisResult result = await SolveAndAnalyse(sheet);
 
@@ -233,13 +233,13 @@ public class ProductionTableRangeTests {
     [Fact]
     public async Task BalancedScenario_StaysShownWithoutImbalances() {
         Sheet sheet = CreateSheet();
-        ChestScenario shown = await AnalyseAndShowDeadlock(sheet);
+        ChestScenario shown = await AnalyseAndShowWitness(sheet);
 
-        sheet.waste.algorithm = LinkAlgorithm.AllowOverProduction; // The player fixes the deadlock.
+        sheet.waste.algorithm = LinkAlgorithm.AllowOverProduction; // The player fixes the imbalance.
         RangeAnalysisResult result = await SolveAndAnalyse(sheet);
         string error = await sheet.table.Solve(sheet.page);
 
-        Assert.Equal(RangeAnalysisStatus.NoDeadlockProven, result.status);
+        Assert.Equal(RangeAnalysisStatus.BalanceProven, result.status);
         Assert.True(shown.SameState(sheet.table.scenario));
         Assert.Empty(sheet.table.scenario!.imbalances);
         Assert.Null(error);
@@ -249,26 +249,26 @@ public class ProductionTableRangeTests {
     [Fact]
     public async Task KnownScenarios_AreCheckedFirst() {
         Sheet sheet = CreateSheet();
-        ChestScenario known = await AnalyseAndShowDeadlock(sheet);
+        ChestScenario known = await AnalyseAndShowWitness(sheet);
         sheet.table.ShowNominal();
 
         sheet.a.amount = 2; // An edit restarts the analysis.
         RangeAnalysisResult result = await SolveAndAnalyse(sheet);
 
-        Assert.Equal(RangeAnalysisStatus.DeadlockFound, result.status);
+        Assert.Equal(RangeAnalysisStatus.UnbalancedFound, result.status);
         Assert.True(result.witness!.SameState(known));
         Assert.Null(sheet.table.scenario); // The view does not switch by itself.
         Assert.True(known.SameState(Assert.Single(sheet.table.scenarioHistory)));
     }
 
     [Fact]
-    public async Task VoidForTheWaste_ProvesThatNothingDeadlocks() {
+    public async Task VoidForTheWaste_ProvesThatEveryScenarioBalances() {
         Sheet sheet = CreateSheet();
         sheet.waste.algorithm = LinkAlgorithm.AllowOverProduction;
 
         RangeAnalysisResult result = await SolveAndAnalyse(sheet);
 
-        Assert.Equal(RangeAnalysisStatus.NoDeadlockProven, result.status);
+        Assert.Equal(RangeAnalysisStatus.BalanceProven, result.status);
         Assert.Null(sheet.table.scenario);
     }
 
@@ -284,7 +284,7 @@ public class ProductionTableRangeTests {
 
         Assert.Null(error);
         Assert.Equal(1, makeA.recipesPerSecond, 4);
-        Assert.Equal(RangeAnalysisStatus.NoDeadlockNotProven, result.status); // The single chests do not cover the limit.
+        Assert.Equal(RangeAnalysisStatus.BalanceNotProven, result.status); // The single chests do not cover the limit.
 
         sheet.table.rangeAnalysisEnabled = false;
         error = await sheet.table.Solve(sheet.page);
@@ -295,7 +295,7 @@ public class ProductionTableRangeTests {
     [Fact]
     public async Task SwitchingTheModeOff_StopsTheAnalysisAndTheScenario() {
         Sheet sheet = CreateSheet();
-        _ = await AnalyseAndShowDeadlock(sheet);
+        _ = await AnalyseAndShowWitness(sheet);
 
         sheet.table.rangeAnalysisEnabled = false;
         _ = await sheet.table.Solve(sheet.page);
@@ -327,7 +327,7 @@ public class ProductionTableRangeTests {
         double maximum = RangeModelBuilder.BruteForceMaximum(model, out _);
         StageAResult result = RangeModelBuilder.RunStageA(model);
 
-        if (result.status == StageAStatus.Deadlock) {
+        if (result.status == StageAStatus.Unbalanced) {
             Assert.True(maximum > model.threshold);
         }
         else {
@@ -380,7 +380,7 @@ public class ProductionTableRangeTests {
 
         Assert.Equal(2 * scale, model.amountScale, 2 * scale * 1e-6);
         Assert.Equal(RangeModel.NoiseShare * model.amountScale, model.threshold);
-        Assert.Equal(RangeAnalysisStatus.DeadlockFound, result.status);
+        Assert.Equal(RangeAnalysisStatus.UnbalancedFound, result.status);
         Assert.Equal([sheet.b], result.witness!.fullChests);
         Assert.Equal(scale, Assert.Single(result.witness.imbalances).amount, scale * 1e-4);
     }

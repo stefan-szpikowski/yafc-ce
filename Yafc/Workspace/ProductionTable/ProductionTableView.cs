@@ -1400,7 +1400,7 @@ goodsHaveNoProduction:;
         string text = DataUtils.FormatAmountRange(element.rangeMin, element.amount, unit);
 
         if (model.scenario?.IsFull(element) == true) {
-            // A full chest is grey, unless its link is unbalanced: then the red of the deadlock is more important.
+            // A full chest is grey, unless its link is unbalanced: then the red of the imbalance is more important.
             if (!element.flags.HasFlags(ProductionLink.Flags.LinkNotMatched)) {
                 iconColor = SchemeColor.Grey;
             }
@@ -1800,8 +1800,8 @@ goodsHaveNoProduction:;
 
     /// <summary>
     /// Builds the banner of the range analysis. It is shown whenever the mode is on, and it describes the scenario that the sheet shows
-    /// and the latest finished analysis: red if the shown scenario deadlocks, orange if it is balanced but another scenario deadlocks, green if
-    /// the player balanced the shown scenario, and otherwise the status of the analysis (light green when no deadlock is proven, light yellow
+    /// and the latest finished analysis: red if the shown scenario is unbalanced, orange if it is balanced but another scenario is unbalanced, green if
+    /// the player balanced the shown scenario, and otherwise the status of the analysis (light green when the balance is proven, light yellow
     /// while it is not). The sheet never switches to a scenario by itself. The banner is one row; the details are in the tooltip of its text.
     /// </summary>
     private void BuildRangeAnalysisHeader(ImGui gui) {
@@ -1818,13 +1818,13 @@ goodsHaveNoProduction:;
         if (shown != null) {
             // While the analysis runs again after an edit, the scenario keeps the imbalances of the previous analysis.
             if (witness?.SameState(shown) ?? shown.imbalances.Count > 0) {
-                // The kind of the deadlock (with some chests full, or with all chests requesting) is the first line of the tooltip.
+                // The kind of the imbalance (with some chests full, or with all chests requesting) is the first line of the tooltip.
                 BuildRangeAnalysisBanner(gui, SchemeColor.Error, SchemeColor.ErrorText, updating, LSs.RangeAnalysisShowingScenario,
-                    DeadlockText(shown) + "\n" + DeadlockDetails(shown), LSs.RangeAnalysisConversionHint, backToBase);
+                    UnbalancedText(shown) + "\n" + UnbalancedDetails(shown), LSs.RangeAnalysisConversionHint, backToBase);
             }
             else if (witness != null) {
                 BuildRangeAnalysisBanner(gui, SchemeColor.Warning, SchemeColor.WarningText, updating,
-                    LSs.RangeAnalysisScenarioBalancedOtherDeadlock + " " + DeadlockText(witness), DeadlockDetails(witness), LSs.RangeAnalysisConversionHint,
+                    LSs.RangeAnalysisScenarioBalancedOtherUnbalanced + " " + UnbalancedText(witness), UnbalancedDetails(witness), LSs.RangeAnalysisConversionHint,
                     (LSs.RangeAnalysisShowScenario, () => model.ShowScenario(witness)), backToBase);
             }
             else {
@@ -1834,17 +1834,17 @@ goodsHaveNoProduction:;
             }
         }
         else if (witness?.fullChests.Count == 0) {
-            // The base scenario itself deadlocks.
-            BuildRangeAnalysisBanner(gui, SchemeColor.Error, SchemeColor.ErrorText, updating, DeadlockText(witness), DeadlockDetails(witness),
+            // The base scenario itself is unbalanced.
+            BuildRangeAnalysisBanner(gui, SchemeColor.Error, SchemeColor.ErrorText, updating, UnbalancedText(witness), UnbalancedDetails(witness),
                 LSs.RangeAnalysisConversionHint);
         }
         else if (witness != null) {
             BuildRangeAnalysisBanner(gui, SchemeColor.Warning, SchemeColor.WarningText, updating,
-                LSs.RangeAnalysisNominalBalancedOtherDeadlock + " " + DeadlockText(witness), DeadlockDetails(witness), LSs.RangeAnalysisConversionHint,
+                LSs.RangeAnalysisNominalBalancedOtherUnbalanced + " " + UnbalancedText(witness), UnbalancedDetails(witness), LSs.RangeAnalysisConversionHint,
                 (LSs.RangeAnalysisShowScenario, () => model.ShowScenario(witness)));
         }
         else {
-            // No deadlock (yet): the status of the analysis, which the button of the mode also shows. A light color, so that the banner does not
+            // No unbalanced scenario (yet): the status of the analysis, which the button of the mode also shows. A light color, so that the banner does not
             // blend with the tabs above it.
             var (status, hint, color) = DescribeRangeAnalysis(model.rangeAnalysis?.result);
             var (background, text) = color switch {
@@ -1857,27 +1857,27 @@ goodsHaveNoProduction:;
     }
 
     /// <summary>
-    /// Returns the short description of a deadlocked scenario for the banner. Its full chests and unbalanced links are in
-    /// <see cref="DeadlockDetails"/>.
+    /// Returns the short description of an unbalanced scenario for the banner. Its full chests and unbalanced links are in
+    /// <see cref="UnbalancedDetails"/>.
     /// </summary>
-    private static string DeadlockText(ChestScenario deadlock)
-        => deadlock.fullChests.Count == 0 ? LSs.RangeAnalysisDeadlockAllRequesting : LSs.RangeAnalysisDeadlockFullChests;
+    private static string UnbalancedText(ChestScenario scenario)
+        => scenario.fullChests.Count == 0 ? LSs.RangeAnalysisUnbalancedAllRequesting : LSs.RangeAnalysisUnbalancedFullChests;
 
     /// <summary>Returns the full chests of a scenario, for the tooltip of the banner, or <see langword="null"/> if it has none.</summary>
     private static string? ChestsDetails(ChestScenario scenario) => scenario.fullChests.Count == 0 ? null
         : LSs.RangeAnalysisFullChestsHint.L(string.Join(LSs.ListSeparator, scenario.fullChests.Select(l => l.goods.target.locName)));
 
     /// <summary>
-    /// Returns the details of a deadlocked scenario for the tooltip of the banner: its full chests and all links that cannot be balanced.
+    /// Returns the details of an unbalanced scenario for the tooltip of the banner: its full chests and all links that cannot be balanced.
     /// </summary>
-    private static string DeadlockDetails(ChestScenario deadlock) {
+    private static string UnbalancedDetails(ChestScenario scenario) {
         List<string> lines = [];
 
-        if (ChestsDetails(deadlock) is string chests) {
+        if (ChestsDetails(scenario) is string chests) {
             lines.Add(chests);
         }
 
-        foreach (var imbalance in deadlock.imbalances) {
+        foreach (var imbalance in scenario.imbalances) {
             IObjectWithQuality<Goods> goods = imbalance.link.goods;
             string amount = DataUtils.FormatAmount(MathF.Abs(imbalance.amount), goods.target.flowUnitOfMeasure);
             lines.Add(imbalance.amount > 0 ? LSs.RangeAnalysisSurplus.L(goods.target.locName, amount) : LSs.RangeAnalysisShortage.L(goods.target.locName, amount));
@@ -1933,11 +1933,11 @@ goodsHaveNoProduction:;
                 return (LSs.RangeAnalysisWaiting, null, SchemeColor.BackgroundTextFaint);
             case RangeAnalysisStatus.Analysing:
                 return (LSs.RangeAnalysisSingleChests, LSs.RangeAnalysisSingleChestsHint, SchemeColor.BackgroundTextFaint);
-            case RangeAnalysisStatus.DeadlockFound:
-                return (LSs.RangeAnalysisDeadlockFound, null, SchemeColor.Error);
-            case RangeAnalysisStatus.NoDeadlockProven:
+            case RangeAnalysisStatus.UnbalancedFound:
+                return (LSs.RangeAnalysisUnbalancedFound, null, SchemeColor.Error);
+            case RangeAnalysisStatus.BalanceProven:
                 return (LSs.RangeAnalysisProven, LSs.RangeAnalysisProvenHint, SchemeColor.Green);
-            case RangeAnalysisStatus.NoDeadlockNotProven:
+            case RangeAnalysisStatus.BalanceNotProven:
                 return (LSs.RangeAnalysisNotProven, LSs.RangeAnalysisNotProvenHint, SchemeColor.BackgroundText);
             default:
                 return (LSs.RangeAnalysisFailed.L(result.error ?? ""), null, SchemeColor.Error);

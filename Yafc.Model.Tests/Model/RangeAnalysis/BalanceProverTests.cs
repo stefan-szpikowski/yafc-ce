@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Yafc.Model.Tests.Model;
 
-public class DeadlockProverTests {
+public class BalanceProverTests {
     private const double Threshold = 1e-3;
 
     /// <summary>
@@ -30,12 +30,12 @@ public class DeadlockProverTests {
     }
 
     [Fact]
-    public void WasteConsumer_FindsTheDeadlockWithAMinimalWitness() {
+    public void WasteConsumer_FindsTheImbalanceWithAMinimalWitness() {
         RangeModel model = WasteConsumer();
 
         StageAResult result = RangeModelBuilder.RunStageA(model);
 
-        Assert.Equal(StageAStatus.Deadlock, result.status);
+        Assert.Equal(StageAStatus.Unbalanced, result.status);
         Assert.Equal([true, false], result.witness);
         RangeRowImbalance imbalance = Assert.Single(Phase1Lp.Imbalances(model, result.witnessSolution!));
         Assert.Equal(2, imbalance.row);
@@ -43,7 +43,7 @@ public class DeadlockProverTests {
     }
 
     [Fact]
-    public void Starvation_IsADeadlock() {
+    public void Starvation_IsUnbalanced() {
         // Recipe B needs W, which only recipe A makes. When chest A is full and chest B requests, nothing supplies W.
         RangeModelBuilder builder = new();
         int a = builder.Chest(0, 2);
@@ -56,34 +56,34 @@ public class DeadlockProverTests {
 
         StageAResult result = RangeModelBuilder.RunStageA(model);
 
-        Assert.Equal(StageAStatus.Deadlock, result.status);
+        Assert.Equal(StageAStatus.Unbalanced, result.status);
         Assert.Equal([false, true], result.witness);
         RangeRowImbalance imbalance = Phase1Lp.Imbalances(model, result.witnessSolution!)[0];
         Assert.Equal(w, imbalance.row);
         Assert.Equal(-1, imbalance.amount, 6); // A shortage of W.
     }
 
-    // The single chests do not cover a column with a limit (the homogeneous copy drops it), so a sheet without a deadlock is not proven.
+    // The single chests do not cover a column with a limit (the homogeneous copy drops it), so a sheet without an unbalanced state is not proven.
     [Theory]
     [InlineData(2, false)] // The void can take all the waste.
     [InlineData(0.5, true)]
-    public void CappedVoid_IsADeadlockOnlyIfTheLimitIsTooSmall(double limit, bool deadlock) {
+    public void CappedVoid_IsUnbalancedOnlyIfTheLimitIsTooSmall(double limit, bool unbalanced) {
         RangeModel model = WasteConsumer(limit);
 
         StageAResult result = RangeModelBuilder.RunStageA(model);
 
-        Assert.Equal(deadlock ? StageAStatus.Deadlock : StageAStatus.NotProven, result.status);
+        Assert.Equal(unbalanced ? StageAStatus.Unbalanced : StageAStatus.NotProven, result.status);
     }
 
     [Theory]
-    [InlineData(0.5, false)] // An imbalance of half the threshold is not a deadlock,
-    [InlineData(2, true)] // twice the threshold is.
-    public void Threshold_SeparatesSmallImbalancesFromDeadlocks(double imbalanceInThresholds, bool deadlock) {
+    [InlineData(0.5, false)] // An imbalance of half the threshold is balanced,
+    [InlineData(2, true)] // one of twice the threshold is not.
+    public void Threshold_SeparatesSmallImbalancesFromUnbalancedStates(double imbalanceInThresholds, bool unbalanced) {
         RangeModel model = WasteConsumer(1 - (imbalanceInThresholds * Threshold));
 
         StageAResult result = RangeModelBuilder.RunStageA(model);
 
-        Assert.Equal(deadlock ? StageAStatus.Deadlock : StageAStatus.NotProven, result.status);
+        Assert.Equal(unbalanced ? StageAStatus.Unbalanced : StageAStatus.NotProven, result.status);
     }
 
     [Theory]
@@ -112,14 +112,14 @@ public class DeadlockProverTests {
         RangeModel model = Build(scale, withVoid: false);
         StageAResult result = RangeModelBuilder.RunStageA(model);
 
-        Assert.Equal(StageAStatus.Deadlock, result.status);
+        Assert.Equal(StageAStatus.Unbalanced, result.status);
         Assert.Equal([true, false], result.witness);
         Assert.Equal(scale, Assert.Single(Phase1Lp.Imbalances(model, result.witnessSolution!)).amount, scale * 1e-6);
         Assert.Equal(StageAStatus.Proven, RangeModelBuilder.RunStageA(Build(scale, withVoid: true)).status);
     }
 
     [Fact]
-    public void LimitedProducer_WithAllChestsFull_IsNotADeadlock() {
+    public void LimitedProducer_WithAllChestsFull_IsBalanced() {
         // A row with fixed buildings is a limit in the range analysis mode: with all chests full, its machines stand still. The single chests do
         // not cover the limit, so this is not proven.
         RangeModelBuilder builder = new();
@@ -151,13 +151,13 @@ public class DeadlockProverTests {
     }
 
     [Fact]
-    public void Recheck_ReturnsTheFirstKnownStateThatStillDeadlocks() {
+    public void Recheck_ReturnsTheFirstKnownStateThatIsStillUnbalanced() {
         RangeModel model = WasteConsumer();
         bool[] shown = [true, false];
 
-        StageAResult result = DeadlockProver.Run(model, [[false, false], shown], CancellationToken.None);
+        StageAResult result = BalanceProver.Run(model, [[false, false], shown], CancellationToken.None);
 
-        Assert.Equal(StageAStatus.Deadlock, result.status);
+        Assert.Equal(StageAStatus.Unbalanced, result.status);
         Assert.Same(shown, result.witness);
     }
 
@@ -166,7 +166,7 @@ public class DeadlockProverTests {
         using CancellationTokenSource cancellation = new();
         cancellation.Cancel();
 
-        _ = Assert.Throws<OperationCanceledException>(() => DeadlockProver.Run(WasteConsumer(), null, cancellation.Token));
+        _ = Assert.Throws<OperationCanceledException>(() => BalanceProver.Run(WasteConsumer(), null, cancellation.Token));
     }
 
     [Theory]
@@ -174,7 +174,7 @@ public class DeadlockProverTests {
     [InlineData(true)]
     public void RandomModels_AgreeWithBruteForce(bool general) {
         Random random = new(general ? 2 : 1);
-        int deadlocks = 0, noDeadlocks = 0, proofs = 0;
+        int unbalanced = 0, balanced = 0, proofs = 0;
 
         for (int instance = 0; instance < 60; instance++) {
             RangeModel model = RangeModelBuilder.Random(random, 0.01, general);
@@ -186,23 +186,23 @@ public class DeadlockProverTests {
 
             StageAResult result = RangeModelBuilder.RunStageA(model);
 
-            if (result.status == StageAStatus.Deadlock) {
-                deadlocks++;
-                Assert.True(maximum > model.threshold, $"Instance {instance}: a deadlock below the threshold.");
+            if (result.status == StageAStatus.Unbalanced) {
+                unbalanced++;
+                Assert.True(maximum > model.threshold, $"Instance {instance}: an unbalanced state below the threshold.");
                 AssertMinimalWitness(model, result);
             }
             else {
-                // Without a deadlock the bound holds; on a sheet that the single chests do not decide, a deadlock may be missed (not proven).
+                // Without an unbalanced state the bound holds; on a sheet that the single chests do not decide, an unbalanced state may be missed (not proven).
                 Assert.True(result.bound >= maximum - 1e-7, $"Instance {instance}: the bound {result.bound} is below the maximum {maximum}.");
-                Assert.True(result.status == StageAStatus.NotProven || maximum <= model.threshold, $"Instance {instance}: proven with a deadlock.");
-                noDeadlocks += maximum <= model.threshold ? 1 : 0;
+                Assert.True(result.status == StageAStatus.NotProven || maximum <= model.threshold, $"Instance {instance}: proven with an unbalanced state.");
+                balanced += maximum <= model.threshold ? 1 : 0;
                 proofs += result.status == StageAStatus.Proven ? 1 : 0;
             }
         }
 
         // Both outcomes must be covered by the random models. The general models are mostly not proven (their single chests do not decide them).
-        Assert.True(deadlocks >= 5, $"Only {deadlocks} models with deadlocks.");
-        Assert.True(noDeadlocks >= 5, $"Only {noDeadlocks} models without deadlocks.");
+        Assert.True(unbalanced >= 5, $"Only {unbalanced} unbalanced models.");
+        Assert.True(balanced >= 5, $"Only {balanced} balanced models.");
         Assert.True(proofs >= (general ? 1 : 5), $"Only {proofs} proven models.");
     }
 
@@ -223,27 +223,27 @@ public class DeadlockProverTests {
         bool[] witness = [false, false, true];
         using Phase1Lp real = new(model, homogeneousCopy: false);
         StateSolution solution = real.Evaluate(model.ChestAmounts(witness));
-        Assert.Equal(StateClass.Deadlock, solution.status);
+        Assert.Equal(StateClass.Unbalanced, solution.status);
 
-        StageAResult result = DeadlockProver.Minimise(model, real, witness, solution, CancellationToken.None);
+        StageAResult result = BalanceProver.Minimise(model, real, witness, solution, CancellationToken.None);
 
         Assert.Equal([true, true, true], result.witness);
         AssertMinimalWitness(model, result);
     }
 
     /// <summary>
-    /// Checks that the witness deadlocks, and that no full chest of it can be moved back to requesting.
+    /// Checks that the witness is unbalanced, and that no full chest of it can be moved back to requesting.
     /// </summary>
     private static void AssertMinimalWitness(RangeModel model, StageAResult result) {
         bool[] witness = result.witness!;
         using Phase1Lp lp = new(model, homogeneousCopy: false);
-        Assert.Equal(StateClass.Deadlock, lp.Evaluate(model.ChestAmounts(witness)).status);
+        Assert.Equal(StateClass.Unbalanced, lp.Evaluate(model.ChestAmounts(witness)).status);
 
         for (int i = 0; i < witness.Length; i++) {
             if (!witness[i]) {
                 bool[] moved = (bool[])witness.Clone();
                 moved[i] = true;
-                Assert.NotEqual(StateClass.Deadlock, lp.Evaluate(model.ChestAmounts(moved)).status);
+                Assert.NotEqual(StateClass.Unbalanced, lp.Evaluate(model.ChestAmounts(moved)).status);
             }
         }
     }

@@ -17,17 +17,17 @@ public enum RangeAnalysisStatus {
     /// <summary>The analysis is running.</summary>
     Analysing,
     /// <summary>A combination of full chests that the sheet cannot balance was found.</summary>
-    DeadlockFound,
-    /// <summary>No combination of full chests deadlocks, and this is proven.</summary>
-    NoDeadlockProven,
-    /// <summary>No deadlock was found, but the single chests do not prove that there is none.</summary>
-    NoDeadlockNotProven,
+    UnbalancedFound,
+    /// <summary>Every combination of full chests can be balanced, and this is proven.</summary>
+    BalanceProven,
+    /// <summary>No unbalanced scenario was found, but the single chests do not prove that there is none.</summary>
+    BalanceNotProven,
     /// <summary>The analysis failed; see <see cref="RangeAnalysisResult.error"/>.</summary>
     Failed,
 }
 
 /// <summary>
-/// One link that the sheet cannot balance in a deadlocked state.
+/// One link that the sheet cannot balance in an unbalanced state.
 /// </summary>
 /// <param name="link">The link.</param>
 /// <param name="amount">The imbalance in the link's units per second: positive for production that nothing can consume (surplus), negative for
@@ -45,7 +45,7 @@ public sealed class RangeAnalysisResult {
     public RangeAnalysisStatus status { get; }
     /// <summary><see langword="true"/> if the analysis has not finished yet.</summary>
     public bool isRunning => status is RangeAnalysisStatus.Waiting or RangeAnalysisStatus.Analysing;
-    /// <summary>For <see cref="RangeAnalysisStatus.DeadlockFound"/>: the deadlocked state, with its full chests and its unbalanced links.</summary>
+    /// <summary>For <see cref="RangeAnalysisStatus.UnbalancedFound"/>: the unbalanced state, with its full chests and its unbalanced links.</summary>
     public ChestScenario? witness { get; init; }
     /// <summary>For <see cref="RangeAnalysisStatus.Failed"/>: the error message.</summary>
     public string? error { get; init; }
@@ -61,7 +61,7 @@ public sealed class ChestScenario {
 
     /// <param name="fullChests">The desired products whose chests are full.</param>
     /// <param name="chests">All chests of the analysed sheet, with the amounts at the time, to notice when the player edits them.</param>
-    /// <param name="imbalances">For a deadlock: the links that the sheet cannot balance in this state.</param>
+    /// <param name="imbalances">For an unbalanced scenario: the links that the sheet cannot balance in this state.</param>
     /// <param name="solveImbalances">The imbalances that the normal solve of this scenario allows (see <see cref="solveImbalances"/>), or
     /// <see langword="null"/> for exactly the <paramref name="imbalances"/>.</param>
     internal ChestScenario(IEnumerable<ProductionLink> fullChests, IEnumerable<(ProductionLink link, float min, float max)> chests,
@@ -78,13 +78,13 @@ public sealed class ChestScenario {
     public IReadOnlyList<ProductionLink> fullChests { get; }
 
     /// <summary>
-    /// For a deadlock: the links that the sheet cannot balance in this state, the largest imbalance first. The normal solve may accept such a
+    /// For an unbalanced scenario: the links that the sheet cannot balance in this state, the largest imbalance first. The normal solve may accept such a
     /// small imbalance within its tolerance, so the scenario view marks these links itself.
     /// </summary>
     public IReadOnlyList<RangeImbalance> imbalances { get; }
 
     /// <summary>
-    /// For a deadlock: the imbalances that the normal solve of this scenario allows: the <see cref="imbalances"/>, each larger by a small margin.
+    /// For an unbalanced scenario: the imbalances that the normal solve of this scenario allows: the <see cref="imbalances"/>, each larger by a small margin.
     /// The analysis found the smallest imbalance, so a solve that allows exactly it has only solutions on the edge of its bounds, and its
     /// rounding errors can leave it without any. The noise that the analysis does not report is within the tolerance of the solve.
     /// </summary>
@@ -123,7 +123,7 @@ public sealed class RangeAnalysis {
     /// <summary>How long the sheet must stay unchanged before the analysis starts.</summary>
     internal static TimeSpan debounce { get; set; } = TimeSpan.FromMilliseconds(300);
     /// <summary>
-    /// The margin of an imbalance that the normal solve of a deadlocked scenario allows, as a fraction of the scale of its link: the production
+    /// The margin of an imbalance that the normal solve of an unbalanced scenario allows, as a fraction of the scale of its link: the production
     /// plus the consumption, plus the imbalance (see <see cref="SolveImbalances"/>). The model stores the coefficients as float (about 6e-8
     /// relative precision).
     /// </summary>
@@ -159,7 +159,7 @@ public sealed class RangeAnalysis {
         model = newModel;
         cancellation = new CancellationTokenSource();
         int currentGeneration = ++generation;
-        // Check the scenarios that the player knows first, so the banner keeps showing them while they still deadlock.
+        // Check the scenarios that the player knows first, so the banner keeps showing them while they are still unbalanced.
         List<bool[]> recheck = [.. table.scenarioHistory.Select(s => s.StateFor(newModel))];
         result = new RangeAnalysisResult(RangeAnalysisStatus.Waiting);
         task = RunAsync(newModel, recheck, table, page, currentGeneration, cancellation.Token);
@@ -195,7 +195,7 @@ public sealed class RangeAnalysis {
         try {
             await Task.Delay(debounce, token);
             await Publish(new RangeAnalysisResult(RangeAnalysisStatus.Analysing));
-            StageAResult stageA = await Task.Run(() => DeadlockProver.Run(model, recheck, token), token);
+            StageAResult stageA = await Task.Run(() => BalanceProver.Run(model, recheck, token), token);
             final = CreateResult(model, stageA);
         }
         catch (OperationCanceledException) {
@@ -229,8 +229,8 @@ public sealed class RangeAnalysis {
 
     private static RangeAnalysisResult CreateResult(RangeModel model, StageAResult stageA) {
         switch (stageA.status) {
-            case StageAStatus.Deadlock:
-                // null-forgiving: a deadlock always has a witness and its solution.
+            case StageAStatus.Unbalanced:
+                // null-forgiving: an unbalanced result always has a witness and its solution.
                 bool[] witness = stageA.witness!;
                 List<ProductionLink> full = [];
                 List<(ProductionLink link, float min, float max)> chests = [];
@@ -249,19 +249,19 @@ public sealed class RangeAnalysis {
                 List<RangeRowImbalance> rows = ReportedImbalances(model, stageA.witnessSolution!);
                 List<RangeImbalance> imbalances = [.. rows.Select(i => new RangeImbalance(model.rowLinks[i.row]!, (float)i.amount))];
 
-                return new RangeAnalysisResult(RangeAnalysisStatus.DeadlockFound) {
+                return new RangeAnalysisResult(RangeAnalysisStatus.UnbalancedFound) {
                     witness = new ChestScenario(full, chests, imbalances, SolveImbalances(model, rows)),
                 };
             case StageAStatus.Proven:
-                return new RangeAnalysisResult(RangeAnalysisStatus.NoDeadlockProven);
+                return new RangeAnalysisResult(RangeAnalysisStatus.BalanceProven);
             default:
-                return new RangeAnalysisResult(RangeAnalysisStatus.NoDeadlockNotProven);
+                return new RangeAnalysisResult(RangeAnalysisStatus.BalanceNotProven);
         }
     }
 
     /// <summary>
-    /// Returns the imbalances of a deadlocked state that the result reports, the largest first: those of rows with a link above the threshold.
-    /// The rows below it are rounding errors of the solver, unless the deadlock is spread over links that are each below the threshold; then
+    /// Returns the imbalances of an unbalanced state that the result reports, the largest first: those of rows with a link above the threshold.
+    /// The rows below it are rounding errors of the solver, unless the imbalance is spread over links that are each below the threshold; then
     /// the largest one is reported.
     /// </summary>
     private static List<RangeRowImbalance> ReportedImbalances(RangeModel model, StateSolution solution) {
@@ -272,7 +272,7 @@ public sealed class RangeAnalysis {
     }
 
     /// <summary>
-    /// Returns the imbalances that the normal solve of a deadlocked scenario allows (<see cref="ChestScenario.solveImbalances"/>): each reported
+    /// Returns the imbalances that the normal solve of an unbalanced scenario allows (<see cref="ChestScenario.solveImbalances"/>): each reported
     /// imbalance, larger by the threshold of the model or by the precision of the row's numbers (<see cref="SolveMarginOfThroughput"/>),
     /// whichever is larger.
     /// </summary>

@@ -45,7 +45,7 @@ internal readonly record struct RangeRowImbalance(int row, double amount, double
 /// background thread without touching the sheet.
 /// </summary>
 /// <remarks>
-/// A state deadlocks when its smallest total imbalance Φ (the sum over the rows, each in its own units) is above <see cref="threshold"/>.
+/// A state is unbalanced when its smallest total imbalance Φ (the sum over the rows, each in its own units) is above <see cref="threshold"/>.
 /// The threshold only separates real imbalances from the rounding errors of the solvers: <see cref="Create"/> sets it to
 /// <see cref="NoiseShare"/> of <see cref="amountScale"/>, so it scales with the amounts of the sheet, like the imbalances and the rounding errors.
 /// </remarks>
@@ -69,7 +69,7 @@ internal sealed class RangeModel {
     /// <param name="rowAmounts">The amount of each row that is not a chest.</param>
     /// <param name="columnEntries">For each column, the non-zero coefficients (row, production minus consumption of one recipe run).</param>
     /// <param name="chests">The chests. Each chest has its own row, and <see cref="RangeChest.delta"/> is above 0.</param>
-    /// <param name="threshold">The largest total imbalance that is not a deadlock, per second.</param>
+    /// <param name="threshold">The largest total imbalance that does not make a state unbalanced, per second.</param>
     /// <param name="rowLinks">The link of each row, for the messages and the scenario view; <see langword="null"/> in tests.</param>
     public RangeModel(string[] columnNames, double?[] columnLimits, string[] rowNames, RangeRowKind[] rowKinds, double[] rowAmounts,
         (int row, double amount)[][] columnEntries, RangeChest[] chests, double threshold, IProductionLink?[]? rowLinks = null) {
