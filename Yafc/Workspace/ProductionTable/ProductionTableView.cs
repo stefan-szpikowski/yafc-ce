@@ -1861,7 +1861,7 @@ goodsHaveNoProduction:;
         }
         else if (target != null) {
             string clause = OtherScenarioClause(target);
-            string text = (shown != null ? LSs.RangeAnalysisScenarioBalancedNow : LSs.RangeAnalysisNominalBalanced).L(clause);
+            string text = (shown != null ? LSs.RangeAnalysisScenarioBalancedBut : LSs.RangeAnalysisNominalBalanced).L(clause);
 
             BuildRangeAnalysisBanner(gui, shown == null ? SchemeColor.TagColorOrange : SchemeColor.BannerOrangeStrong,
                 shown == null ? SchemeColor.BackgroundText : SchemeColor.PureForeground, updating, LSs.RangeAnalysisConversionHint,
