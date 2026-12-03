@@ -248,12 +248,12 @@ public class ProductionTableRangeTests {
 
     [Fact]
     public async Task ScenarioFromTheMenu_IsEvaluatedWithoutRestartingTheAnalysis() {
-        // With a chest for the waste (0.5/s), the witness is "b full": half of the waste of make-a has nowhere to go. "b and waste full" is
-        // unbalanced too, but it is not the witness.
+        // With a chest for the waste (0.5/s), the witness is "a full": the chest of the waste gets nothing. "b and waste full" is unbalanced too
+        // (the waste of make-a has nowhere to go), but it is not the witness.
         Sheet sheet = CreateSheet();
         sheet.waste.amount = 0.5f;
         RangeAnalysisResult result = await SolveAndAnalyse(sheet);
-        Assert.Equal([sheet.b], result.witness!.fullChests);
+        Assert.Equal([sheet.a], result.witness!.fullChests);
         Task analysis = sheet.table.rangeAnalysis!.task;
 
         sheet.table.ShowChestToggled(sheet.b);
@@ -361,7 +361,7 @@ public class ProductionTableRangeTests {
         double maximum = RangeModelBuilder.BruteForceMaximum(model, out _);
         StageAResult result = RangeModelBuilder.RunStageA(model);
 
-        if (result.status == StageAStatus.Unbalanced) {
+        if (result.status is StageAStatus.Stall or StageAStatus.Slowdown) {
             Assert.True(maximum > model.threshold);
         }
         else {

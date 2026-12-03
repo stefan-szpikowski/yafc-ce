@@ -30,20 +30,21 @@ public class BalanceProverTests {
     }
 
     [Fact]
-    public void WasteConsumer_FindsTheImbalanceWithAMinimalWitness() {
+    public void WasteConsumer_FindsTheStallWithAMinimalWitness() {
         RangeModel model = WasteConsumer();
 
         StageAResult result = RangeModelBuilder.RunStageA(model);
 
-        Assert.Equal(StageAStatus.Unbalanced, result.status);
+        Assert.Equal(StageAStatus.Stall, result.status);
         Assert.Equal([true, false], result.witness);
+        Assert.Equal(model.chests[0].row, result.stalledGoal); // A stalls: its waste has nowhere to go.
         RangeRowImbalance imbalance = Assert.Single(Phase1Lp.Imbalances(model, result.witnessSolution!));
         Assert.Equal(2, imbalance.row);
         Assert.Equal(1, imbalance.amount, 6); // A surplus of W.
     }
 
     [Fact]
-    public void Starvation_IsUnbalanced() {
+    public void Starvation_IsAStall() {
         // Recipe B needs W, which only recipe A makes. When chest A is full and chest B requests, nothing supplies W.
         RangeModelBuilder builder = new();
         int a = builder.Chest(0, 2);
@@ -56,23 +57,26 @@ public class BalanceProverTests {
 
         StageAResult result = RangeModelBuilder.RunStageA(model);
 
-        Assert.Equal(StageAStatus.Unbalanced, result.status);
+        Assert.Equal(StageAStatus.Stall, result.status);
         Assert.Equal([false, true], result.witness);
+        Assert.Equal(b, result.stalledGoal);
         RangeRowImbalance imbalance = Phase1Lp.Imbalances(model, result.witnessSolution!)[0];
         Assert.Equal(w, imbalance.row);
         Assert.Equal(-1, imbalance.amount, 6); // A shortage of W.
     }
 
     // The single chests do not cover a column with a limit (the homogeneous copy drops it), so a sheet without an unbalanced state is not proven.
+    // The void takes some waste, so A never stalls: a void that is too small slows it down.
     [Theory]
     [InlineData(2, false)] // The void can take all the waste.
     [InlineData(0.5, true)]
-    public void CappedVoid_IsUnbalancedOnlyIfTheLimitIsTooSmall(double limit, bool unbalanced) {
+    public void CappedVoid_SlowsDownOnlyIfTheLimitIsTooSmall(double limit, bool slowdown) {
         RangeModel model = WasteConsumer(limit);
 
         StageAResult result = RangeModelBuilder.RunStageA(model);
 
-        Assert.Equal(unbalanced ? StageAStatus.Unbalanced : StageAStatus.NotProven, result.status);
+        Assert.Equal(slowdown ? StageAStatus.Slowdown : StageAStatus.NotProven, result.status);
+        Assert.True(result.noStallProven);
     }
 
     [Theory]
@@ -83,7 +87,7 @@ public class BalanceProverTests {
 
         StageAResult result = RangeModelBuilder.RunStageA(model);
 
-        Assert.Equal(unbalanced ? StageAStatus.Unbalanced : StageAStatus.NotProven, result.status);
+        Assert.Equal(unbalanced ? StageAStatus.Slowdown : StageAStatus.NotProven, result.status);
     }
 
     [Theory]
@@ -112,7 +116,7 @@ public class BalanceProverTests {
         RangeModel model = Build(scale, withVoid: false);
         StageAResult result = RangeModelBuilder.RunStageA(model);
 
-        Assert.Equal(StageAStatus.Unbalanced, result.status);
+        Assert.Equal(StageAStatus.Stall, result.status);
         Assert.Equal([true, false], result.witness);
         Assert.Equal(scale, Assert.Single(Phase1Lp.Imbalances(model, result.witnessSolution!)).amount, scale * 1e-6);
         Assert.Equal(StageAStatus.Proven, RangeModelBuilder.RunStageA(Build(scale, withVoid: true)).status);
@@ -148,16 +152,17 @@ public class BalanceProverTests {
         Assert.True(model.isHomogeneous);
         Assert.Equal(StageAStatus.Proven, result.status);
         Assert.True(result.bound <= 1e-9);
+        Assert.True(result.noStallProven);
     }
 
     [Fact]
     public void Recheck_ReturnsTheFirstKnownStateThatIsStillUnbalanced() {
-        RangeModel model = WasteConsumer();
+        RangeModel model = WasteConsumer(voidLimit: 0.5);
         bool[] shown = [true, false];
 
         StageAResult result = BalanceProver.Run(model, [[false, false], shown], CancellationToken.None);
 
-        Assert.Equal(StageAStatus.Unbalanced, result.status);
+        Assert.Equal(StageAStatus.Slowdown, result.status);
         Assert.Same(shown, result.witness);
     }
 
@@ -186,10 +191,16 @@ public class BalanceProverTests {
 
             StageAResult result = RangeModelBuilder.RunStageA(model);
 
-            if (result.status == StageAStatus.Unbalanced) {
+            if (result.status is StageAStatus.Stall or StageAStatus.Slowdown) {
                 unbalanced++;
                 Assert.True(maximum > model.threshold, $"Instance {instance}: an unbalanced state below the threshold.");
-                AssertMinimalWitness(model, result);
+
+                if (result.status == StageAStatus.Stall) {
+                    AssertMinimalStall(model, result);
+                }
+                else {
+                    AssertMinimalWitness(model, result);
+                }
             }
             else {
                 // Without an unbalanced state the bound holds; on a sheet that the single chests do not decide, an unbalanced state may be missed (not proven).
@@ -225,10 +236,66 @@ public class BalanceProverTests {
         StateSolution solution = real.Evaluate(model.ChestAmounts(witness));
         Assert.Equal(StateClass.Unbalanced, solution.status);
 
-        StageAResult result = BalanceProver.Minimise(model, real, witness, solution, CancellationToken.None);
+        StageAResult result = BalanceProver.Minimise(model, real, witness, solution, noStallProven: false, CancellationToken.None);
 
         Assert.Equal([true, true, true], result.witness);
         AssertMinimalWitness(model, result);
+    }
+
+    /// <summary>
+    /// Checks that the goal of a stall gets nothing in the witness, and that it gets something if any full chest of the witness requests instead.
+    /// </summary>
+    private static void AssertMinimalStall(RangeModel model, StageAResult result) {
+        bool[] witness = result.witness!;
+        Assert.True(RangeModelBuilder.MaxShare(model, witness, result.stalledGoal) <= 1e-7);
+        Assert.Equal(StateClass.Unbalanced, result.witnessSolution!.status);
+
+        for (int i = 0; i < witness.Length; i++) {
+            if (!witness[i]) {
+                bool[] moved = (bool[])witness.Clone();
+                moved[i] = true;
+                Assert.True(RangeModelBuilder.MaxShare(model, moved, result.stalledGoal) > 1e-7);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Stalls are found exactly: Stage A reports a stall if and only if some goal gets nothing in some state, by brute force over all states with
+    /// the exact largest delivery of each goal (an LP without the cone).
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RandomModels_StallsAgreeWithBruteForce(bool general) {
+        Random random = new(general ? 4 : 3);
+        int stalls = 0, others = 0;
+
+        for (int instance = 0; instance < 60; instance++) {
+            RangeModel model = RangeModelBuilder.Random(random, 0.01, general);
+            bool stallExists = false;
+
+            for (int mask = 0; mask < 1 << model.chests.Length; mask++) {
+                bool[] state = [.. Enumerable.Range(0, model.chests.Length).Select(i => (mask & (1 << i)) != 0)];
+                double[] amounts = model.ChestAmounts(state);
+
+                foreach (int goal in model.goalRows) {
+                    int chest = model.chestOfRow[goal];
+
+                    if (chest < 0 || amounts[chest] > 0) {
+                        stallExists |= RangeModelBuilder.MaxShare(model, state, goal) <= 1e-7;
+                    }
+                }
+            }
+
+            StageAResult result = RangeModelBuilder.RunStageA(model);
+            Assert.True(stallExists == (result.status == StageAStatus.Stall), $"Instance {instance}: {result.status}, a stall exists: {stallExists}.");
+            Assert.True(stallExists || result.noStallProven, $"Instance {instance}: no stall, but not proven.");
+            stalls += stallExists ? 1 : 0;
+            others += stallExists ? 0 : 1;
+        }
+
+        Assert.True(stalls >= 5, $"Only {stalls} models with a stall.");
+        Assert.True(others >= 5, $"Only {others} models without a stall.");
     }
 
     /// <summary>

@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using Google.OrTools.LinearSolver;
 
 namespace Yafc.Model.Tests.Model;
 
@@ -125,4 +126,53 @@ internal sealed class RangeModelBuilder {
     }
 
     public static StageAResult RunStageA(RangeModel model) => BalanceProver.Run(model, null, CancellationToken.None);
+
+    /// <summary>
+    /// Returns the largest share of its amount that <paramref name="goal"/> can get in a state, exactly (no imbalance allowed): every goal gets
+    /// between 0 and its amount, and the other rows keep their bounds. A goal stalls when this is 0.
+    /// </summary>
+    public static double MaxShare(RangeModel model, bool[] state, int goal) {
+        using Solver solver = Phase1Lp.CreateGlop(dualSimplex: true, 100_000);
+        double[] chestAmounts = model.ChestAmounts(state);
+        Constraint[] rows = new Constraint[model.rowCount];
+        Variable target = null;
+        double targetAmount = 0;
+
+        for (int row = 0; row < model.rowCount; row++) {
+            if (model.rowKinds[row] == RangeRowKind.Free) {
+                continue;
+            }
+
+            int chest = model.chestOfRow[row];
+            double amount = chest >= 0 ? chestAmounts[chest] : model.rowAmounts[row];
+
+            if (model.goalRows.Contains(row)) {
+                var (min, max) = RangeModel.Bounds(model.rowKinds[row], 0);
+                rows[row] = solver.MakeConstraint(min, max);
+                Variable delivery = solver.MakeNumVar(0, Math.Abs(amount), "a" + row);
+                rows[row].SetCoefficient(delivery, -Math.Sign(chest >= 0 ? 1 : amount));
+
+                if (row == goal) {
+                    (target, targetAmount) = (delivery, Math.Abs(amount));
+                }
+            }
+            else {
+                var (min, max) = model.RowBounds(row, chestAmounts, RangeCopy.Real, -1);
+                rows[row] = solver.MakeConstraint(min, max);
+            }
+        }
+
+        for (int column = 0; column < model.columnCount; column++) {
+            Variable variable = solver.MakeNumVar(0, model.ColumnUpperBound(column, RangeCopy.Real), "c" + column);
+
+            foreach (var (row, amount) in model.columnEntries[column]) {
+                rows[row].SetCoefficient(variable, amount);
+            }
+        }
+
+        solver.Objective().SetCoefficient(target, 1);
+        solver.Objective().SetMaximization();
+
+        return solver.Solve() == Solver.ResultStatus.OPTIMAL ? target.SolutionValue() / targetAmount : double.NaN;
+    }
 }

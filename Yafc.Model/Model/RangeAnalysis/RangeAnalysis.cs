@@ -281,13 +281,13 @@ public sealed class RangeAnalysis {
     /// base scenario.</param>
     private static RangeAnalysisResult CreateResult(RangeModel model, StageAResult stageA, bool[]? shownState) {
         // null-forgiving: an unbalanced result always has a witness and its solution.
-        ChestScenario? witness = stageA.status == StageAStatus.Unbalanced ? Scenario(model, stageA.witness!, stageA.witnessSolution!) : null;
+        ChestScenario? witness = stageA.status is StageAStatus.Stall or StageAStatus.Slowdown ? Scenario(model, stageA.witness!, stageA.witnessSolution!) : null;
         ChestScenario? shown = shownState == null ? null
             : witness != null && shownState.SequenceEqual(stageA.witness!) ? witness
             : Evaluate(model, shownState);
 
         RangeAnalysisStatus status = stageA.status switch {
-            StageAStatus.Unbalanced => RangeAnalysisStatus.UnbalancedFound,
+            StageAStatus.Stall or StageAStatus.Slowdown => RangeAnalysisStatus.UnbalancedFound,
             StageAStatus.Proven => RangeAnalysisStatus.BalanceProven,
             _ => RangeAnalysisStatus.BalanceNotProven,
         };
