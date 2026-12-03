@@ -142,6 +142,12 @@ public sealed class ChestScenario {
     public bool SameState(ChestScenario? other) => other != null && full.SetEquals(other.full);
 
     /// <summary>
+    /// Returns <see langword="true"/> if this unbalanced scenario is worse than <paramref name="other"/>: a stall is worse than a slowdown, and
+    /// a slowdown with a lower share is worse (beyond the noise of the solver, <see cref="ShareLp.Noise"/>).
+    /// </summary>
+    public bool IsWorseThan(ChestScenario other) => stall ? !other.stall : !other.stall && share < other.share - ShareLp.Noise;
+
+    /// <summary>
     /// Returns <see langword="true"/> if the player changed the amount of a chest or removed it since this scenario was created.
     /// </summary>
     internal bool IsStale() => chests.Any(c => c.link.rangeMin != c.min || c.link.amount != c.max || !c.link.owner.links.Contains(c.link));
@@ -200,6 +206,12 @@ public sealed class RangeAnalysis {
 
     /// <summary>The model of the current analysis, or <see langword="null"/> if it was stopped.</summary>
     internal RangeModel? model { get; private set; }
+
+    /// <summary>
+    /// The witness of this analysis that the player opened from the banner, or <see langword="null"/>. The banner keeps leading to it, also when a
+    /// simpler stall is found later; a worse witness gets a link of its own. A new analysis (after an edit) forgets it.
+    /// </summary>
+    public ChestScenario? viewedWitness { get; internal set; }
 
     /// <summary>
     /// Starts the analysis of <paramref name="newModel"/>, unless the current analysis is of the same problem. Then only a scenario that the
@@ -274,6 +286,7 @@ public sealed class RangeAnalysis {
 
         cancellation = null;
         model = null;
+        viewedWitness = null;
         evaluating = null;
         stallingGoals = null;
         generation++;

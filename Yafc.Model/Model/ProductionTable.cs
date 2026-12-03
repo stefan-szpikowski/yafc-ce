@@ -187,6 +187,18 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
     }
 
     /// <summary>
+    /// Shows a witness of the <see cref="rangeAnalysis"/>, as the link of the banner does, and remembers it as the witness that the player viewed
+    /// (<see cref="RangeAnalysis.viewedWitness"/>).
+    /// </summary>
+    public void ShowWitness(ChestScenario witness) {
+        ShowScenario(witness);
+
+        if (rangeAnalysis != null) {
+            rangeAnalysis.viewedWitness = witness;
+        }
+    }
+
+    /// <summary>
     /// Applies a final result of the <see cref="rangeAnalysis"/> to the scenario that the sheet shows (see <see cref="ApplyScenarioEvaluation"/>).
     /// </summary>
     internal void ApplyRangeAnalysisResult(RangeAnalysisResult result) {

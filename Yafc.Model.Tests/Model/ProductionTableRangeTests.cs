@@ -328,6 +328,35 @@ public class ProductionTableRangeTests {
     }
 
     [Fact]
+    public async Task ViewedWitness_IsRememberedUntilAnEdit() {
+        Sheet sheet = CreateSheet();
+        RangeAnalysisResult result = await SolveAndAnalyse(sheet);
+
+        sheet.table.ShowWitness(result.witness!);
+        _ = await sheet.table.Solve(sheet.page); // The same problem: the analysis goes on.
+
+        Assert.Same(result.witness, sheet.table.rangeAnalysis!.viewedWitness);
+
+        sheet.a.amount = 2;
+        _ = await SolveAndAnalyse(sheet);
+
+        Assert.Null(sheet.table.rangeAnalysis.viewedWitness);
+    }
+
+    [Fact]
+    public void WorseScenario_IsAStallOrALowerShare() {
+        ChestScenario Scenario(bool stall, double share) => new([], [], [], analysed: true) { stall = stall, share = share };
+        ChestScenario stall = Scenario(true, 0), slow = Scenario(false, 0.4), slower = Scenario(false, 0.3);
+
+        Assert.True(stall.IsWorseThan(slow));
+        Assert.False(slow.IsWorseThan(stall));
+        Assert.False(stall.IsWorseThan(Scenario(true, 0))); // Stalls are not compared.
+        Assert.True(slower.IsWorseThan(slow));
+        Assert.False(slow.IsWorseThan(slower));
+        Assert.False(Scenario(false, 0.4 - (ShareLp.Noise / 2)).IsWorseThan(slow)); // Within the noise of the solver.
+    }
+
+    [Fact]
     public async Task Edit_DoesNotSwitchTheView() {
         Sheet sheet = CreateSheet();
         ChestScenario known = await AnalyseAndShowWitness(sheet);
