@@ -91,7 +91,13 @@ public enum SchemeColor {
     TagColorBlueText,
     TagColorBlueTextFaint,
     TagColorBlueIcon,
-    TagColorBlueIconAlt
+    TagColorBlueIconAlt,
+    TagColorOrange,
+    TagColorOrangeAlt,
+    TagColorOrangeText,
+    TagColorOrangeTextFaint,
+    TagColorOrangeIcon,
+    TagColorOrangeIconAlt
 }
 
 public enum SchemeColorGroup {
@@ -107,6 +113,7 @@ public enum SchemeColorGroup {
     TagColorYellow = SchemeColor.TagColorYellow,
     TagColorRed = SchemeColor.TagColorRed,
     TagColorBlue = SchemeColor.TagColorBlue,
+    TagColorOrange = SchemeColor.TagColorOrange,
 }
 
 public enum RectangleBorder {

@@ -69,9 +69,13 @@ In this mode a one-line banner above the sheet reports the result. Its color dep
 |---|---|---|
 | light yellow | base scenario: the analysis runs, or no unbalanced scenario was found but there is no proof | |
 | light green | base scenario: all scenarios balance, proven | |
-| orange | the shown scenario is balanced, but another scenario is unbalanced | show that scenario |
-| red | the shown scenario is unbalanced; in the base scenario also a failed analysis | back to the base scenario (in a scenario view) |
+| light orange | base scenario: it is balanced, but another scenario is unbalanced | show that scenario |
+| light red | base scenario: it is unbalanced, or the analysis failed | |
+| orange | scenario view: the shown scenario is balanced, but another scenario is unbalanced | show that scenario, back to the base scenario |
+| red | scenario view: the shown scenario is unbalanced | back to the base scenario |
 | green | scenario view: the shown scenario is balanced and no other unbalanced scenario was found, proven or not (for example after the player fixed it) | back to the base scenario |
+
+The banner of the base scenario always has a light color, so that it does not blend with a scenario that the player opened, which has the strong color.
 
 For example: *"The base scenario is balanced, but another scenario cannot be balanced. With some chests full, the factory cannot be balanced."* with the button *Show the failing scenario*. Its tooltip lists the full chests of the witness and the links that it cannot balance, such as *"Tar: a surplus of 0.014/s that nothing can consume"*. Without an unbalanced scenario the banner shows the status of the search and the progress of the worst-case search.
 

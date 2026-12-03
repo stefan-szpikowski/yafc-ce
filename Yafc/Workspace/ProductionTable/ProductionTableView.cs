@@ -1801,8 +1801,9 @@ goodsHaveNoProduction:;
     /// <summary>
     /// Builds the banner of the range analysis. It is shown whenever the mode is on, and it describes the scenario that the sheet shows
     /// and the latest finished analysis: red if the shown scenario is unbalanced, orange if it is balanced but another scenario is unbalanced, green if
-    /// the player balanced the shown scenario, and otherwise the status of the analysis (light green when the balance is proven, light yellow
-    /// while it is not). The sheet never switches to a scenario by itself. The banner is one row; the details are in the tooltip of its text.
+    /// the player balanced the shown scenario, and otherwise the status of the analysis (green when the balance is proven, yellow while it is
+    /// not). The banner of the base scenario always has the light version of its color, so that it does not blend with a scenario that the
+    /// player opened. The sheet never switches to a scenario by itself. The banner is one row; the details are in the tooltip of its text.
     /// </summary>
     private void BuildRangeAnalysisHeader(ImGui gui) {
         if (model == null || !model.rangeAnalysisEnabled) {
@@ -1838,11 +1839,11 @@ goodsHaveNoProduction:;
         }
         else if (witness?.fullChests.Count == 0) {
             // The base scenario itself is unbalanced.
-            BuildRangeAnalysisBanner(gui, SchemeColor.Error, SchemeColor.ErrorText, updating, UnbalancedText(witness), UnbalancedDetails(witness),
+            BuildRangeAnalysisBanner(gui, SchemeColor.TagColorRed, SchemeColor.BackgroundText, updating, UnbalancedText(witness), UnbalancedDetails(witness),
                 LSs.RangeAnalysisConversionHint);
         }
         else if (witness != null) {
-            BuildRangeAnalysisBanner(gui, SchemeColor.Warning, SchemeColor.WarningText, updating,
+            BuildRangeAnalysisBanner(gui, SchemeColor.TagColorOrange, SchemeColor.BackgroundText, updating,
                 LSs.RangeAnalysisNominalBalancedOtherUnbalanced + " " + UnbalancedText(witness), UnbalancedDetails(witness), LSs.RangeAnalysisConversionHint,
                 (LSs.RangeAnalysisShowScenario, () => model.ShowScenario(witness)));
         }
@@ -1852,7 +1853,7 @@ goodsHaveNoProduction:;
             var (status, hint, color) = DescribeRangeAnalysis(model.rangeAnalysis?.result);
             var (background, text) = color switch {
                 SchemeColor.Green => (SchemeColor.TagColorGreen, SchemeColor.BackgroundText),
-                SchemeColor.Error => (SchemeColor.Error, SchemeColor.ErrorText),
+                SchemeColor.Error => (SchemeColor.TagColorRed, SchemeColor.BackgroundText),
                 _ => (SchemeColor.TagColorYellow, SchemeColor.BackgroundText),
             };
             BuildRangeAnalysisBanner(gui, background, text, false, status, hint, null);

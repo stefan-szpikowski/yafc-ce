@@ -163,6 +163,14 @@ public static class RenderingUtils {
         Set(SchemeColor.TagColorBlueIcon, ColorFromHex(0x2196f3));         // Bright blue for icons
         Set(SchemeColor.TagColorBlueIconAlt, ColorFromHex(0x1976d2));      // Darker blue for icons
 
+        // Orange tag
+        Set(SchemeColor.TagColorOrange, ColorFromHex(0xfff2e0));
+        Set(SchemeColor.TagColorOrangeAlt, ColorFromHex(0xfff5e8));
+        Set(SchemeColor.TagColorOrangeText, ColorFromHex(0xa8793f));
+        Set(SchemeColor.TagColorOrangeTextFaint, ColorFromHex(0x0));
+        Set(SchemeColor.TagColorOrangeIcon, ColorFromHex(0xff9800));       // Bright orange for icons
+        Set(SchemeColor.TagColorOrangeIconAlt, ColorFromHex(0xf57c00));    // Darker orange for icons
+
         return colors;
     }
 
@@ -286,6 +294,14 @@ public static class RenderingUtils {
         Set(SchemeColor.TagColorBlueTextFaint, ColorFromHex(0x0));
         Set(SchemeColor.TagColorBlueIcon, ColorFromHex(0x42a5f5));         // Bright blue for dark mode icons
         Set(SchemeColor.TagColorBlueIconAlt, ColorFromHex(0x2196f3));      // Lighter blue for dark mode icons
+
+        // Orange tag
+        Set(SchemeColor.TagColorOrange, ColorFromHex(0x291b0b));
+        Set(SchemeColor.TagColorOrangeAlt, ColorFromHex(0x1a1207));
+        Set(SchemeColor.TagColorOrangeText, MutedGrey);
+        Set(SchemeColor.TagColorOrangeTextFaint, ColorFromHex(0x0));
+        Set(SchemeColor.TagColorOrangeIcon, ColorFromHex(0xffa726));       // Bright orange for dark mode icons
+        Set(SchemeColor.TagColorOrangeIconAlt, ColorFromHex(0xff9800));    // Lighter orange for dark mode icons
 
         return colors;
     }
