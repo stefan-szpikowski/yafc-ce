@@ -221,7 +221,7 @@ public class BalanceProverTests {
         builder.Column((c, 1), (w, 1));
         RangeModel model = builder.Build(Threshold);
         bool[] witness = [false, false, true];
-        using Phase1Lp real = new(model, homogeneousCopy: false);
+        using Phase1Lp real = new(model, RangeCopy.Real);
         StateSolution solution = real.Evaluate(model.ChestAmounts(witness));
         Assert.Equal(StateClass.Unbalanced, solution.status);
 
@@ -236,7 +236,7 @@ public class BalanceProverTests {
     /// </summary>
     private static void AssertMinimalWitness(RangeModel model, StageAResult result) {
         bool[] witness = result.witness!;
-        using Phase1Lp lp = new(model, homogeneousCopy: false);
+        using Phase1Lp lp = new(model, RangeCopy.Real);
         Assert.Equal(StateClass.Unbalanced, lp.Evaluate(model.ChestAmounts(witness)).status);
 
         for (int i = 0; i < witness.Length; i++) {

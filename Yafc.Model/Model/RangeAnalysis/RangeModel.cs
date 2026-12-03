@@ -18,6 +18,23 @@ internal enum RangeRowKind {
 }
 
 /// <summary>
+/// The linear program that a <see cref="Phase1Lp"/> describes: the model itself or one of its copies.
+/// </summary>
+internal enum RangeCopy {
+    /// <summary>The model itself.</summary>
+    Real,
+    /// <summary>The homogeneous copy: the rows that are not chests have the amount 0, and the columns with a limit are removed.</summary>
+    Homogeneous,
+    /// <summary>
+    /// The tangent cone of the model at the zero plan: the plans that are allowed near "nothing runs", scaled up. A row that the zero plan
+    /// satisfies with room to spare does not constrain them, a goal (<see cref="RangeModel.IsGoal"/>) is open in its direction, and the columns
+    /// have no limits. Only the target row of <see cref="Phase1Lp.Evaluate"/> keeps its amount: the target stalls (it cannot get anything at
+    /// all) exactly when that is unbalanced.
+    /// </summary>
+    Cone,
+}
+
+/// <summary>
 /// A desired product of the root table whose amount depends on its output chest: <see cref="min"/> when the chest is full, <see cref="max"/>
 /// when it is requesting.
 /// </summary>
@@ -97,9 +114,18 @@ internal sealed class RangeModel {
             isHomogeneous &= chests[i].min == 0;
         }
 
+        List<int> goals = [];
+
         for (int row = 0; row < rowNames.Length; row++) {
             isHomogeneous &= rowKinds[row] == RangeRowKind.Free || chestOfRow[row] >= 0 || rowAmounts[row] == 0;
+            int chest = chestOfRow[row];
+
+            if (IsGoal(rowKinds[row], chest >= 0 ? chests[chest].max : rowAmounts[row])) {
+                goals.Add(row);
+            }
         }
+
+        goalRows = [.. goals];
 
         foreach (double? limit in columnLimits) {
             isHomogeneous &= limit == null;
@@ -133,6 +159,12 @@ internal sealed class RangeModel {
     /// </summary>
     public bool isHomogeneous { get; }
 
+    /// <summary>
+    /// The rows that are goals (<see cref="IsGoal"/>): the chests that are goals when they request, and the rows with a constant amount that are
+    /// goals, such as fixed targets and desired ingredients.
+    /// </summary>
+    public int[] goalRows { get; }
+
     public int columnCount => columnNames.Length;
     public int rowCount => rowNames.Length;
 
@@ -144,6 +176,18 @@ internal sealed class RangeModel {
         RangeRowKind.AtLeast => (amount, double.PositiveInfinity),
         RangeRowKind.AtMost => (double.NegativeInfinity, amount),
         _ => (double.NegativeInfinity, double.PositiveInfinity),
+    };
+
+    /// <summary>
+    /// Returns <see langword="true"/> if a row of the given kind and amount is a goal: the zero plan does not satisfy it, so the factory must
+    /// deliver something to it (a production, or a consumption for a negative amount). A goal gets between 0 and its amount: a chest that is
+    /// full or requesting, a fixed target, or a desired ingredient that the factory consumes.
+    /// </summary>
+    public static bool IsGoal(RangeRowKind kind, double amount) => kind switch {
+        RangeRowKind.Equal => amount != 0,
+        RangeRowKind.AtLeast => amount > 0,
+        RangeRowKind.AtMost => amount < 0,
+        _ => false,
     };
 
     /// <summary>
@@ -161,25 +205,30 @@ internal sealed class RangeModel {
     }
 
     /// <summary>
-    /// Returns the amount of each row in a state of the real model, or of its homogeneous copy (the rows that are not chests have the
-    /// amount 0).
+    /// Returns the bounds of production minus consumption of a row in a state of the model or of one of its copies.
     /// </summary>
-    public double RowAmount(int row, double[] chestAmounts, bool homogeneousCopy) {
+    /// <param name="target">For <see cref="RangeCopy.Cone"/>: the row that keeps its amount.</param>
+    public (double min, double max) RowBounds(int row, double[] chestAmounts, RangeCopy copy, int target) {
         int chest = chestOfRow[row];
+        double amount = chest >= 0 ? chestAmounts[chest] : copy == RangeCopy.Homogeneous ? 0 : rowAmounts[row];
+        var (min, max) = Bounds(rowKinds[row], amount);
 
-        if (chest >= 0) {
-            return chestAmounts[chest];
+        if (copy == RangeCopy.Cone && row != target) {
+            // Near the zero plan, only the bounds at 0 constrain the plans.
+            return (min < 0 ? double.NegativeInfinity : 0, max > 0 ? double.PositiveInfinity : 0);
         }
 
-        return homogeneousCopy ? 0 : rowAmounts[row];
+        return (min, max);
     }
 
     /// <summary>
-    /// Returns the upper bound of a column in the real model or in its homogeneous copy (where the columns with a limit are removed).
+    /// Returns the upper bound of a column in the model or in one of its copies.
     /// </summary>
-    public double ColumnUpperBound(int column, bool homogeneousCopy) => columnLimits[column] switch {
-        null => double.PositiveInfinity,
-        double limit => homogeneousCopy ? 0 : limit,
+    public double ColumnUpperBound(int column, RangeCopy copy) => (columnLimits[column], copy) switch {
+        (null, _) => double.PositiveInfinity,
+        (double limit, RangeCopy.Real) => limit,
+        (_, RangeCopy.Homogeneous) => 0,
+        (double limit, _) => limit > 0 ? double.PositiveInfinity : 0,
     };
 
     /// <summary>
@@ -206,9 +255,11 @@ internal sealed class RangeModel {
     /// </summary>
     /// <param name="recipesPerSecond">The solution. It must be within the bounds of the columns.</param>
     /// <param name="chestAmounts">The chest amounts of the state.</param>
-    /// <param name="homogeneousCopy">Measure against the homogeneous copy instead of the real model.</param>
+    /// <param name="copy">The model or the copy to measure against.</param>
+    /// <param name="target">For <see cref="RangeCopy.Cone"/>: the row that keeps its amount.</param>
     /// <param name="imbalances">If not <see langword="null"/>, receives the rows that are not balanced.</param>
-    public double Imbalance(double[] recipesPerSecond, double[] chestAmounts, bool homogeneousCopy, List<RangeRowImbalance>? imbalances = null) {
+    public double Imbalance(double[] recipesPerSecond, double[] chestAmounts, RangeCopy copy, int target = -1,
+        List<RangeRowImbalance>? imbalances = null) {
         double[] rowSums = new double[rowCount];
         double[]? throughputs = imbalances == null ? null : new double[rowCount];
 
@@ -235,7 +286,7 @@ internal sealed class RangeModel {
                 continue;
             }
 
-            var (min, max) = Bounds(rowKinds[row], RowAmount(row, chestAmounts, homogeneousCopy));
+            var (min, max) = RowBounds(row, chestAmounts, copy, target);
             double violation = rowSums[row] > max ? rowSums[row] - max : rowSums[row] < min ? rowSums[row] - min : 0;
 
             if (violation != 0) {

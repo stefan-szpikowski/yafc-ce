@@ -50,7 +50,7 @@ internal sealed class RangeModelBuilder {
     /// </summary>
     public static double BruteForceMaximum(RangeModel model, out bool[] worstState) {
         int n = model.chests.Length;
-        using Phase1Lp lp = new(model, homogeneousCopy: false);
+        using Phase1Lp lp = new(model, RangeCopy.Real);
         double maximum = double.NegativeInfinity;
         worstState = new bool[n];
 

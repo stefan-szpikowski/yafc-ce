@@ -32,25 +32,27 @@ internal sealed record StateSolution(StateClass status, double imbalance, double
 /// r ≥ 0, with the columns' limits. Φ is the smallest imbalance of a state; the state is unbalanced if Φ is above the threshold of the model.
 /// </summary>
 /// <remarks>
-/// One instance is reused for many states (warm start): a state only changes the bounds of the chest rows. It can describe the real model or its
-/// homogeneous copy, in which the rows that are not chests have the amount 0 and the columns with a limit are removed.
+/// One instance is reused for many states (warm start): a state only changes the bounds of the chest rows (and of the target row of the cone).
+/// It can describe the real model or one of its copies (<see cref="RangeCopy"/>).
 /// The LP is solved in the scale of <see cref="RangeModel.solverFactor"/>, and its results are scaled back. The default (strict) tolerances of
 /// GLOP are used, not the relaxed ones of the normal solve.
 /// </remarks>
 internal sealed class Phase1Lp : IDisposable {
     private readonly RangeModel model;
-    private readonly bool homogeneousCopy;
+    private readonly RangeCopy copy;
     private readonly bool dualSimplex;
     private readonly Solver solver;
     private readonly Variable[] vars;
     private readonly Constraint?[] constraints;
+    /// <summary>The target row of the cone whose bounds are set, or -1.</summary>
+    private int target = -1;
 
-    /// <param name="homogeneousCopy">Describe the homogeneous copy of the model instead of the model.</param>
+    /// <param name="copy">The model or the copy that this describes.</param>
     /// <param name="dualSimplex">Use the dual simplex (the primal simplex returned ABNORMAL for some states in the benchmark). The retry
     /// of a failed solve uses the other simplex.</param>
-    public Phase1Lp(RangeModel model, bool homogeneousCopy, bool dualSimplex = true) {
+    public Phase1Lp(RangeModel model, RangeCopy copy, bool dualSimplex = true) {
         this.model = model;
-        this.homogeneousCopy = homogeneousCopy;
+        this.copy = copy;
         this.dualSimplex = dualSimplex;
         solver = CreateGlop(dualSimplex, IterationLimit(model));
         Objective objective = solver.Objective();
@@ -58,7 +60,7 @@ internal sealed class Phase1Lp : IDisposable {
         vars = new Variable[model.columnCount];
 
         for (int column = 0; column < vars.Length; column++) {
-            vars[column] = solver.MakeNumVar(0, model.ColumnUpperBound(column, homogeneousCopy) * model.solverFactor, model.columnNames[column]);
+            vars[column] = solver.MakeNumVar(0, model.ColumnUpperBound(column, copy) * model.solverFactor, model.columnNames[column]);
         }
 
         constraints = new Constraint?[model.rowCount];
@@ -109,7 +111,7 @@ internal sealed class Phase1Lp : IDisposable {
     internal static long IterationLimit(RangeModel model) => Math.Max(10_000, 10L * ((3L * model.rowCount) + model.columnCount));
 
     private void SetRowBounds(int row, double[] chestAmounts) {
-        var (min, max) = RangeModel.Bounds(model.rowKinds[row], model.RowAmount(row, chestAmounts, homogeneousCopy));
+        var (min, max) = model.RowBounds(row, chestAmounts, copy, target);
         double factor = model.solverFactor;
         constraints[row]!.SetBounds(min * factor, max * factor); // null-forgiving: only called for rows that are not free.
     }
@@ -119,19 +121,31 @@ internal sealed class Phase1Lp : IDisposable {
     /// objective value, is retried once in a fresh instance with the other simplex; if that fails too, the state is
     /// <see cref="StateClass.Unknown"/>.
     /// </summary>
-    public StateSolution Evaluate(double[] chestAmounts) {
-        StateSolution solution = SolveOnce(chestAmounts);
+    /// <param name="target">For <see cref="RangeCopy.Cone"/>: the row that keeps its amount, a goal.</param>
+    public StateSolution Evaluate(double[] chestAmounts, int target = -1) {
+        StateSolution solution = SolveOnce(chestAmounts, target);
 
         if (solution.status != StateClass.Unknown) {
             return solution;
         }
 
-        using Phase1Lp retry = new(model, homogeneousCopy, !dualSimplex);
+        using Phase1Lp retry = new(model, copy, !dualSimplex);
 
-        return retry.SolveOnce(chestAmounts);
+        return retry.SolveOnce(chestAmounts, target);
     }
 
-    private StateSolution SolveOnce(double[] chestAmounts) {
+    private StateSolution SolveOnce(double[] chestAmounts, int newTarget) {
+        if (newTarget != target) {
+            int oldTarget = target;
+            target = newTarget;
+
+            foreach (int row in (ReadOnlySpan<int>)[oldTarget, newTarget]) {
+                if (row >= 0 && constraints[row] != null) {
+                    SetRowBounds(row, chestAmounts);
+                }
+            }
+        }
+
         foreach (var chest in model.chests) {
             SetRowBounds(chest.row, chestAmounts);
         }
@@ -147,10 +161,10 @@ internal sealed class Phase1Lp : IDisposable {
 
         for (int column = 0; column < vars.Length; column++) {
             // The solution may be outside the bounds by the solver's tolerance; the direct check of the imbalance needs an exact solution.
-            recipesPerSecond[column] = Math.Clamp(vars[column].SolutionValue() / model.solverFactor, 0, model.ColumnUpperBound(column, homogeneousCopy));
+            recipesPerSecond[column] = Math.Clamp(vars[column].SolutionValue() / model.solverFactor, 0, model.ColumnUpperBound(column, copy));
         }
 
-        double residual = model.Imbalance(recipesPerSecond, chestAmounts, homogeneousCopy);
+        double residual = model.Imbalance(recipesPerSecond, chestAmounts, copy, target);
         StateClass state = residual <= model.threshold ? StateClass.Balanced : imbalance > model.threshold ? StateClass.Unbalanced : StateClass.Unknown;
 
         return new StateSolution(state, imbalance, residual, recipesPerSecond, chestAmounts);
@@ -159,11 +173,11 @@ internal sealed class Phase1Lp : IDisposable {
     /// <summary>
     /// Returns the rows that a solution leaves unbalanced, the largest first.
     /// </summary>
-    public static List<RangeRowImbalance> Imbalances(RangeModel model, StateSolution solution, bool homogeneousCopy = false) {
+    public static List<RangeRowImbalance> Imbalances(RangeModel model, StateSolution solution) {
         List<RangeRowImbalance> imbalances = [];
 
         if (solution.recipesPerSecond != null) {
-            _ = model.Imbalance(solution.recipesPerSecond, solution.chestAmounts, homogeneousCopy, imbalances);
+            _ = model.Imbalance(solution.recipesPerSecond, solution.chestAmounts, RangeCopy.Real, imbalances: imbalances);
         }
 
         imbalances.Sort((a, b) => Math.Abs(b.amount).CompareTo(Math.Abs(a.amount)));

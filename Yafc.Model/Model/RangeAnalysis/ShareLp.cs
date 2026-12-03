@@ -1,0 +1,127 @@
+﻿using System;
+using Google.OrTools.LinearSolver;
+
+namespace Yafc.Model;
+
+/// <summary>
+/// The share LP of a state: λ* = the largest share λ such that every goal (<see cref="RangeModel.IsGoal"/>) gets at least λ times its amount in
+/// the state, while the sum of the imbalances of all rows stays within the threshold of the model. A goal gets between 0 and its amount: a full
+/// chest at most its minimum, a requesting chest at most its maximum, a fixed target or a desired ingredient at most its amount.
+/// </summary>
+/// <remarks>
+/// λ* is 1 exactly when the state is balanced (up to the threshold), and it is the share of every goal at an equal split when it is not. It
+/// ranks the unbalanced states; whether a state is unbalanced is decided by the <see cref="Phase1Lp"/> alone.
+/// Like the <see cref="Phase1Lp"/>, one instance is reused for many states, and the LP is solved in the scale of
+/// <see cref="RangeModel.solverFactor"/>.
+/// </remarks>
+internal sealed class ShareLp : IDisposable {
+    private readonly RangeModel model;
+    private readonly bool dualSimplex;
+    private readonly Solver solver;
+    private readonly Variable share;
+    private readonly Constraint?[] rows;
+    /// <summary>For each goal row: the delivery to the goal.</summary>
+    private readonly Variable?[] deliveries;
+    /// <summary>For each goal row: delivery - λ × amount ≥ 0.</summary>
+    private readonly Constraint?[] minimums;
+
+    /// <param name="dualSimplex">Use the dual simplex; the retry of a failed solve uses the other one.</param>
+    public ShareLp(RangeModel model, bool dualSimplex = true) {
+        this.model = model;
+        this.dualSimplex = dualSimplex;
+        solver = Phase1Lp.CreateGlop(dualSimplex, Phase1Lp.IterationLimit(model));
+        share = solver.MakeNumVar(0, 1, "share");
+        solver.Objective().SetCoefficient(share, 1);
+        solver.Objective().SetMaximization();
+        Constraint budget = solver.MakeConstraint(0, model.threshold * model.solverFactor, "budget");
+        rows = new Constraint?[model.rowCount];
+        deliveries = new Variable?[model.rowCount];
+        minimums = new Constraint?[model.rowCount];
+        double[] zeroChests = new double[model.chests.Length];
+
+        for (int row = 0; row < model.rowCount; row++) {
+            if (model.rowKinds[row] == RangeRowKind.Free) {
+                continue;
+            }
+
+            Constraint constraint = solver.MakeConstraint(double.NegativeInfinity, double.PositiveInfinity, model.rowNames[row]);
+            Variable positive = solver.MakeNumVar(0, double.PositiveInfinity, "s+" + row);
+            Variable negative = solver.MakeNumVar(0, double.PositiveInfinity, "s-" + row);
+            constraint.SetCoefficient(positive, 1);
+            constraint.SetCoefficient(negative, -1);
+            budget.SetCoefficient(positive, 1);
+            budget.SetCoefficient(negative, 1);
+            rows[row] = constraint;
+            SetRowBounds(row, zeroChests);
+        }
+
+        foreach (int row in model.goalRows) {
+            // The goal's amount is replaced by its delivery: production minus consumption, minus the delivery, is within the bounds of 0.
+            var (min, max) = RangeModel.Bounds(model.rowKinds[row], 0);
+            Constraint constraint = rows[row]!; // null-forgiving: goal rows are not free.
+            constraint.SetBounds(min, max);
+            Variable delivery = solver.MakeNumVar(0, 0, "a" + row);
+            constraint.SetCoefficient(delivery, model.chestOfRow[row] >= 0 ? -1 : -Math.Sign(model.rowAmounts[row]));
+            Constraint minimum = solver.MakeConstraint(0, double.PositiveInfinity, "share" + row);
+            minimum.SetCoefficient(delivery, 1);
+            deliveries[row] = delivery;
+            minimums[row] = minimum;
+
+            if (model.chestOfRow[row] < 0) {
+                SetGoalAmount(row, Math.Abs(model.rowAmounts[row]));
+            }
+        }
+
+        for (int column = 0; column < model.columnCount; column++) {
+            Variable variable = solver.MakeNumVar(0, model.ColumnUpperBound(column, RangeCopy.Real) * model.solverFactor, model.columnNames[column]);
+
+            foreach (var (row, amount) in model.columnEntries[column]) {
+                rows[row]!.SetCoefficient(variable, amount); // null-forgiving: entries are never on free rows.
+            }
+        }
+    }
+
+    private void SetRowBounds(int row, double[] chestAmounts) {
+        var (min, max) = model.RowBounds(row, chestAmounts, RangeCopy.Real, -1);
+        rows[row]!.SetBounds(min * model.solverFactor, max * model.solverFactor); // null-forgiving: only called for rows that are not free.
+    }
+
+    /// <summary>Sets the amount of a goal row: its delivery is between 0 and the amount, and at least λ times the amount.</summary>
+    private void SetGoalAmount(int row, double amount) {
+        double scaled = amount * model.solverFactor;
+        deliveries[row]!.SetBounds(0, scaled); // null-forgiving: only called for goal rows.
+        minimums[row]!.SetCoefficient(share, -scaled);
+    }
+
+    /// <summary>
+    /// Returns λ* of the state with the given chest amounts, or NaN if the solver failed, also after a retry with the other simplex.
+    /// </summary>
+    public double Evaluate(double[] chestAmounts) {
+        double result = SolveOnce(chestAmounts);
+
+        if (!double.IsNaN(result)) {
+            return result;
+        }
+
+        using ShareLp retry = new(model, !dualSimplex);
+
+        return retry.SolveOnce(chestAmounts);
+    }
+
+    private double SolveOnce(double[] chestAmounts) {
+        for (int i = 0; i < model.chests.Length; i++) {
+            int row = model.chests[i].row;
+
+            if (deliveries[row] != null) {
+                SetGoalAmount(row, chestAmounts[i]);
+            }
+            else {
+                SetRowBounds(row, chestAmounts);
+            }
+        }
+
+        return solver.Solve() == Solver.ResultStatus.OPTIMAL ? share.SolutionValue() : double.NaN;
+    }
+
+    public void Dispose() => solver.Dispose();
+}

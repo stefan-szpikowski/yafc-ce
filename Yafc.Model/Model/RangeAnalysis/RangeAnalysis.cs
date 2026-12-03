@@ -299,7 +299,7 @@ public sealed class RangeAnalysis {
     /// Evaluates one state with its own phase-1 linear program.
     /// </summary>
     private static ChestScenario Evaluate(RangeModel model, bool[] state) {
-        using Phase1Lp real = new(model, homogeneousCopy: false);
+        using Phase1Lp real = new(model, RangeCopy.Real);
 
         return Scenario(model, state, real.Evaluate(model.ChestAmounts(state)));
     }

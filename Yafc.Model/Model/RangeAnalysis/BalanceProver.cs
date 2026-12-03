@@ -47,7 +47,7 @@ internal static class BalanceProver {
     /// <param name="token">Cancels the analysis by throwing <see cref="OperationCanceledException"/>.</param>
     public static StageAResult Run(RangeModel model, IReadOnlyList<bool[]>? recheck, CancellationToken token) {
         int n = model.chests.Length;
-        using Phase1Lp real = new(model, homogeneousCopy: false);
+        using Phase1Lp real = new(model, RangeCopy.Real);
 
         foreach (bool[] state in recheck ?? []) {
             token.ThrowIfCancellationRequested();
@@ -78,7 +78,7 @@ internal static class BalanceProver {
         }
 
         double bound = baseState.status == StateClass.Balanced ? baseState.residual : double.PositiveInfinity;
-        using (Phase1Lp copy = new(model, homogeneousCopy: true)) {
+        using (Phase1Lp copy = new(model, RangeCopy.Homogeneous)) {
             for (int i = 0; i < n; i++) {
                 token.ThrowIfCancellationRequested();
                 double[] amounts = new double[n];
