@@ -1804,10 +1804,10 @@ goodsHaveNoProduction:;
 
     /// <summary>
     /// Builds the banner of the range analysis. It is shown whenever the mode is on, and it describes the scenario that the sheet shows
-    /// and the latest result of the analysis: red if the shown scenario is unbalanced, orange if it is balanced but another scenario is
-    /// unbalanced, green if the player balanced the shown scenario, and otherwise the status of the analysis (green when the balance is proven,
-    /// yellow while it is not). The banner of the base scenario always has the light version of its color, so that it does not blend with a
-    /// scenario that the player opened. The sheet never switches to a scenario by itself: the banner links to the witness that the player
+    /// and the latest result of the analysis: red if the shown scenario stalls, orange if it slows down, yellow if it is balanced but another
+    /// scenario is unbalanced or the balance is not proven, grey while the analysis runs and found nothing, and green when the balance is proven.
+    /// The banner of the base scenario always has the light version of its color, so that it does not blend with a scenario that the player
+    /// opened. The sheet never switches to a scenario by itself: the banner links to the witness that the player
     /// opened (or else the best one), and to a worse witness found later. The banner is one row; the details are in the tooltip of its text.
     /// </summary>
     private void BuildRangeAnalysisHeader(ImGui gui) {
@@ -1872,33 +1872,48 @@ goodsHaveNoProduction:;
             List<BannerRow> rows = [new(UnbalancedText(described, shown != null), UnbalancedDetails(described), back)];
             rows.AddRange(links.Select(l => new BannerRow(l.worse ? WorseScenarioText(l.scenario) : OtherScenarioText(l.scenario), UnbalancedDetails(l.scenario),
                 [l.button])));
-            BuildRangeAnalysisBanner(gui, shown == null ? SchemeColor.BannerRed : SchemeColor.Error,
-                shown == null ? SchemeColor.BackgroundText : SchemeColor.ErrorText, updating, UnbalancedHelp(described), [.. rows]);
+            // An imbalance of unknown kind may be a stall.
+            BannerColor color = described.stall || double.IsNaN(described.share) ? BannerColor.Red : BannerColor.Orange;
+            BuildRangeAnalysisBanner(gui, color, shown == null, updating, UnbalancedHelp(described), [.. rows]);
         }
         else if (target != null) {
             string clause = OtherScenarioClause(target);
             string text = (shown != null ? LSs.RangeAnalysisScenarioBalancedBut : LSs.RangeAnalysisNominalBalanced).L(clause);
 
-            BuildRangeAnalysisBanner(gui, shown == null ? SchemeColor.TagColorOrange : SchemeColor.BannerOrangeStrong,
-                shown == null ? SchemeColor.BackgroundText : SchemeColor.PureForeground, updating, LSs.RangeAnalysisConversionHint,
+            BuildRangeAnalysisBanner(gui, BannerColor.Yellow, shown == null, updating, LSs.RangeAnalysisConversionHint,
                 new BannerRow(text, UnbalancedDetails(target), [.. links.Select(l => l.button).Reverse(), .. back]));
         }
         else if (shown != null) {
-            BuildRangeAnalysisBanner(gui, SchemeColor.BannerGreenStrong, SchemeColor.PureForeground, updating, null,
+            BuildRangeAnalysisBanner(gui, updating ? BannerColor.Grey : StatusColor(analysis?.result), false, updating, null,
                 new BannerRow(LSs.RangeAnalysisScenarioBalanced, ChestsDetails(shown), back));
         }
         else {
-            // No unbalanced scenario (yet): the status of the analysis, which the button of the mode also shows. A light color, so that the banner does not
-            // blend with the tabs above it.
-            var (status, hint, color) = DescribeRangeAnalysis(analysis?.result);
-            var (background, text) = color switch {
-                SchemeColor.Green => (SchemeColor.BannerGreen, SchemeColor.BackgroundText),
-                SchemeColor.Error => (SchemeColor.BannerRed, SchemeColor.BackgroundText),
-                _ => (SchemeColor.BannerYellow, SchemeColor.BackgroundText),
-            };
-            BuildRangeAnalysisBanner(gui, background, text, false, null, new BannerRow(status, hint, []));
+            // No unbalanced scenario (yet): the status of the analysis, which the button of the mode also shows.
+            var (status, hint, _) = DescribeRangeAnalysis(analysis?.result);
+            BuildRangeAnalysisBanner(gui, StatusColor(analysis?.result), true, false, null, new BannerRow(status, hint, []));
         }
     }
+
+    /// <summary>The color of the banner, by the state of the shown scenario and the result of the analysis.</summary>
+    private enum BannerColor { Red, Orange, Yellow, Grey, Green }
+
+    /// <summary>Returns the color of the banner that shows the status of the analysis, when no unbalanced scenario is known.</summary>
+    private static BannerColor StatusColor(RangeAnalysisResult? result) => result switch {
+        null or { isRunning: true } => BannerColor.Grey,
+        { status: RangeAnalysisStatus.BalanceProven } => BannerColor.Green,
+        { status: RangeAnalysisStatus.BalanceNotProven } => BannerColor.Yellow,
+        { status: RangeAnalysisStatus.SlowdownFound } => BannerColor.Orange,
+        _ => BannerColor.Red,
+    };
+
+    /// <summary>Returns the background and text colors of a banner: <paramref name="light"/> for the base scenario.</summary>
+    private static (SchemeColor background, SchemeColor text) BannerSchemeColors(BannerColor color, bool light) => color switch {
+        BannerColor.Red => light ? (SchemeColor.BannerRed, SchemeColor.BackgroundText) : (SchemeColor.Error, SchemeColor.ErrorText),
+        BannerColor.Orange => light ? (SchemeColor.TagColorOrange, SchemeColor.BackgroundText) : (SchemeColor.BannerOrangeStrong, SchemeColor.PureForeground),
+        BannerColor.Yellow => light ? (SchemeColor.BannerYellow, SchemeColor.BackgroundText) : (SchemeColor.BannerYellowStrong, SchemeColor.PureForeground),
+        BannerColor.Grey => light ? (SchemeColor.BannerGrey, SchemeColor.BackgroundText) : (SchemeColor.BannerGreyStrong, SchemeColor.PureForeground),
+        _ => light ? (SchemeColor.BannerGreen, SchemeColor.BackgroundText) : (SchemeColor.BannerGreenStrong, SchemeColor.PureForeground),
+    };
 
     /// <summary>Returns the label of the button that shows <paramref name="scenario"/> (<paramref name="worse"/>: than the one shown).</summary>
     private static string ShowLabel(ChestScenario scenario, bool worse) => scenario.stall ? LSs.RangeAnalysisShowStall
@@ -2034,7 +2049,7 @@ goodsHaveNoProduction:;
             case RangeAnalysisStatus.StallFound:
                 return (LSs.RangeAnalysisStallFound, null, SchemeColor.Error);
             case RangeAnalysisStatus.SlowdownFound:
-                return (LSs.RangeAnalysisSlowdownFound, null, SchemeColor.Error);
+                return (LSs.RangeAnalysisSlowdownFound, null, SchemeColor.WarningIcon);
             case RangeAnalysisStatus.BalanceProven:
                 return (LSs.RangeAnalysisProven, LSs.RangeAnalysisProvenHint, SchemeColor.Green);
             case RangeAnalysisStatus.BalanceNotProven when result.noStallProven:
@@ -2058,8 +2073,8 @@ goodsHaveNoProduction:;
     /// text high.
     /// </summary>
     /// <param name="help">The tooltip of the help icon, or <see langword="null"/> for no icon.</param>
-    private static void BuildRangeAnalysisBanner(ImGui gui, SchemeColor background, SchemeColor text, bool updating, string? help,
-        params BannerRow[] rows) {
+    private static void BuildRangeAnalysisBanner(ImGui gui, BannerColor color, bool light, bool updating, string? help, params BannerRow[] rows) {
+        var (background, text) = BannerSchemeColors(color, light);
 
         using (gui.EnterGroup(new Padding(0.5f, 0.2f), RectAllocator.LeftAlign, text)) {
             for (int i = 0; i < rows.Length; i++) {

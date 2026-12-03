@@ -103,7 +103,10 @@ public enum SchemeColor {
     BannerOrangeStrong,
     BannerGreen,
     BannerGreenStrong,
-    BannerYellow
+    BannerYellow,
+    BannerYellowStrong,
+    BannerGrey,
+    BannerGreyStrong
 }
 
 public enum SchemeColorGroup {
