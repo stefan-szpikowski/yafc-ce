@@ -319,8 +319,8 @@ public static class RenderingUtils {
         Set(SchemeColor.BannerGreenStrong, ColorFromHex(0x2e7d32));
         Set(SchemeColor.BannerOrangeStrong, ColorFromHex(0xa85a00));
         Set(SchemeColor.BannerYellow, ColorFromHex(0x544a16));
-        Set(SchemeColor.BannerYellowStrong, ColorFromHex(0x6b5a00));
-        Set(SchemeColor.BannerGrey, ColorFromHex(0x343434));
+        Set(SchemeColor.BannerYellowStrong, ColorFromHex(0x8c7600));
+        Set(SchemeColor.BannerGrey, ColorFromHex(0x484848));
         Set(SchemeColor.BannerGreyStrong, ColorFromHex(0x6a6a6a));
 
         return colors;
