@@ -9,7 +9,8 @@ namespace Yafc.Model;
 
 /// <summary>
 /// Stage B of the range analysis: an anytime search for the largest recipes per second of every row and the largest flows over the
-/// chest states. It reports lower bounds with the states that produced them ("worst case found"). Unbalanced states are not sized.
+/// chest states. It reports lower bounds with the states that produced them ("worst case found"). Unbalanced states are not sized; they are
+/// passed on, so that Stage A can rank them.
 /// See "Worst-case search (Stage B)" in Docs/OutputChestModeRFC.md.
 /// </summary>
 /// <remarks>
@@ -38,6 +39,7 @@ internal sealed class SizingSearch : IDisposable {
     private readonly SizingAccumulator accumulator;
     private readonly HashSet<string> visited = [];
     private readonly Action<RangeSizing>? progress;
+    private readonly Action<bool[]>? unbalancedFound;
     private readonly CancellationToken token;
     private readonly IReadOnlyList<bool[]> firstStates;
     private readonly Stopwatch sinceProgress = Stopwatch.StartNew();
@@ -46,12 +48,15 @@ internal sealed class SizingSearch : IDisposable {
     /// <param name="firstStates">The states to size right after the nominal state: the scenario that the sheet shows and the scenarios that the
     /// player viewed before.</param>
     /// <param name="progress">Receives snapshots of the maxima while the search runs, at most once per <see cref="progressInterval"/>.</param>
+    /// <param name="unbalancedFound">Receives each unbalanced state that the search meets, on the thread of the search.</param>
     /// <param name="token">Cancels the search by throwing <see cref="OperationCanceledException"/>.</param>
-    public SizingSearch(RangeModel model, IReadOnlyList<bool[]>? firstStates, Action<RangeSizing>? progress, CancellationToken token) {
+    public SizingSearch(RangeModel model, IReadOnlyList<bool[]>? firstStates, Action<RangeSizing>? progress, Action<bool[]>? unbalancedFound,
+        CancellationToken token) {
 
         this.model = model;
         this.firstStates = firstStates ?? [];
         this.progress = progress;
+        this.unbalancedFound = unbalancedFound;
         this.token = token;
         evaluator = new StateEvaluator(model);
         accumulator = new SizingAccumulator(model);
@@ -219,6 +224,9 @@ internal sealed class SizingSearch : IDisposable {
 
         if (result is { status: StateClass.Balanced, recipesPerSecond: double[] solution }) {
             improved = accumulator.Record(state, amounts, solution) ? solution : null;
+        }
+        else if (result.status == StateClass.Unbalanced) {
+            unbalancedFound?.Invoke((bool[])state.Clone());
         }
 
         if (progress != null && sinceProgress.Elapsed >= progressInterval) {

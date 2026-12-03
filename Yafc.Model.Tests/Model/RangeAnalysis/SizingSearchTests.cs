@@ -26,23 +26,27 @@ public class SizingSearchTests {
         return RangeModelBuilder.WithCosts(builder.Build(Threshold), [1, 1, 5]);
     }
 
-    private static RangeSizing Search(RangeModel model) {
-        using SizingSearch search = new(model, null, null, CancellationToken.None);
+    private static RangeSizing Search(RangeModel model, Action<bool[]> unbalancedFound = null) {
+        using SizingSearch search = new(model, null, null, unbalancedFound, CancellationToken.None);
 
         return search.Run();
     }
 
     private static bool[] AllRequesting(RangeModel model) => [.. model.chests.Select(_ => true)];
 
-    [Fact]
-    public void Search_FindsTheWorstCase_AndSkipsTheUnbalancedState() {
-        RangeModel model = WasteConsumer();
+    private static string Key(bool[] state) => string.Concat(state.Select(requesting => requesting ? '1' : '0'));
 
-        RangeSizing sizing = Search(model);
+    [Fact]
+    public void Search_FindsTheWorstCase_AndPassesOnTheUnbalancedState() {
+        RangeModel model = WasteConsumer();
+        List<bool[]> unbalanced = [];
+
+        RangeSizing sizing = Search(model, unbalanced.Add);
 
         Assert.True(sizing.isFinished);
         // All four states were evaluated; one of them ("B full") is unbalanced, so three were sized.
         Assert.Equal(3, sizing.stateCount);
+        Assert.Equal([true, false], Assert.Single(unbalanced));
         // B-alt runs only when chest A is full.
         Assert.Equal(1, MaximumOf(sizing, 2).value, 6);
         Assert.Equal([false, true], MaximumOf(sizing, 2).state);
@@ -56,7 +60,7 @@ public class SizingSearchTests {
         // The player shows the state "chest A full", in which B-alt runs; the first snapshot must already have that maximum.
         RangeModel model = WasteConsumer();
         List<RangeSizing> snapshots = [];
-        using SizingSearch search = new(model, [[false, true]], snapshots.Add, CancellationToken.None);
+        using SizingSearch search = new(model, [[false, true]], snapshots.Add, null, CancellationToken.None);
 
         _ = search.Run();
 
@@ -101,7 +105,7 @@ public class SizingSearchTests {
 
     /// <summary>
     /// For up to five chests, the simple states (at most two chests changed from "all requesting" or from "all full") are all the states, so
-    /// the search must find the same maxima as brute force.
+    /// the search must find the same maxima and unbalanced states as brute force.
     /// </summary>
     [Theory]
     [InlineData(1)]
@@ -121,10 +125,12 @@ public class SizingSearchTests {
 
             // Distinct costs make the optimum of each state unique, so the order of the solves does not matter.
             RangeModel model = RangeModelBuilder.WithCosts(random1, [.. random1.columnNames.Select(_ => 0.5 + random.NextDouble())]);
-            RangeSizing sizing = Search(model);
+            List<bool[]> unbalanced = [];
+            RangeSizing sizing = Search(model, unbalanced.Add);
 
             double[] maximum = Enumerable.Repeat(double.NegativeInfinity, model.columnCount).ToArray();
             int n = model.chests.Length;
+            HashSet<string> expected = [];
             using StateEvaluator evaluator = new(model);
 
             for (int mask = 0; mask < 1 << n; mask++) {
@@ -132,12 +138,20 @@ public class SizingSearchTests {
                 StateResult result = evaluator.Evaluate(model.ChestAmounts(state));
                 Assert.NotEqual(StateClass.Unknown, result.status);
 
+                if (result.status == StateClass.Unbalanced) {
+                    _ = expected.Add(Key(state));
+                }
+
                 if (result.recipesPerSecond is double[] solution) {
                     for (int column = 0; column < solution.Length; column++) {
                         maximum[column] = Math.Max(maximum[column], solution[column]);
                     }
                 }
             }
+
+            // Each state once.
+            Assert.Equal(expected.Count, unbalanced.Count);
+            Assert.Equal(expected, unbalanced.Select(Key).ToHashSet());
 
             for (int column = 0; column < model.columnCount; column++) {
                 if (double.IsNegativeInfinity(maximum[column])) {
