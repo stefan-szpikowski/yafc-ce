@@ -50,6 +50,12 @@ $\Phi = 0$ means that the scenario balances. In the scenario "resin chest full" 
 
 **Which description?** Both descriptions of the "resin chest full" deadlock above have the smallest imbalance, but only one of them helps the player: "the coke chest does not get its coke" is true of every unbalanced scenario and says nothing about the cause, while "1 tar per second that nothing can consume" points at it. So when YAFC describes an unbalanced scenario, it solves one more LP: among the descriptions with the smallest imbalance, the one on the cheapest goods, where a chest counts as very expensive. That LP names the tar.
 
+**Stop or slow down?** An unbalanced scenario can mean two different things in the game. In the tar factory with the resin chest full, the coke chest gets nothing: the coking line **stalls**. Now give the factory a tar void that can destroy only half a tar per second. Then coking can run at half speed, and the coke chest gets half of its coke: the factory does not stop, it **slows down**. YAFC tells the two apart.
+
+A chest stalls when it cannot get anything at all, not even a little. For "a little", only the limits that bite at once matter: a void that can destroy half a tar per second can certainly destroy a little, and a machine count that allows half speed allows a little. Drop all the room that is left near "nothing runs", and plans can be scaled again (mathematicians call this the *tangent cone* of the equations at zero). In it the question is the old one: is the chest's amount unbalanced? Closing more chests only removes options, so a chest that stalls in some scenario stalls when all other chests are full: one LP per chest finds every chest that can ever stall.
+
+For a slowdown, YAFC reports the **share at an equal split**: the largest share λ such that every chest can get λ times its amount at the same time, an LP again. With the half-size void, λ = 50%. The game will not share exactly like that (some lines get more, others less), but λ says how much the factory can deliver to everything at once, and it ranks the slowdowns: the worst one has the lowest λ.
+
 ## 4. Why "full or requesting" is enough: convexity
 
 A real chest is not just full or requesting: it fills slowly, a machine runs at 37%, the factory switches between states. Why is it enough to look at the two extremes?
@@ -93,7 +99,7 @@ The right inequality is the adding argument: a scenario with some chests request
 What this buys:
 * **A proof in $N + 1$ LPs.** If every chest alone balances (up to rounding errors), *no* scenario is unbalanced: the sum of the single-chest imbalances is 0. With 49 chests: 50 LPs instead of $5.6 \times 10^{14}$. (The +1 is the scenario "all chests full": trivially balanced on this kind of sheet, but needed on the others, see the end of this section.)
 * **A witness in $N + 1$ LPs.** If one chest alone is unbalanced, that scenario is the *witness*: the unbalanced scenario that YAFC shows to the player as an example.
-* **A surprise.** On such a sheet an unbalanced scenario exists *exactly* when some single chest alone is unbalanced. Combinations of chests could only matter if rounding errors added up, so on such a sheet the shortcut decides.
+* **A surprise.** On such a sheet an unbalanced scenario exists *exactly* when some single chest alone is unbalanced. Combinations of chests could only matter if rounding errors added up, so on such a sheet the shortcut decides. A chest alone is unbalanced here exactly when it stalls (section 3), so a sheet of this kind without stalls balances in every scenario.
 
 In the tar factory, both chests alone are unbalanced ($\Phi = 1$ each), so YAFC shows "only the resin chest requests" or "only the coke chest requests" at once. Add a **tar void** (a recipe that destroys tar) and a **tar from oil** recipe (another, more expensive tar source): now each chest alone balances, the sum is 0, and every scenario of the sheet is proven balanced with three LPs.
 
@@ -101,13 +107,15 @@ When other goods have fixed amounts too, plans no longer scale, but the trick st
 
 ## 6. When the shortcut does not decide
 
-On sheets with other fixed amounts the shortcut can fail to decide, because the copy of section 5 leaves out the rows with a fixed number of machines: a chest alone may then fail in the copy although the real scenario balances. In general this question is hard (NP-hard): no method is known that is always fast. YAFC then says "no unbalanced scenario found; not proven". The search for the worst cases (section 8) still evaluates thousands of scenarios and reports every unbalanced scenario that it meets.
+On sheets with other fixed amounts the shortcut can fail to decide, because the copy of section 5 leaves out the rows with a fixed number of machines: a chest alone may then fail in the copy although the real scenario balances. In general this question is hard (NP-hard): no method is known that is always fast. YAFC still knows every possible stall (section 3), and looks for the worst slowdown among a few scenarios: the ones that the player viewed, all chests requesting, all full, and each chest alone. If none of them is unbalanced, it says "no stall; no slowdown found, not proven". The search for the worst cases (section 8) still evaluates thousands of scenarios and reports every unbalanced scenario that it meets.
 
 A full search of all scenarios at once exists. By LP *duality*, the smallest imbalance of a scenario equals the value of the best *certificate*: prices for the goods such that no recipe creates value, applied to what the chests want. The rules for the prices do not depend on the scenario, so one mixed-integer program can search the prices and the scenario together; chemical engineers know this as the *flexibility test* of a process plant. It was tried, and it is left to a separate proposal: it needs a native solver and its own numerical care.
 
 ## 7. Making the answer readable
 
 An unbalanced scenario that a search finds is often a strange one: in a test on the sample sheet, 48 of its 49 chests were full. That is a correct but useless example. So YAFC simplifies it: it switches the full chests back to requesting, one at a time, and keeps each change if the scenario is still unbalanced. In that test 5 full chests were left. Switching a chest to requesting can create an imbalance as well as remove one. In the tar factory, "both chests full" balances (nothing runs), but switching the coke chest to requesting gives "only the resin chest full", a deadlock. So a chest that had to stay full early on might be switchable after later changes, and YAFC repeats the round until nothing changes. In the result, no single full chest can be switched back any more. It is still not necessarily the smallest possible example (finding that would be another hard search), but it has few full chests, and it looks like the sheet that the player knows.
+
+A stall is simplified for the chest that stalls: a change is kept if that chest still gets nothing. Opening a chest only adds options, so here one round suffices. A slowdown is simplified only as long as its share does not rise, so the simpler example is as bad as the one found. Among several stalls, YAFC shows the one with the fewest full chests.
 
 ## 8. Worst-case machine counts: a harder question
 
