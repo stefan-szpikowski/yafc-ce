@@ -156,14 +156,42 @@ public class BalanceProverTests {
     }
 
     [Fact]
-    public void Recheck_ReturnsTheFirstKnownStateThatIsStillUnbalanced() {
+    public void CappedVoid_ReportsTheShareOfTheSlowdown() {
         RangeModel model = WasteConsumer(voidLimit: 0.5);
-        bool[] shown = [true, false];
 
-        StageAResult result = BalanceProver.Run(model, [[false, false], shown], CancellationToken.None);
+        StageAResult result = RangeModelBuilder.RunStageA(model);
 
         Assert.Equal(StageAStatus.Slowdown, result.status);
-        Assert.Same(shown, result.witness);
+        Assert.Equal([true, false], result.witness);
+        Assert.Equal(0.5, result.share, 2 * Threshold); // The void takes half of the waste of A.
+    }
+
+    /// <summary>
+    /// A makes Wa and B makes Wb, and each has a void with a limit: 0.5 for Wa, 0.8 for Wb. A known state slows B down to 80%, but the state "A
+    /// alone" is worse (50%). Minimising it moves B and C back to requesting, because that leaves A at 50%.
+    /// </summary>
+    [Fact]
+    public void WorstSlowdown_IsTheLowestShare_AndItsMinimisationKeepsIt() {
+        RangeModelBuilder builder = new();
+        int a = builder.Chest(0, 1);
+        int b = builder.Chest(0, 1);
+        int c = builder.Chest(0, 1);
+        int wa = builder.Row();
+        int wb = builder.Row();
+        builder.Column((a, 1), (wa, 1));
+        builder.Column((b, 1), (wb, 1));
+        builder.Column((c, 1));
+        builder.Column(0.5, (wa, -1));
+        builder.Column(0.8, (wb, -1));
+        RangeModel model = builder.Build(Threshold);
+        bool[] known = [false, true, false];
+
+        StageAResult result = BalanceProver.Run(model, [known], CancellationToken.None);
+
+        Assert.Equal(StageAStatus.Slowdown, result.status);
+        Assert.Equal([true, true, true], result.witness);
+        Assert.Equal(0.5, result.share, 2 * Threshold);
+        AssertMinimalSlowdown(model, result);
     }
 
     [Fact]
@@ -179,7 +207,7 @@ public class BalanceProverTests {
     [InlineData(true)]
     public void RandomModels_AgreeWithBruteForce(bool general) {
         Random random = new(general ? 2 : 1);
-        int unbalanced = 0, balanced = 0, proofs = 0;
+        int unbalanced = 0, balanced = 0, proofs = 0, slowdowns = 0;
 
         for (int instance = 0; instance < 60; instance++) {
             RangeModel model = RangeModelBuilder.Random(random, 0.01, general);
@@ -199,7 +227,8 @@ public class BalanceProverTests {
                     AssertMinimalStall(model, result);
                 }
                 else {
-                    AssertMinimalWitness(model, result);
+                    slowdowns++;
+                    AssertMinimalSlowdown(model, result);
                 }
             }
             else {
@@ -215,31 +244,7 @@ public class BalanceProverTests {
         Assert.True(unbalanced >= 5, $"Only {unbalanced} unbalanced models.");
         Assert.True(balanced >= 5, $"Only {balanced} balanced models.");
         Assert.True(proofs >= (general ? 1 : 5), $"Only {proofs} proven models.");
-    }
-
-    [Fact]
-    public void Minimise_RepeatsUntilNoFullChestCanBeMovedBack() {
-        // Recipe C makes the product C and 1 W, recipe B makes B and 0.5 W, and recipe A makes A from 1 W. With C requesting and A, B full, W has
-        // a surplus of 1. Requesting A balances it, so the first pass keeps A full; requesting B raises the surplus to 1.5, so B is moved. With B
-        // requesting, requesting A too leaves a surplus of 0.5, so only a second pass moves A.
-        RangeModelBuilder builder = new();
-        int a = builder.Chest(0, 1);
-        int b = builder.Chest(0, 1);
-        int c = builder.Chest(0, 1);
-        int w = builder.Row();
-        builder.Column((a, 1), (w, -1));
-        builder.Column((b, 1), (w, 0.5));
-        builder.Column((c, 1), (w, 1));
-        RangeModel model = builder.Build(Threshold);
-        bool[] witness = [false, false, true];
-        using Phase1Lp real = new(model, RangeCopy.Real);
-        StateSolution solution = real.Evaluate(model.ChestAmounts(witness));
-        Assert.Equal(StateClass.Unbalanced, solution.status);
-
-        StageAResult result = BalanceProver.Minimise(model, real, witness, solution, noStallProven: false, CancellationToken.None);
-
-        Assert.Equal([true, true, true], result.witness);
-        AssertMinimalWitness(model, result);
+        Assert.True(slowdowns >= (general ? 3 : 0), $"Only {slowdowns} slowdowns.");
     }
 
     /// <summary>
@@ -299,18 +304,32 @@ public class BalanceProverTests {
     }
 
     /// <summary>
-    /// Checks that the witness is unbalanced, and that no full chest of it can be moved back to requesting.
+    /// Checks a slowdown: the witness is unbalanced with the reported share, its share is at most that of each unbalanced candidate of Stage A,
+    /// and moving any full chest back to requesting balances it or raises its share.
     /// </summary>
-    private static void AssertMinimalWitness(RangeModel model, StageAResult result) {
+    private static void AssertMinimalSlowdown(RangeModel model, StageAResult result) {
         bool[] witness = result.witness!;
+        int n = witness.Length;
         using Phase1Lp lp = new(model, RangeCopy.Real);
+        using ShareLp shares = new(model);
         Assert.Equal(StateClass.Unbalanced, lp.Evaluate(model.ChestAmounts(witness)).status);
+        Assert.Equal(shares.Evaluate(model.ChestAmounts(witness)), result.share, 1e-6);
 
-        for (int i = 0; i < witness.Length; i++) {
+        double? Share(bool[] state) => lp.Evaluate(model.ChestAmounts(state)).status == StateClass.Unbalanced
+            ? shares.Evaluate(model.ChestAmounts(state)) : null;
+
+        bool[] allRequesting = [.. Enumerable.Repeat(true, n)];
+        bool[][] candidates = [allRequesting, new bool[n], .. Enumerable.Range(0, n).Select(i => Enumerable.Range(0, n).Select(j => j == i).ToArray())];
+
+        foreach (bool[] candidate in candidates) {
+            Assert.True(!(Share(candidate) < result.share - ShareLp.Noise), "A candidate is worse than the witness.");
+        }
+
+        for (int i = 0; i < n; i++) {
             if (!witness[i]) {
                 bool[] moved = (bool[])witness.Clone();
                 moved[i] = true;
-                Assert.NotEqual(StateClass.Unbalanced, lp.Evaluate(model.ChestAmounts(moved)).status);
+                Assert.True(!(Share(moved) <= result.share + ShareLp.Noise), $"Chest {i} can be moved back.");
             }
         }
     }

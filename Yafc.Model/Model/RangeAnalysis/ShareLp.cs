@@ -15,6 +15,12 @@ namespace Yafc.Model;
 /// <see cref="RangeModel.solverFactor"/>.
 /// </remarks>
 internal sealed class ShareLp : IDisposable {
+    /// <summary>
+    /// Two shares closer than this are equal: the share of a state may be above its exact value by the effect of the imbalance budget and by
+    /// the tolerances of the solver.
+    /// </summary>
+    public const double Noise = 1e-6;
+
     private readonly RangeModel model;
     private readonly bool dualSimplex;
     private readonly Solver solver;
