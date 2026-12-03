@@ -1862,9 +1862,7 @@ goodsHaveNoProduction:;
         else if (target != null) {
             string text = OtherScenarioText(target);
 
-            if (shown != null) {
-                text = LSs.RangeAnalysisScenarioBalancedNow + " " + text;
-            }
+            text = (shown != null ? LSs.RangeAnalysisScenarioBalancedNow : LSs.RangeAnalysisNominalBalanced) + " " + text;
 
             BuildRangeAnalysisBanner(gui, shown == null ? SchemeColor.TagColorOrange : SchemeColor.BannerOrangeStrong,
                 shown == null ? SchemeColor.BackgroundText : SchemeColor.PureForeground, updating, LSs.RangeAnalysisConversionHint,
