@@ -203,7 +203,11 @@ internal static class BalanceProver {
                 continue;
             }
 
-            if (MinimiseStall(model, cone, goal, state, best?.full ?? int.MaxValue, token) is bool[] minimal) {
+            // Stalls often have the same cause, so the chests that the best stall keeps full are tried first: if they must stay full here too,
+            // the minimisation stops early.
+            int[] order = [.. Enumerable.Range(0, n).OrderBy(i => best?.state[i] ?? true)];
+
+            if (MinimiseStall(model, cone, goal, state, order, best?.full ?? int.MaxValue, token) is bool[] minimal) {
                 best = (goal, minimal, Array.FindAll(minimal, requesting => !requesting).Length);
             }
         }
@@ -225,13 +229,16 @@ internal static class BalanceProver {
     /// goal still stalls. Opening a chest only widens the cone, so one pass gives a state in which no single full chest can be moved back. A full
     /// chest with a minimum above 0 is open in the cone either way, so it is moved without an LP.
     /// </summary>
+    /// <param name="order">The order in which the chests are tried.</param>
     /// <param name="limit">Stop and return <see langword="null"/> when this many chests must stay full: the result would not be simpler than a
     /// stall that is already known.</param>
-    internal static bool[]? MinimiseStall(RangeModel model, Phase1Lp cone, int goal, bool[] stalled, int limit, CancellationToken token) {
+    internal static bool[]? MinimiseStall(RangeModel model, Phase1Lp cone, int goal, bool[] stalled, int[] order, int limit,
+        CancellationToken token) {
+
         bool[] state = (bool[])stalled.Clone();
         int kept = 0;
 
-        for (int i = 0; i < state.Length; i++) {
+        foreach (int i in order) {
             if (state[i]) {
                 continue;
             }
