@@ -37,7 +37,7 @@ public class BalanceProverTests {
 
         Assert.Equal(StageAStatus.Stall, result.status);
         Assert.Equal([true, false], result.witness);
-        Assert.Equal(model.chests[0].row, result.stalledGoal); // A stalls: its waste has nowhere to go.
+        Assert.Equal([model.chests[0].row], result.description!.slowestGoals); // A stalls: its waste has nowhere to go.
         RangeRowImbalance imbalance = Assert.Single(Phase1Lp.Imbalances(model, result.witnessSolution!));
         Assert.Equal(2, imbalance.row);
         Assert.Equal(1, imbalance.amount, 6); // A surplus of W.
@@ -59,7 +59,7 @@ public class BalanceProverTests {
 
         Assert.Equal(StageAStatus.Stall, result.status);
         Assert.Equal([false, true], result.witness);
-        Assert.Equal(b, result.stalledGoal);
+        Assert.Equal([b], result.description!.slowestGoals);
         RangeRowImbalance imbalance = Phase1Lp.Imbalances(model, result.witnessSolution!)[0];
         Assert.Equal(w, imbalance.row);
         Assert.Equal(-1, imbalance.amount, 6); // A shortage of W.
@@ -163,7 +163,8 @@ public class BalanceProverTests {
 
         Assert.Equal(StageAStatus.Slowdown, result.status);
         Assert.Equal([true, false], result.witness);
-        Assert.Equal(0.5, result.share, 2 * Threshold); // The void takes half of the waste of A.
+        Assert.Equal(0.5, result.description!.share, 2 * Threshold); // The void takes half of the waste of A.
+        Assert.Equal([model.chests[0].row], result.description.slowestGoals);
     }
 
     /// <summary>
@@ -190,7 +191,8 @@ public class BalanceProverTests {
 
         Assert.Equal(StageAStatus.Slowdown, result.status);
         Assert.Equal([true, true, true], result.witness);
-        Assert.Equal(0.5, result.share, 2 * Threshold);
+        Assert.Equal(0.5, result.description!.share, 2 * Threshold);
+        Assert.Equal([a], result.description.slowestGoals);
         AssertMinimalSlowdown(model, result);
     }
 
@@ -252,16 +254,17 @@ public class BalanceProverTests {
     /// </summary>
     private static void AssertMinimalStall(RangeModel model, StageAResult result) {
         bool[] witness = result.witness!;
-        Assert.True(RangeModelBuilder.MaxShare(model, witness, result.stalledGoal) <= 1e-7);
         Assert.Equal(StateClass.Unbalanced, result.witnessSolution!.status);
+        Assert.True(result.description!.stall);
+        Assert.NotEmpty(result.description.slowestGoals);
 
-        for (int i = 0; i < witness.Length; i++) {
-            if (!witness[i]) {
-                bool[] moved = (bool[])witness.Clone();
-                moved[i] = true;
-                Assert.True(RangeModelBuilder.MaxShare(model, moved, result.stalledGoal) > 1e-7);
-            }
+        foreach (int goal in result.description.slowestGoals) {
+            Assert.True(RangeModelBuilder.MaxShare(model, witness, goal) <= 1e-7);
         }
+
+        // The witness was minimised for one of the goals that stall in it.
+        Assert.Contains(result.description.slowestGoals, goal => Enumerable.Range(0, witness.Length).Where(i => !witness[i])
+            .All(i => RangeModelBuilder.MaxShare(model, [.. witness.Select((requesting, j) => requesting || j == i)], goal) > 1e-7));
     }
 
     /// <summary>
@@ -313,7 +316,7 @@ public class BalanceProverTests {
         using Phase1Lp lp = new(model, RangeCopy.Real);
         using ShareLp shares = new(model);
         Assert.Equal(StateClass.Unbalanced, lp.Evaluate(model.ChestAmounts(witness)).status);
-        Assert.Equal(shares.Evaluate(model.ChestAmounts(witness)), result.share, 1e-6);
+        Assert.Equal(shares.Evaluate(model.ChestAmounts(witness)), result.description!.share, 1e-6);
 
         double? Share(bool[] state) => lp.Evaluate(model.ChestAmounts(state)).status == StateClass.Unbalanced
             ? shares.Evaluate(model.ChestAmounts(state)) : null;
@@ -322,14 +325,14 @@ public class BalanceProverTests {
         bool[][] candidates = [allRequesting, new bool[n], .. Enumerable.Range(0, n).Select(i => Enumerable.Range(0, n).Select(j => j == i).ToArray())];
 
         foreach (bool[] candidate in candidates) {
-            Assert.True(!(Share(candidate) < result.share - ShareLp.Noise), "A candidate is worse than the witness.");
+            Assert.True(!(Share(candidate) < result.description.share - ShareLp.Noise), "A candidate is worse than the witness.");
         }
 
         for (int i = 0; i < n; i++) {
             if (!witness[i]) {
                 bool[] moved = (bool[])witness.Clone();
                 moved[i] = true;
-                Assert.True(!(Share(moved) <= result.share + ShareLp.Noise), $"Chest {i} can be moved back.");
+                Assert.True(!(Share(moved) <= result.description.share + ShareLp.Noise), $"Chest {i} can be moved back.");
             }
         }
     }

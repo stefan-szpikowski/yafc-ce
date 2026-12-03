@@ -61,7 +61,7 @@ public class ProductionTableRangeTests {
 
         RangeAnalysisResult result = await SolveAndAnalyse(sheet);
 
-        Assert.Equal(RangeAnalysisStatus.UnbalancedFound, result.status);
+        Assert.Equal(RangeAnalysisStatus.StallFound, result.status);
         Assert.Same(result, sheet.table.rangeAnalysis!.finishedResult);
         Assert.Equal([sheet.b], result.witness!.fullChests);
         RangeImbalance imbalance = Assert.Single(result.witness.imbalances);
@@ -281,7 +281,51 @@ public class ProductionTableRangeTests {
     }
 
     [Fact]
-    public async Task KnownScenarios_AreCheckedFirst() {
+    public async Task Stall_NamesTheChestThatGetsNothing() {
+        Sheet sheet = CreateSheet();
+
+        RangeAnalysisResult result = await SolveAndAnalyse(sheet);
+        sheet.table.ShowChestToggled(sheet.b);
+        _ = await sheet.table.Solve(sheet.page);
+        await sheet.table.rangeAnalysis!.shownTask;
+
+        Assert.Equal(RangeAnalysisStatus.StallFound, result.status);
+        Assert.True(result.witness!.stall);
+        Assert.Equal([sheet.a], result.witness.slowestGoals); // With b full, a stalls: its waste has nowhere to go.
+        Assert.True(result.noStallProven is false);
+        ChestScenario shown = sheet.table.scenario!;
+        Assert.True(shown.stall);
+        Assert.Equal([sheet.a], shown.slowestGoals);
+    }
+
+    [Fact]
+    public async Task Slowdown_GivesTheShareOfTheSlowestChest() {
+        // The waste may stay, so nothing stalls; make-a has a fixed building count (0.5 a/s), so the chest of a gets half of its amount.
+        Sheet sheet = CreateSheet();
+        sheet.waste.algorithm = LinkAlgorithm.AllowOverProduction;
+        sheet.table.recipes.Single(r => r.recipe.target.name == "make-a").fixedBuildings = 0.5f;
+
+        RangeAnalysisResult result = await SolveAndAnalyse(sheet);
+
+        Assert.Equal(RangeAnalysisStatus.SlowdownFound, result.status);
+        Assert.True(result.noStallProven);
+        ChestScenario witness = result.witness!;
+        Assert.False(witness.stall);
+        Assert.Empty(witness.fullChests); // The base scenario.
+        Assert.Equal(0.5, witness.share, 1e-4);
+        Assert.Equal([sheet.a], witness.slowestGoals);
+
+        // A scenario from the menu is described the same way.
+        sheet.table.ShowChestToggled(sheet.b);
+        _ = await sheet.table.Solve(sheet.page);
+        await sheet.table.rangeAnalysis!.shownTask;
+
+        Assert.False(sheet.table.scenario!.stall);
+        Assert.Equal(0.5, sheet.table.scenario.share, 1e-4);
+    }
+
+    [Fact]
+    public async Task Edit_DoesNotSwitchTheView() {
         Sheet sheet = CreateSheet();
         ChestScenario known = await AnalyseAndShowWitness(sheet);
         sheet.table.ShowNominal();
@@ -289,7 +333,7 @@ public class ProductionTableRangeTests {
         sheet.a.amount = 2; // An edit restarts the analysis.
         RangeAnalysisResult result = await SolveAndAnalyse(sheet);
 
-        Assert.Equal(RangeAnalysisStatus.UnbalancedFound, result.status);
+        Assert.Equal(RangeAnalysisStatus.StallFound, result.status);
         Assert.True(result.witness!.SameState(known));
         Assert.Null(sheet.table.scenario); // The view does not switch by itself.
         Assert.True(known.SameState(Assert.Single(sheet.table.scenarioHistory)));
@@ -414,7 +458,7 @@ public class ProductionTableRangeTests {
 
         Assert.Equal(2 * scale, model.amountScale, 2 * scale * 1e-6);
         Assert.Equal(RangeModel.NoiseShare * model.amountScale, model.threshold);
-        Assert.Equal(RangeAnalysisStatus.UnbalancedFound, result.status);
+        Assert.Equal(RangeAnalysisStatus.StallFound, result.status);
         Assert.Equal([sheet.b], result.witness!.fullChests);
         Assert.Equal(scale, Assert.Single(result.witness.imbalances).amount, scale * 1e-4);
     }

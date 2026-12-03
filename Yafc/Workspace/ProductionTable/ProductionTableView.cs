@@ -1936,7 +1936,7 @@ goodsHaveNoProduction:;
                 return (LSs.RangeAnalysisWaiting, null, SchemeColor.BackgroundTextFaint);
             case RangeAnalysisStatus.Analysing:
                 return (LSs.RangeAnalysisSingleChests, LSs.RangeAnalysisSingleChestsHint, SchemeColor.BackgroundTextFaint);
-            case RangeAnalysisStatus.UnbalancedFound:
+            case RangeAnalysisStatus.StallFound or RangeAnalysisStatus.SlowdownFound:
                 return (LSs.RangeAnalysisUnbalancedFound, null, SchemeColor.Error);
             case RangeAnalysisStatus.BalanceProven:
                 return (LSs.RangeAnalysisProven, LSs.RangeAnalysisProvenHint, SchemeColor.Green);

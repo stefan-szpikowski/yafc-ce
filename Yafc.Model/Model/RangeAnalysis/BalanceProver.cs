@@ -25,13 +25,26 @@ internal enum StageAStatus {
 /// </summary>
 /// <param name="status">The outcome.</param>
 /// <param name="witness">For an unbalanced state: for each chest, <see langword="true"/> if it requests (Max), <see langword="false"/> if it is full (Min).</param>
-/// <param name="witnessSolution">For an unbalanced state: the phase-1 solution of the witness state, which names the unbalanced links.</param>
+/// <param name="description">For an unbalanced state: the description of the witness.</param>
 /// <param name="bound">A proven upper bound of the imbalance of every state, per second (infinite if unknown).</param>
-/// <param name="stalledGoal">For <see cref="StageAStatus.Stall"/>: the goal row that stalls in the witness.</param>
-/// <param name="share">For an unbalanced state: λ* of the witness (<see cref="ShareLp"/>), 0 for a stall, or NaN if the solver failed.</param>
+/// <param name="stallingGoals">The goal rows that stall in some state; only they can stall in a state (<see cref="BalanceProver.Describe"/>).</param>
 /// <param name="noStallProven"><see langword="true"/> if no goal stalls in any state, and this is proven.</param>
-internal sealed record StageAResult(StageAStatus status, bool[]? witness, StateSolution? witnessSolution, double bound, int stalledGoal = -1,
-    double share = double.NaN, bool noStallProven = false);
+internal sealed record StageAResult(StageAStatus status, bool[]? witness, StateDescription? description, double bound, int[] stallingGoals,
+    bool noStallProven) {
+
+    /// <summary>For an unbalanced state: the phase-1 solution of the witness state, which names the unbalanced links.</summary>
+    public StateSolution? witnessSolution => description?.solution;
+}
+
+/// <summary>
+/// What a state means for the player (<see cref="BalanceProver.Describe"/>).
+/// </summary>
+/// <param name="solution">The phase-1 solution of the state, which decides whether it is unbalanced and names the unbalanced links.</param>
+/// <param name="stall"><see langword="true"/> if a goal gets nothing in the state.</param>
+/// <param name="share">For an unbalanced state: λ* (<see cref="ShareLp"/>), 0 for a stall, or NaN if the solver failed.</param>
+/// <param name="slowestGoals">For an unbalanced state: the goal rows that stall, or for a slowdown the goals that limit λ*
+/// (<see cref="ShareLp.SlowestGoals"/>).</param>
+internal sealed record StateDescription(StateSolution solution, bool stall, double share, int[] slowestGoals);
 
 /// <summary>
 /// Stage A of the range analysis: finds a combination of full and requesting chests that the sheet cannot balance (an unbalanced state), or proves
@@ -62,9 +75,11 @@ internal static class BalanceProver {
     public static StageAResult Run(RangeModel model, IReadOnlyList<bool[]>? known, CancellationToken token) {
         int n = model.chests.Length;
         using Phase1Lp real = new(model, RangeCopy.Real);
+        using Phase1Lp cone = CreateCone(model);
+        using ShareLp shares = new(model);
         double[] singleResiduals = new double[n];
 
-        if (FindStall(model, real, singleResiduals, token, out bool noStallProven) is StageAResult stall) {
+        if (FindStall(model, real, cone, shares, singleResiduals, token, out bool noStallProven) is StageAResult stall) {
             return stall;
         }
 
@@ -92,7 +107,7 @@ internal static class BalanceProver {
         }
 
         if (bound <= model.threshold) {
-            return new StageAResult(StageAStatus.Proven, null, null, bound, noStallProven: noStallProven);
+            return new StageAResult(StageAStatus.Proven, null, null, bound, [], noStallProven);
         }
 
         // The worst slowdown among the candidates: the known states, the base scenario, all chests full and, on a sheet that is not homogeneous,
@@ -109,8 +124,7 @@ internal static class BalanceProver {
             }
         }
 
-        using ShareLp shares = new(model);
-        (bool[] state, StateSolution solution, double share)? worst = null;
+        (bool[] state, double share)? worst = null;
 
         foreach (bool[] state in candidates) {
             token.ThrowIfCancellationRequested();
@@ -122,16 +136,19 @@ internal static class BalanceProver {
 
                 // An earlier candidate wins a tie: the known states come first.
                 if (worst == null || share < worst.Value.share - ShareLp.Noise) {
-                    worst = (state, solution, share);
+                    worst = (state, share);
                 }
             }
         }
 
-        if (worst is not (bool[] witness, StateSolution witnessSolution, double witnessShare)) {
-            return new StageAResult(StageAStatus.NotProven, null, null, bound, noStallProven: noStallProven);
+        if (worst is not (bool[] witness, double witnessShare)) {
+            return new StageAResult(StageAStatus.NotProven, null, null, bound, [], noStallProven);
         }
 
-        return MinimiseSlowdown(model, real, shares, witness, witnessSolution, witnessShare, noStallProven, token);
+        bool[] minimal = MinimiseSlowdown(model, real, shares, witness, witnessShare, token);
+
+        return new StageAResult(StageAStatus.Slowdown, minimal, Describe(model, real, cone, shares, minimal, []), double.PositiveInfinity, [],
+            noStallProven);
     }
 
     /// <summary>
@@ -141,11 +158,10 @@ internal static class BalanceProver {
     /// <param name="singleResiduals">Receives the residual of the cone of each chest alone (infinite if unknown); on a homogeneous sheet, the
     /// residual of the homogeneous copy. It stays 0 for a chest that is not a goal: the zero plan balances it.</param>
     /// <param name="noStallProven">Set to <see langword="true"/> if no goal can stall, and this is proven.</param>
-    private static StageAResult? FindStall(RangeModel model, Phase1Lp real, double[] singleResiduals, CancellationToken token,
-        out bool noStallProven) {
+    private static StageAResult? FindStall(RangeModel model, Phase1Lp real, Phase1Lp cone, ShareLp shares, double[] singleResiduals,
+        CancellationToken token, out bool noStallProven) {
 
         int n = model.chests.Length;
-        using Phase1Lp cone = new(model, RangeCopy.Cone);
         List<(int goal, bool[] state)> stalls = [];
         noStallProven = true;
 
@@ -192,14 +208,16 @@ internal static class BalanceProver {
             }
         }
 
-        if (best is not (int stalledGoal, bool[] witness, _)) {
+        if (best is not (_, bool[] witness, _)) {
             return null;
         }
 
         noStallProven = false;
         token.ThrowIfCancellationRequested();
+        int[] stallingGoals = [.. stalls.Select(s => s.goal)];
 
-        return new StageAResult(StageAStatus.Stall, witness, real.Evaluate(model.ChestAmounts(witness)), double.PositiveInfinity, stalledGoal, share: 0);
+        return new StageAResult(StageAStatus.Stall, witness, Describe(model, real, cone, shares, witness, stallingGoals), double.PositiveInfinity,
+            stallingGoals, false);
     }
 
     /// <summary>
@@ -240,9 +258,7 @@ internal static class BalanceProver {
     /// chest that had to stay full can become movable after a later change. Then no single full chest of the result can be moved back without
     /// making the slowdown milder.
     /// </summary>
-    internal static StageAResult MinimiseSlowdown(RangeModel model, Phase1Lp real, ShareLp shares, bool[] witness, StateSolution solution,
-        double share, bool noStallProven, CancellationToken token) {
-
+    internal static bool[] MinimiseSlowdown(RangeModel model, Phase1Lp real, ShareLp shares, bool[] witness, double share, CancellationToken token) {
         bool[] state = (bool[])witness.Clone();
         bool changed = true;
 
@@ -261,7 +277,6 @@ internal static class BalanceProver {
                 double candidateShare = candidate.status == StateClass.Unbalanced ? shares.Evaluate(amounts) : double.NaN;
 
                 if (candidateShare <= share + ShareLp.Noise) {
-                    solution = candidate;
                     share = Math.Min(share, candidateShare);
                     changed = true;
                 }
@@ -271,6 +286,49 @@ internal static class BalanceProver {
             }
         }
 
-        return new StageAResult(StageAStatus.Slowdown, state, solution, double.PositiveInfinity, share: share, noStallProven: noStallProven);
+        return state;
+    }
+
+    /// <summary>
+    /// Creates the LP of the cone. It uses the primal simplex: on a sample sheet the dual one ran into the iteration limit on two cone LPs (2 s
+    /// each), the primal one never did.
+    /// </summary>
+    internal static Phase1Lp CreateCone(RangeModel model) => new(model, RangeCopy.Cone, dualSimplex: false);
+
+    /// <summary>
+    /// Describes a state for the player: whether it is unbalanced, and if so, whether a goal stalls in it (and which ones), or how much every goal
+    /// gets at an equal split and which goals limit that.
+    /// </summary>
+    /// <param name="stallingGoals">The goals that can stall (<see cref="StageAResult.stallingGoals"/>), or <see langword="null"/> to check all
+    /// goals.</param>
+    internal static StateDescription Describe(RangeModel model, Phase1Lp real, Phase1Lp cone, ShareLp shares, bool[] state,
+        IReadOnlyList<int>? stallingGoals) {
+
+        double[] amounts = model.ChestAmounts(state);
+        StateSolution solution = real.Evaluate(amounts);
+
+        if (solution.status != StateClass.Unbalanced) {
+            return new StateDescription(solution, false, double.NaN, []);
+        }
+
+        List<int> stalled = [];
+
+        foreach (int goal in stallingGoals ?? model.goalRows) {
+            int chest = model.chestOfRow[goal];
+
+            // A full chest with the minimum 0 is not a goal in the state.
+            if ((chest < 0 || amounts[chest] > 0) && cone.Evaluate(amounts, goal).status == StateClass.Unbalanced) {
+                stalled.Add(goal);
+            }
+        }
+
+        if (stalled.Count > 0) {
+            return new StateDescription(solution, true, 0, [.. stalled]);
+        }
+
+        double share = shares.Evaluate(amounts);
+        int[] slowest = double.IsNaN(share) ? [] : [.. shares.SlowestGoals(amounts, share) ?? []];
+
+        return new StateDescription(solution, false, share, slowest);
     }
 }

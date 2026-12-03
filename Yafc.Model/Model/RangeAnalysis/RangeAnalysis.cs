@@ -16,11 +16,16 @@ public enum RangeAnalysisStatus {
     Waiting,
     /// <summary>The analysis is running.</summary>
     Analysing,
-    /// <summary>A combination of full chests that the sheet cannot balance was found.</summary>
-    UnbalancedFound,
+    /// <summary>A combination of full chests in which a desired product (or another goal) gets nothing was found.</summary>
+    StallFound,
+    /// <summary>Nothing stalls, but a combination of full chests that the sheet cannot balance was found: its goals get less.</summary>
+    SlowdownFound,
     /// <summary>Every combination of full chests can be balanced, and this is proven.</summary>
     BalanceProven,
-    /// <summary>No unbalanced scenario was found, but the single chests do not prove that there is none.</summary>
+    /// <summary>
+    /// No unbalanced scenario was found, but the single chests do not prove that there is none; see
+    /// <see cref="RangeAnalysisResult.noStallProven"/>.
+    /// </summary>
     BalanceNotProven,
     /// <summary>The analysis failed; see <see cref="RangeAnalysisResult.error"/>.</summary>
     Failed,
@@ -45,8 +50,15 @@ public sealed class RangeAnalysisResult {
     public RangeAnalysisStatus status { get; }
     /// <summary><see langword="true"/> if the analysis has not finished yet.</summary>
     public bool isRunning => status is RangeAnalysisStatus.Waiting or RangeAnalysisStatus.Analysing;
-    /// <summary>For <see cref="RangeAnalysisStatus.UnbalancedFound"/>: the unbalanced state, with its full chests and its unbalanced links.</summary>
+    /// <summary>
+    /// For <see cref="RangeAnalysisStatus.StallFound"/> and <see cref="RangeAnalysisStatus.SlowdownFound"/>: the unbalanced state, with its full
+    /// chests and its unbalanced links: the stall with the fewest full chests, or the worst slowdown that was found.
+    /// </summary>
     public ChestScenario? witness { get; init; }
+    /// <summary><see langword="true"/> if no desired product stalls in any scenario, and this is proven.</summary>
+    public bool noStallProven { get; init; }
+    /// <summary>The goal rows that can stall (<see cref="StageAResult.stallingGoals"/>), for the evaluation of other scenarios.</summary>
+    internal int[]? stallingGoals { get; init; }
     /// <summary>
     /// The scenario that the sheet showed when the analysis started, <see cref="ChestScenario.analysed"/>, or <see langword="null"/> for the base
     /// scenario or a failed analysis.
@@ -90,6 +102,17 @@ public sealed class ChestScenario {
     /// </summary>
     public bool analysed { get; }
 
+    /// <summary>For an unbalanced scenario: <see langword="true"/> if a desired product (or another goal) gets nothing in it.</summary>
+    public bool stall { get; init; }
+
+    /// <summary>
+    /// For an unbalanced scenario without a stall: the share of its amount that every goal gets at an equal split (λ*), or NaN if unknown.
+    /// </summary>
+    public double share { get; init; } = double.NaN;
+
+    /// <summary>For an unbalanced scenario: the goals that get nothing, or for a slowdown the goals that get the lowest share.</summary>
+    public IReadOnlyList<IProductionLink> slowestGoals { get; init; } = [];
+
     /// <summary>
     /// For an unbalanced scenario: the links that the sheet cannot balance in this state, the largest imbalance first. The normal solve may accept such a
     /// small imbalance within its tolerance, so the scenario view marks these links itself.
@@ -118,7 +141,6 @@ public sealed class ChestScenario {
     /// Returns this scenario as a state of <paramref name="model"/>: for each chest, <see langword="true"/> if it requests.
     /// </summary>
     internal bool[] StateFor(RangeModel model) => [.. model.chests.Select(c => c.link == null || !full.Contains(c.link))];
-
 }
 
 /// <summary>
@@ -158,6 +180,9 @@ public sealed class RangeAnalysis {
     /// <summary>The scenario of <see cref="shownTask"/>, so that each scenario is evaluated once.</summary>
     private ChestScenario? evaluating;
 
+    /// <summary>The goals that can stall, from the finished analysis of the current model, or <see langword="null"/>.</summary>
+    private int[]? stallingGoals;
+
     /// <summary>The model of the current analysis, or <see langword="null"/> if it was stopped.</summary>
     internal RangeModel? model { get; private set; }
 
@@ -193,13 +218,14 @@ public sealed class RangeAnalysis {
         evaluating = shown;
         int currentGeneration = generation;
         bool[] state = shown.StateFor(model);
+        int[]? goals = stallingGoals;
         shownTask = EvaluateAsync();
 
         async Task EvaluateAsync() {
             ChestScenario evaluated;
 
             try {
-                evaluated = await Task.Run(() => Evaluate(model, state));
+                evaluated = await Task.Run(() => Evaluate(model, state, goals));
             }
             catch (Exception ex) {
                 logger.Error(ex, "The evaluation of a scenario failed");
@@ -234,6 +260,7 @@ public sealed class RangeAnalysis {
         cancellation = null;
         model = null;
         evaluating = null;
+        stallingGoals = null;
         generation++;
     }
 
@@ -264,6 +291,7 @@ public sealed class RangeAnalysis {
 
         result = final;
         finishedResult = final;
+        stallingGoals = final.stallingGoals;
         table.ApplyRangeAnalysisResult(final);
         page.ContentChanged(true);
 
@@ -280,35 +308,42 @@ public sealed class RangeAnalysis {
     /// <param name="shownState">The state of the scenario that the sheet showed when the analysis started, or <see langword="null"/> for the
     /// base scenario.</param>
     private static RangeAnalysisResult CreateResult(RangeModel model, StageAResult stageA, bool[]? shownState) {
-        // null-forgiving: an unbalanced result always has a witness and its solution.
-        ChestScenario? witness = stageA.status is StageAStatus.Stall or StageAStatus.Slowdown ? Scenario(model, stageA.witness!, stageA.witnessSolution!) : null;
+        // null-forgiving: an unbalanced result always has a witness and its description.
+        ChestScenario? witness = stageA.status is StageAStatus.Stall or StageAStatus.Slowdown
+            ? Scenario(model, stageA.witness!, stageA.description!) : null;
         ChestScenario? shown = shownState == null ? null
             : witness != null && shownState.SequenceEqual(stageA.witness!) ? witness
-            : Evaluate(model, shownState);
+            : Evaluate(model, shownState, stageA.stallingGoals);
 
         RangeAnalysisStatus status = stageA.status switch {
-            StageAStatus.Stall or StageAStatus.Slowdown => RangeAnalysisStatus.UnbalancedFound,
+            StageAStatus.Stall => RangeAnalysisStatus.StallFound,
+            StageAStatus.Slowdown => RangeAnalysisStatus.SlowdownFound,
             StageAStatus.Proven => RangeAnalysisStatus.BalanceProven,
             _ => RangeAnalysisStatus.BalanceNotProven,
         };
 
-        return new RangeAnalysisResult(status) { witness = witness, shown = shown };
+        return new RangeAnalysisResult(status) {
+            witness = witness, shown = shown, noStallProven = stageA.noStallProven, stallingGoals = stageA.stallingGoals,
+        };
     }
 
     /// <summary>
-    /// Evaluates one state with its own phase-1 linear program.
+    /// Evaluates one state with its own linear programs (<see cref="BalanceProver.Describe"/>).
     /// </summary>
-    private static ChestScenario Evaluate(RangeModel model, bool[] state) {
+    /// <param name="stallingGoals">The goals that can stall, or <see langword="null"/> if they are not known yet.</param>
+    private static ChestScenario Evaluate(RangeModel model, bool[] state, int[]? stallingGoals) {
         using Phase1Lp real = new(model, RangeCopy.Real);
+        using Phase1Lp cone = BalanceProver.CreateCone(model);
+        using ShareLp shares = new(model);
 
-        return Scenario(model, state, real.Evaluate(model.ChestAmounts(state)));
+        return Scenario(model, state, BalanceProver.Describe(model, real, cone, shares, state, stallingGoals));
     }
 
     /// <summary>
-    /// Returns a state and its phase-1 solution as a scenario of the sheet: with the reported imbalances if it is unbalanced, without them if it
-    /// is balanced, and not <see cref="ChestScenario.analysed"/> if the solver failed.
+    /// Returns a described state as a scenario of the sheet: with the reported imbalances if it is unbalanced, without them if it is balanced,
+    /// and not <see cref="ChestScenario.analysed"/> if the solver failed.
     /// </summary>
-    private static ChestScenario Scenario(RangeModel model, bool[] state, StateSolution solution) {
+    private static ChestScenario Scenario(RangeModel model, bool[] state, StateDescription description) {
         List<ProductionLink> full = [];
         List<(ProductionLink link, float min, float max)> chests = [];
 
@@ -323,6 +358,8 @@ public sealed class RangeAnalysis {
             }
         }
 
+        StateSolution solution = description.solution;
+
         if (solution.status != StateClass.Unbalanced) {
             return new ChestScenario(full, chests, [], analysed: solution.status == StateClass.Balanced);
         }
@@ -330,7 +367,11 @@ public sealed class RangeAnalysis {
         List<RangeRowImbalance> rows = ReportedImbalances(model, solution);
         List<RangeImbalance> imbalances = [.. rows.Select(i => new RangeImbalance(model.rowLinks[i.row]!, (float)i.amount))];
 
-        return new ChestScenario(full, chests, imbalances, SolveImbalances(model, rows), analysed: true);
+        return new ChestScenario(full, chests, imbalances, SolveImbalances(model, rows), analysed: true) {
+            stall = description.stall,
+            share = description.share,
+            slowestGoals = [.. description.slowestGoals.Select(row => model.rowLinks[row]).OfType<IProductionLink>()],
+        };
     }
 
     /// <summary>

@@ -1,4 +1,6 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.Linq;
 using Google.OrTools.LinearSolver;
 
 namespace Yafc.Model;
@@ -21,6 +23,11 @@ internal sealed class ShareLp : IDisposable {
     /// </summary>
     public const double Noise = 1e-6;
 
+    /// <summary>
+    /// A goal is among the slowest (<see cref="SlowestGoals"/>) if it cannot get this share more than λ* while all goals keep λ*.
+    /// </summary>
+    public const double SlowestGain = 0.01;
+
     private readonly RangeModel model;
     private readonly bool dualSimplex;
     private readonly Solver solver;
@@ -28,8 +35,10 @@ internal sealed class ShareLp : IDisposable {
     private readonly Constraint?[] rows;
     /// <summary>For each goal row: the delivery to the goal.</summary>
     private readonly Variable?[] deliveries;
-    /// <summary>For each goal row: delivery - λ × amount ≥ 0.</summary>
+    /// <summary>For each goal row: delivery - (λ + gain) × amount ≥ 0.</summary>
     private readonly Constraint?[] minimums;
+    /// <summary>For each goal row: its gain over λ, which only <see cref="SlowestGoals"/> allows.</summary>
+    private readonly Variable?[] gains;
 
     /// <param name="dualSimplex">Use the dual simplex; the retry of a failed solve uses the other one.</param>
     public ShareLp(RangeModel model, bool dualSimplex = true) {
@@ -43,6 +52,7 @@ internal sealed class ShareLp : IDisposable {
         rows = new Constraint?[model.rowCount];
         deliveries = new Variable?[model.rowCount];
         minimums = new Constraint?[model.rowCount];
+        gains = new Variable?[model.rowCount];
         double[] zeroChests = new double[model.chests.Length];
 
         for (int row = 0; row < model.rowCount; row++) {
@@ -72,6 +82,7 @@ internal sealed class ShareLp : IDisposable {
             minimum.SetCoefficient(delivery, 1);
             deliveries[row] = delivery;
             minimums[row] = minimum;
+            gains[row] = solver.MakeNumVar(0, 0, "gain" + row);
 
             if (model.chestOfRow[row] < 0) {
                 SetGoalAmount(row, Math.Abs(model.rowAmounts[row]));
@@ -97,6 +108,7 @@ internal sealed class ShareLp : IDisposable {
         double scaled = amount * model.solverFactor;
         deliveries[row]!.SetBounds(0, scaled); // null-forgiving: only called for goal rows.
         minimums[row]!.SetCoefficient(share, -scaled);
+        minimums[row]!.SetCoefficient(gains[row]!, -scaled);
     }
 
     /// <summary>
@@ -114,7 +126,51 @@ internal sealed class ShareLp : IDisposable {
         return retry.SolveOnce(chestAmounts);
     }
 
+    /// <summary>
+    /// Returns the goals with an amount above 0 that cannot get <see cref="SlowestGain"/> more than <paramref name="lowest"/> (λ* of the state)
+    /// while every goal keeps it: the goals that limit λ*. Returns <see langword="null"/> if the solver failed.
+    /// </summary>
+    public List<int>? SlowestGoals(double[] chestAmounts, double lowest) {
+        SetState(chestAmounts);
+        share.SetBounds(Math.Max(0, lowest - Noise), Math.Max(0, lowest - Noise));
+        solver.Objective().SetCoefficient(share, 0);
+
+        foreach (int row in model.goalRows) {
+            gains[row]!.SetBounds(0, SlowestGain); // null-forgiving: every goal row has one.
+            solver.Objective().SetCoefficient(gains[row]!, 1);
+        }
+
+        List<int>? slowest = null;
+
+        if (solver.Solve() == Solver.ResultStatus.OPTIMAL) {
+            slowest = [.. model.goalRows.Where(row => GoalAmount(row, chestAmounts) > 0 && gains[row]!.SolutionValue() < SlowestGain / 2)];
+        }
+
+        share.SetBounds(0, 1);
+        solver.Objective().SetCoefficient(share, 1);
+
+        foreach (int row in model.goalRows) {
+            gains[row]!.SetBounds(0, 0);
+            solver.Objective().SetCoefficient(gains[row]!, 0);
+        }
+
+        return slowest;
+    }
+
+    /// <summary>Returns the amount of a goal row in a state.</summary>
+    private double GoalAmount(int row, double[] chestAmounts) {
+        int chest = model.chestOfRow[row];
+
+        return chest >= 0 ? chestAmounts[chest] : Math.Abs(model.rowAmounts[row]);
+    }
+
     private double SolveOnce(double[] chestAmounts) {
+        SetState(chestAmounts);
+
+        return solver.Solve() == Solver.ResultStatus.OPTIMAL ? share.SolutionValue() : double.NaN;
+    }
+
+    private void SetState(double[] chestAmounts) {
         for (int i = 0; i < model.chests.Length; i++) {
             int row = model.chests[i].row;
 
@@ -125,8 +181,6 @@ internal sealed class ShareLp : IDisposable {
                 SetRowBounds(row, chestAmounts);
             }
         }
-
-        return solver.Solve() == Solver.ResultStatus.OPTIMAL ? share.SolutionValue() : double.NaN;
     }
 
     public void Dispose() => solver.Dispose();
