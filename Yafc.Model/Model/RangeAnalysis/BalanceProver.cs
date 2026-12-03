@@ -72,14 +72,18 @@ internal static class BalanceProver {
     /// <param name="known">States that the player knows: the scenario that the sheet shows and the scenarios that the player viewed before.
     /// They are candidates for the worst slowdown, before the states that Stage A tries itself.</param>
     /// <param name="token">Cancels the analysis by throwing <see cref="OperationCanceledException"/>.</param>
-    public static StageAResult Run(RangeModel model, IReadOnlyList<bool[]>? known, CancellationToken token) {
+    /// <param name="progress">Receives the best witness found so far, on the thread of the analysis: each simpler stall, and the worst slowdown
+    /// before its minimisation. Their descriptions only name the goal of the minimisation and do not name the slowest goals.</param>
+    public static StageAResult Run(RangeModel model, IReadOnlyList<bool[]>? known, CancellationToken token,
+        Action<StageAResult>? progress = null) {
+
         int n = model.chests.Length;
         using Phase1Lp real = new(model, RangeCopy.Real);
         using Phase1Lp cone = CreateCone(model);
         using ShareLp shares = new(model);
         double[] singleResiduals = new double[n];
 
-        if (FindStall(model, real, cone, shares, singleResiduals, token, out bool noStallProven) is StageAResult stall) {
+        if (FindStall(model, real, cone, shares, singleResiduals, progress, token, out bool noStallProven) is StageAResult stall) {
             return stall;
         }
 
@@ -124,7 +128,7 @@ internal static class BalanceProver {
             }
         }
 
-        (bool[] state, double share)? worst = null;
+        (bool[] state, StateSolution solution, double share)? worst = null;
 
         foreach (bool[] state in candidates) {
             token.ThrowIfCancellationRequested();
@@ -136,15 +140,17 @@ internal static class BalanceProver {
 
                 // An earlier candidate wins a tie: the known states come first.
                 if (worst == null || share < worst.Value.share - ShareLp.Noise) {
-                    worst = (state, share);
+                    worst = (state, solution, share);
                 }
             }
         }
 
-        if (worst is not (bool[] witness, double witnessShare)) {
+        if (worst is not (bool[] witness, StateSolution witnessSolution, double witnessShare)) {
             return new StageAResult(StageAStatus.NotProven, null, null, bound, [], noStallProven);
         }
 
+        progress?.Invoke(new StageAResult(StageAStatus.Slowdown, witness, new StateDescription(witnessSolution, false, witnessShare, []),
+            double.PositiveInfinity, [], noStallProven));
         bool[] minimal = MinimiseSlowdown(model, real, shares, witness, witnessShare, token);
 
         return new StageAResult(StageAStatus.Slowdown, minimal, Describe(model, real, cone, shares, minimal, []), double.PositiveInfinity, [],
@@ -159,7 +165,7 @@ internal static class BalanceProver {
     /// residual of the homogeneous copy. It stays 0 for a chest that is not a goal: the zero plan balances it.</param>
     /// <param name="noStallProven">Set to <see langword="true"/> if no goal can stall, and this is proven.</param>
     private static StageAResult? FindStall(RangeModel model, Phase1Lp real, Phase1Lp cone, ShareLp shares, double[] singleResiduals,
-        CancellationToken token, out bool noStallProven) {
+        Action<StageAResult>? progress, CancellationToken token, out bool noStallProven) {
 
         int n = model.chests.Length;
         List<(int goal, bool[] state)> stalls = [];
@@ -209,6 +215,8 @@ internal static class BalanceProver {
 
             if (MinimiseStall(model, cone, goal, state, order, best?.full ?? int.MaxValue, token) is bool[] minimal) {
                 best = (goal, minimal, Array.FindAll(minimal, requesting => !requesting).Length);
+                progress?.Invoke(new StageAResult(StageAStatus.Stall, minimal,
+                    new StateDescription(real.Evaluate(model.ChestAmounts(minimal)), true, 0, [goal]), double.PositiveInfinity, [], false));
             }
         }
 

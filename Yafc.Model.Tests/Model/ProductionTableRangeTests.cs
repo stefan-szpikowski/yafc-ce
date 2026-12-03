@@ -292,7 +292,9 @@ public class ProductionTableRangeTests {
         Assert.Equal(RangeAnalysisStatus.StallFound, result.status);
         Assert.True(result.witness!.stall);
         Assert.Equal([sheet.a], result.witness.slowestGoals); // With b full, a stalls: its waste has nowhere to go.
-        Assert.True(result.noStallProven is false);
+        Assert.False(result.noStallProven);
+        Assert.True(result.baseScenario!.analysed); // The base scenario is balanced.
+        Assert.Empty(result.baseScenario.imbalances);
         ChestScenario shown = sheet.table.scenario!;
         Assert.True(shown.stall);
         Assert.Equal([sheet.a], shown.slowestGoals);
@@ -312,6 +314,7 @@ public class ProductionTableRangeTests {
         ChestScenario witness = result.witness!;
         Assert.False(witness.stall);
         Assert.Empty(witness.fullChests); // The base scenario.
+        Assert.Same(witness, result.baseScenario);
         Assert.Equal(0.5, witness.share, 1e-4);
         Assert.Equal([sheet.a], witness.slowestGoals);
 

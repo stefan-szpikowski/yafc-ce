@@ -45,11 +45,18 @@ public sealed record RangeImbalance(IProductionLink link, float amount);
 public sealed class RangeAnalysisResult {
     internal static RangeAnalysisResult waiting { get; } = new(RangeAnalysisStatus.Waiting);
 
-    internal RangeAnalysisResult(RangeAnalysisStatus status) => this.status = status;
+    /// <param name="running"><see langword="true"/> for the best witness found so far by an analysis that still runs.</param>
+    internal RangeAnalysisResult(RangeAnalysisStatus status, bool running = false) {
+        this.status = status;
+        isRunning = running || status is RangeAnalysisStatus.Waiting or RangeAnalysisStatus.Analysing;
+    }
 
     public RangeAnalysisStatus status { get; }
-    /// <summary><see langword="true"/> if the analysis has not finished yet.</summary>
-    public bool isRunning => status is RangeAnalysisStatus.Waiting or RangeAnalysisStatus.Analysing;
+    /// <summary>
+    /// <see langword="true"/> if the analysis has not finished yet. The result may still have a <see cref="witness"/>: the best one found so
+    /// far.
+    /// </summary>
+    public bool isRunning { get; }
     /// <summary>
     /// For <see cref="RangeAnalysisStatus.StallFound"/> and <see cref="RangeAnalysisStatus.SlowdownFound"/>: the unbalanced state, with its full
     /// chests and its unbalanced links: the stall with the fewest full chests, or the worst slowdown that was found.
@@ -61,9 +68,11 @@ public sealed class RangeAnalysisResult {
     internal int[]? stallingGoals { get; init; }
     /// <summary>
     /// The scenario that the sheet showed when the analysis started, <see cref="ChestScenario.analysed"/>, or <see langword="null"/> for the base
-    /// scenario or a failed analysis.
+    /// scenario or a result that is not final.
     /// </summary>
     public ChestScenario? shown { get; init; }
+    /// <summary>The base scenario (all chests requesting), analysed, or <see langword="null"/> for a result that is not final.</summary>
+    public ChestScenario? baseScenario { get; init; }
     /// <summary>For <see cref="RangeAnalysisStatus.Failed"/>: the error message.</summary>
     public string? error { get; init; }
 }
@@ -154,6 +163,11 @@ public sealed class RangeAnalysis {
     /// <summary>How long the sheet must stay unchanged before the analysis starts.</summary>
     internal static TimeSpan debounce { get; set; } = TimeSpan.FromMilliseconds(300);
     /// <summary>
+    /// How long the analysis keeps the best witness found so far to itself. A quick analysis then shows only its final witness, so the banner does
+    /// not flicker; after this time each better witness is shown at once.
+    /// </summary>
+    internal static TimeSpan progressDelay { get; set; } = TimeSpan.FromSeconds(2);
+    /// <summary>
     /// The margin of an imbalance that the normal solve of an unbalanced scenario allows, as a fraction of the scale of its link: the production
     /// plus the consumption, plus the imbalance (see <see cref="SolveImbalances"/>). The model stores the coefficients as float (about 6e-8
     /// relative precision).
@@ -167,7 +181,8 @@ public sealed class RangeAnalysis {
     public RangeAnalysisResult result { get; private set; } = RangeAnalysisResult.waiting;
 
     /// <summary>
-    /// The latest finished result, also while a new analysis runs after an edit (then it may be out of date), or <see langword="null"/>.
+    /// The latest finished result, or the best witness found so far by the running analysis, or <see langword="null"/>. While a new analysis runs
+    /// after an edit, it is the result of the previous analysis until the new one has a witness or finishes (then it may be out of date).
     /// </summary>
     public RangeAnalysisResult? finishedResult { get; private set; }
 
@@ -270,10 +285,16 @@ public sealed class RangeAnalysis {
         IModelThreadSwitcher switcher = page.owner.modelThreadSwitcher;
         RangeAnalysisResult final;
 
+        // The best witness so far, kept until progressDelay has passed (late).
+        object gate = new();
+        RangeAnalysisResult? pending = null;
+        bool late = false;
+
         try {
             await Task.Delay(debounce, token);
             await Publish(new RangeAnalysisResult(RangeAnalysisStatus.Analysing));
-            final = await Task.Run(() => CreateResult(model, BalanceProver.Run(model, recheck, token), shownState), token);
+            _ = PublishAfterDelay();
+            final = await Task.Run(() => CreateResult(model, BalanceProver.Run(model, recheck, token, Progress), shownState), token);
         }
         catch (OperationCanceledException) {
             return;
@@ -300,10 +321,67 @@ public sealed class RangeAnalysis {
 
             if (currentGeneration == generation && result.isRunning) {
                 result = progress;
+
+                if (progress.witness != null) {
+                    finishedResult = progress;
+                }
+
                 page.ContentChanged(true);
             }
         }
+
+        // Called on the thread of the analysis.
+        void Progress(StageAResult best) {
+            RangeAnalysisResult progress = new(StatusOf(best.status), running: true) {
+                witness = Scenario(model, best.witness!, best.description!), // null-forgiving: the progress is always a witness.
+            };
+            bool now;
+
+            lock (gate) {
+                pending = progress;
+                now = late;
+            }
+
+            if (now) {
+                _ = PublishPending();
+            }
+        }
+
+        async Task PublishAfterDelay() {
+            try {
+                await Task.Delay(progressDelay, token);
+            }
+            catch (OperationCanceledException) {
+                return;
+            }
+
+            lock (gate) {
+                late = true;
+            }
+
+            await PublishPending();
+        }
+
+        async Task PublishPending() {
+            RangeAnalysisResult? progress;
+
+            lock (gate) {
+                progress = pending;
+                pending = null;
+            }
+
+            if (progress != null) {
+                await Publish(progress);
+            }
+        }
     }
+
+    private static RangeAnalysisStatus StatusOf(StageAStatus status) => status switch {
+        StageAStatus.Stall => RangeAnalysisStatus.StallFound,
+        StageAStatus.Slowdown => RangeAnalysisStatus.SlowdownFound,
+        StageAStatus.Proven => RangeAnalysisStatus.BalanceProven,
+        _ => RangeAnalysisStatus.BalanceNotProven,
+    };
 
     /// <param name="shownState">The state of the scenario that the sheet showed when the analysis started, or <see langword="null"/> for the
     /// base scenario.</param>
@@ -311,20 +389,15 @@ public sealed class RangeAnalysis {
         // null-forgiving: an unbalanced result always has a witness and its description.
         ChestScenario? witness = stageA.status is StageAStatus.Stall or StageAStatus.Slowdown
             ? Scenario(model, stageA.witness!, stageA.description!) : null;
-        ChestScenario? shown = shownState == null ? null
-            : witness != null && shownState.SequenceEqual(stageA.witness!) ? witness
-            : Evaluate(model, shownState, stageA.stallingGoals);
+        ChestScenario? EvaluateUnlessWitness(bool[] state) => witness != null && state.SequenceEqual(stageA.witness!) ? witness
+            : Evaluate(model, state, stageA.stallingGoals);
 
-        RangeAnalysisStatus status = stageA.status switch {
-            StageAStatus.Stall => RangeAnalysisStatus.StallFound,
-            StageAStatus.Slowdown => RangeAnalysisStatus.SlowdownFound,
-            StageAStatus.Proven => RangeAnalysisStatus.BalanceProven,
-            _ => RangeAnalysisStatus.BalanceNotProven,
-        };
+        bool[] allRequesting = [.. Enumerable.Repeat(true, model.chests.Length)];
 
-        return new RangeAnalysisResult(status) {
+        return new RangeAnalysisResult(StatusOf(stageA.status)) {
             witness = witness,
-            shown = shown,
+            shown = shownState == null ? null : EvaluateUnlessWitness(shownState),
+            baseScenario = EvaluateUnlessWitness(allRequesting),
             noStallProven = stageA.noStallProven,
             stallingGoals = stageA.stallingGoals,
         };

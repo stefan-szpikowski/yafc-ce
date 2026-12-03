@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using Google.OrTools.LinearSolver;
@@ -194,6 +195,21 @@ public class BalanceProverTests {
         Assert.Equal(0.5, result.description!.share, 2 * Threshold);
         Assert.Equal([a], result.description.slowestGoals);
         AssertMinimalSlowdown(model, result);
+    }
+
+    [Fact]
+    public void Progress_ReportsTheBestWitnessesBeforeTheEnd() {
+        List<StageAResult> stalls = [];
+        StageAResult stall = BalanceProver.Run(WasteConsumer(), null, CancellationToken.None, stalls.Add);
+        List<StageAResult> slowdowns = [];
+        StageAResult slowdown = BalanceProver.Run(WasteConsumer(voidLimit: 0.5), null, CancellationToken.None, slowdowns.Add);
+
+        StageAResult progress = Assert.Single(stalls);
+        Assert.Equal(StageAStatus.Stall, progress.status);
+        Assert.Equal(stall.witness, progress.witness);
+        progress = Assert.Single(slowdowns);
+        Assert.Equal(StageAStatus.Slowdown, progress.status);
+        Assert.Equal(slowdown.description!.share, progress.description!.share, 1e-6);
     }
 
     [Fact]
