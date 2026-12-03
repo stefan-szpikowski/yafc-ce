@@ -26,8 +26,8 @@ public class SizingSearchTests {
         return RangeModelBuilder.WithCosts(builder.Build(Threshold), [1, 1, 5]);
     }
 
-    private static RangeSizing Search(RangeModel model, Action<StageAResult> deadlockFound = null) {
-        using SizingSearch search = new(model, null, null, deadlockFound, CancellationToken.None);
+    private static RangeSizing Search(RangeModel model) {
+        using SizingSearch search = new(model, null, null, CancellationToken.None);
 
         return search.Run();
     }
@@ -35,18 +35,14 @@ public class SizingSearchTests {
     private static bool[] AllRequesting(RangeModel model) => [.. model.chests.Select(_ => true)];
 
     [Fact]
-    public void Search_FindsTheWorstCaseAndTheDeadlock() {
+    public void Search_FindsTheWorstCase_AndSkipsTheUnbalancedState() {
         RangeModel model = WasteConsumer();
-        List<StageAResult> deadlocks = [];
 
-        RangeSizing sizing = Search(model, deadlocks.Add);
+        RangeSizing sizing = Search(model);
 
         Assert.True(sizing.isFinished);
-        // All four states were evaluated; one of them deadlocks, so three were sized.
+        // All four states were evaluated; one of them ("B full") is unbalanced, so three were sized.
         Assert.Equal(3, sizing.stateCount);
-        StageAResult deadlock = Assert.Single(deadlocks);
-        Assert.Equal(StageAStatus.Deadlock, deadlock.status);
-        Assert.Equal([true, false], deadlock.witness);
         // B-alt runs only when chest A is full.
         Assert.Equal(1, MaximumOf(sizing, 2).value, 6);
         Assert.Equal([false, true], MaximumOf(sizing, 2).state);
@@ -60,7 +56,7 @@ public class SizingSearchTests {
         // The player shows the state "chest A full", in which B-alt runs; the first snapshot must already have that maximum.
         RangeModel model = WasteConsumer();
         List<RangeSizing> snapshots = [];
-        using SizingSearch search = new(model, [[false, true]], snapshots.Add, null, CancellationToken.None);
+        using SizingSearch search = new(model, [[false, true]], snapshots.Add, CancellationToken.None);
 
         _ = search.Run();
 
@@ -105,7 +101,7 @@ public class SizingSearchTests {
 
     /// <summary>
     /// For up to five chests, the simple states (at most two chests changed from "all requesting" or from "all full") are all the states, so
-    /// the search must find the same maxima and deadlocks as brute force.
+    /// the search must find the same maxima as brute force.
     /// </summary>
     [Theory]
     [InlineData(1)]
@@ -125,11 +121,9 @@ public class SizingSearchTests {
 
             // Distinct costs make the optimum of each state unique, so the order of the solves does not matter.
             RangeModel model = RangeModelBuilder.WithCosts(random1, [.. random1.columnNames.Select(_ => 0.5 + random.NextDouble())]);
-            List<StageAResult> deadlocks = [];
-            RangeSizing sizing = Search(model, deadlocks.Add);
+            RangeSizing sizing = Search(model);
 
             double[] maximum = Enumerable.Repeat(double.NegativeInfinity, model.columnCount).ToArray();
-            bool anyDeadlock = false;
             int n = model.chests.Length;
             using StateEvaluator evaluator = new(model);
 
@@ -137,7 +131,6 @@ public class SizingSearchTests {
                 bool[] state = [.. Enumerable.Range(0, n).Select(i => (mask & (1 << i)) != 0)];
                 StateResult result = evaluator.Evaluate(model.ChestAmounts(state));
                 Assert.NotEqual(StateClass.Unknown, result.status);
-                anyDeadlock |= result.status == StateClass.Deadlock;
 
                 if (result.recipesPerSecond is double[] solution) {
                     for (int column = 0; column < solution.Length; column++) {
@@ -145,8 +138,6 @@ public class SizingSearchTests {
                     }
                 }
             }
-
-            Assert.Equal(anyDeadlock, deadlocks.Count > 0);
 
             for (int column = 0; column < model.columnCount; column++) {
                 if (double.IsNegativeInfinity(maximum[column])) {
@@ -160,9 +151,9 @@ public class SizingSearchTests {
     }
 
     [Fact]
-    public void Deadlock_IsDescribedByTheCheapestGoods() {
+    public void UnbalancedState_IsDescribedByTheCheapestGoods() {
         // Recipe 0 makes the product A and the by-product W1; recipe 1 turns W1 into W2. Nothing consumes W1 or W2, so the state "A requests"
-        // deadlocks, and its imbalance can be described as a surplus of W1, of W2, or as a shortage of A (all with Φ = 1).
+        // is unbalanced, and its imbalance can be described as a surplus of W1, of W2, or as a shortage of A (all with Φ = 1).
         RangeModelBuilder builder = new();
         int a = builder.Chest(0, 1);
         int w1 = builder.Row();
@@ -177,11 +168,11 @@ public class SizingSearchTests {
             rowCosts[expensive] = 5;
             rowCosts[a] = 0; // Even a free chest is not named while another link can carry the imbalance.
             RangeModel model = RangeModelBuilder.WithCosts(built, built.columnCosts, rowCosts);
-            using Phase1Lp lp = new(model, homogeneousCopy: false);
+            using Phase1Lp lp = new(model, RangeCopy.Real);
             StateSolution phase1 = lp.Evaluate([1]);
-            Assert.Equal(StateClass.Deadlock, phase1.status);
+            Assert.Equal(StateClass.Unbalanced, phase1.status);
 
-            StateSolution description = RangeAnalysis.DescribeDeadlock(model, phase1);
+            StateSolution description = RangeAnalysis.DescribeImbalance(model, phase1);
 
             RangeRowImbalance imbalance = Assert.Single(Phase1Lp.Imbalances(model, description), i => Math.Abs(i.amount) > 1e-9);
             Assert.Equal(cheap, imbalance.row);

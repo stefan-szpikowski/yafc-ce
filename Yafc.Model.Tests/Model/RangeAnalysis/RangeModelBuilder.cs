@@ -46,7 +46,7 @@ internal sealed class RangeModelBuilder {
         [.. chests],
         threshold);
 
-    /// <summary>Returns the same model with another deadlock threshold.</summary>
+    /// <summary>Returns the same model with another threshold.</summary>
     public static RangeModel WithThreshold(RangeModel model, double threshold) => With(model, threshold, model.columnCosts, model.rowCosts);
 
     /// <summary>Returns the same model with other costs of the columns and of the rows' goods.</summary>

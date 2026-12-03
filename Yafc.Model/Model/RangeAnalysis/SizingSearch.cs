@@ -9,7 +9,7 @@ namespace Yafc.Model;
 
 /// <summary>
 /// Stage B of the range analysis: an anytime search for the largest recipes per second of every row and the largest flows over the
-/// chest states. It reports lower bounds with the states that produced them ("worst case found"), and the deadlocks that it meets.
+/// chest states. It reports lower bounds with the states that produced them ("worst case found"). Unbalanced states are not sized.
 /// See "Worst-case search (Stage B)" in Docs/OutputChestModeRFC.md.
 /// </summary>
 /// <remarks>
@@ -38,25 +38,20 @@ internal sealed class SizingSearch : IDisposable {
     private readonly SizingAccumulator accumulator;
     private readonly HashSet<string> visited = [];
     private readonly Action<RangeSizing>? progress;
-    private readonly Action<StageAResult>? deadlockFound;
     private readonly CancellationToken token;
     private readonly IReadOnlyList<bool[]> firstStates;
     private readonly Stopwatch sinceProgress = Stopwatch.StartNew();
-    private bool deadlockReported;
 
     /// <param name="model">The model to analyse.</param>
     /// <param name="firstStates">The states to size right after the nominal state: the scenario that the sheet shows and the scenarios that the
     /// player viewed before.</param>
     /// <param name="progress">Receives snapshots of the maxima while the search runs, at most once per <see cref="progressInterval"/>.</param>
-    /// <param name="deadlockFound">Receives the first deadlock that the search meets, minimised.</param>
     /// <param name="token">Cancels the search by throwing <see cref="OperationCanceledException"/>.</param>
-    public SizingSearch(RangeModel model, IReadOnlyList<bool[]>? firstStates, Action<RangeSizing>? progress, Action<StageAResult>? deadlockFound,
-        CancellationToken token) {
+    public SizingSearch(RangeModel model, IReadOnlyList<bool[]>? firstStates, Action<RangeSizing>? progress, CancellationToken token) {
 
         this.model = model;
         this.firstStates = firstStates ?? [];
         this.progress = progress;
-        this.deadlockFound = deadlockFound;
         this.token = token;
         evaluator = new StateEvaluator(model);
         accumulator = new SizingAccumulator(model);
@@ -84,10 +79,10 @@ internal sealed class SizingSearch : IDisposable {
         }
 
         RunJacobianSearch();
-        var (normal, limited, fallback, deadlocks, unknown) = evaluator.statistics;
+        var (normal, limited, fallback, unbalanced, unknown) = evaluator.statistics;
         logger.Information("Sizing: {States} states and their perturbations in {Time} ms; sized by the normal LP {Normal}, by the LP with the "
-            + "imbalance limit {Limited}, by the phase-1 LP {Fallback}; deadlocks {Deadlocks}; unknown {Unknown}",
-            visited.Count, time.ElapsedMilliseconds, normal, limited, fallback, deadlocks, unknown);
+            + "imbalance limit {Limited}, by the phase-1 LP {Fallback}; unbalanced {Unbalanced}; unknown {Unknown}",
+            visited.Count, time.ElapsedMilliseconds, normal, limited, fallback, unbalanced, unknown);
 
         return new RangeSizing(model, accumulator, isFinished: true);
     }
@@ -224,10 +219,6 @@ internal sealed class SizingSearch : IDisposable {
 
         if (result is { status: StateClass.Balanced, recipesPerSecond: double[] solution }) {
             improved = accumulator.Record(state, amounts, solution) ? solution : null;
-        }
-        else if (result is { status: StateClass.Deadlock, phase1: StateSolution phase1 } && !deadlockReported && deadlockFound != null) {
-            deadlockReported = true;
-            deadlockFound(DeadlockProver.Minimise(model, evaluator.phase1Lp, state, phase1, token));
         }
 
         if (progress != null && sinceProgress.Elapsed >= progressInterval) {

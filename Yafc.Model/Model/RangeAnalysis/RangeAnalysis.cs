@@ -350,7 +350,7 @@ public sealed class RangeAnalysis {
             await Publish(new RangeAnalysisResult(RangeAnalysisStatus.Analysing));
             _ = PublishAfterDelay();
             stageB = Task.Run(() => {
-                using SizingSearch search = new(model, recheck, s => _ = PublishSizing(s), null, token);
+                using SizingSearch search = new(model, recheck, s => _ = PublishSizing(s), token);
 
                 return search.Run();
             }, token);
@@ -548,7 +548,7 @@ public sealed class RangeAnalysis {
             return new ChestScenario(full, chests, [], analysed: solution.status == StateClass.Balanced);
         }
 
-        List<RangeRowImbalance> rows = ReportedImbalances(model, DescribeDeadlock(model, solution));
+        List<RangeRowImbalance> rows = ReportedImbalances(model, DescribeImbalance(model, solution));
         List<RangeImbalance> imbalances = [.. rows.Select(i => new RangeImbalance(model.rowLinks[i.row]!, (float)i.amount))];
 
         return new ChestScenario(full, chests, imbalances, SolveImbalances(model, rows), analysed: true) {
@@ -619,12 +619,12 @@ public sealed class RangeAnalysis {
     }
 
     /// <summary>
-    /// Returns the description of a deadlocked state for the banner: among the solutions with the smallest imbalance Φ, the one whose
+    /// Returns the description of an unbalanced state for the banner: among the solutions with the smallest imbalance Φ, the one whose
     /// unbalanced goods are the cheapest (the infeasibility diagnostics of the normal solve divide by the cost instead, so they prefer expensive
     /// goods). The phase-1 LP alone returns any of them, which often names a good that the sheet converts the surplus into. If the LP fails,
     /// the phase-1 solution is kept.
     /// </summary>
-    internal static StateSolution DescribeDeadlock(RangeModel model, StateSolution phase1) {
+    internal static StateSolution DescribeImbalance(RangeModel model, StateSolution phase1) {
         if (phase1.recipesPerSecond == null || !double.IsFinite(phase1.imbalance)) {
             return phase1;
         }
@@ -637,7 +637,7 @@ public sealed class RangeAnalysis {
             return phase1;
         }
 
-        double residual = model.Imbalance(cheapest, phase1.chestAmounts, false);
+        double residual = model.Imbalance(cheapest, phase1.chestAmounts, RangeCopy.Real);
 
         // The direct imbalance of the cheapest solution must still be the smallest one (within the solver's precision).
         if (residual > Math.Max(budget, phase1.residual) * (1 + 1e-3)) {

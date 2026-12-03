@@ -266,10 +266,11 @@ public class ProductionTableRangeTests {
         ChestScenario shown = sheet.table.scenario!;
         Assert.Equal([sheet.b, sheet.waste], shown.fullChests);
         Assert.True(shown.analysed);
-        // A surplus of 1/s: of waste, or of b if make-b consumes the waste.
+        // An imbalance of 1/s: a surplus of waste, or of b if make-b consumes the waste, or a shortage of a. All three are chests, so the
+        // cheapest description may name any of them.
         RangeImbalance imbalance = Assert.Single(shown.imbalances);
-        Assert.Contains(imbalance.link, new[] { sheet.waste, sheet.b });
-        Assert.Equal(1, imbalance.amount, 4);
+        Assert.Contains(imbalance.link, new[] { sheet.waste, sheet.b, sheet.a });
+        Assert.Equal(imbalance.link == sheet.a ? -1 : 1, imbalance.amount, 4);
 
         // A balanced scenario from the menu is evaluated too.
         sheet.table.ShowChestToggled(sheet.b);
@@ -486,30 +487,6 @@ public class ProductionTableRangeTests {
 
         Assert.Same(analysis, sheet.table.rangeAnalysis.task);
         Assert.Same(result.sizing, sheet.table.rangeAnalysis.latestSizing);
-    }
-
-    [Fact]
-    public async Task DeadlockOfStageB_IsReported_WhenStageAIsNotProven() {
-        // Chests a and b each make 0.6 θ of waste, which only c consumes (1.2 θ). Alone, each chest is balanced within the threshold, so the
-        // single chests do not prove the sheet; Stage B meets the deadlock "c full" in its simple states.
-        const double threshold = 1e-3;
-        RangeModelBuilder builder = new();
-        int a = builder.Chest(0, 1), b = builder.Chest(0, 1), c = builder.Chest(0, 1);
-        int waste = builder.Row();
-        builder.Column((a, 1), (waste, 0.6 * threshold));
-        builder.Column((b, 1), (waste, 0.6 * threshold));
-        builder.Column((c, 1), (waste, -1.2 * threshold));
-        builder.Column((c, 1));
-        RangeModel model = builder.Build(threshold);
-        Sheet sheet = CreateSheet();
-        Assert.Equal(StageAStatus.NotProven, RangeModelBuilder.RunStageA(model).status);
-
-        RangeAnalysis analysis = new();
-        analysis.Update(model, sheet.table, sheet.page);
-        await analysis.task;
-
-        Assert.Equal(RangeAnalysisStatus.DeadlockFound, analysis.result.status);
-        Assert.True(analysis.result.sizing!.isFinished);
     }
 
     [Fact]

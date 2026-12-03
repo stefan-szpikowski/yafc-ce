@@ -158,8 +158,8 @@ internal sealed class RangeModel {
     public double[] columnCosts { get; init; }
 
     /// <summary>
-    /// The cost of one unit of each row's goods. Among the descriptions of a deadlock with the smallest imbalance, the banner shows the cheapest
-    /// one.
+    /// The cost of one unit of each row's goods. Among the descriptions of an unbalanced state with the smallest imbalance, the banner shows the
+    /// cheapest one.
     /// </summary>
     public double[] rowCosts { get; init; }
 
