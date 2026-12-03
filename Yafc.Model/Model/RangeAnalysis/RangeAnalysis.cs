@@ -187,8 +187,8 @@ public sealed class RangeAnalysis {
     public RangeAnalysisResult result { get; private set; } = RangeAnalysisResult.waiting;
 
     /// <summary>
-    /// The latest finished result, or the best witness found so far by the running analysis, or <see langword="null"/>. While a new analysis runs
-    /// after an edit, it is the result of the previous analysis until the new one has a witness or finishes (then it may be out of date).
+    /// The latest finished result, or the best witness found so far by the running analysis, or <see langword="null"/>. After an edit that changes the
+    /// problem it is <see langword="null"/> until the new analysis has a witness or finishes.
     /// </summary>
     public RangeAnalysisResult? finishedResult { get; private set; }
 
@@ -227,6 +227,8 @@ public sealed class RangeAnalysis {
         }
 
         Cancel();
+        // The sheet changed, so the old result may be wrong: the banner shows the new analysis from the start.
+        finishedResult = null;
         model = newModel;
         cancellation = new CancellationTokenSource();
         int currentGeneration = ++generation;

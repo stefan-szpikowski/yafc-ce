@@ -1409,6 +1409,10 @@ goodsHaveNoProduction:;
             tooltipOptions.DrawBelowHeader += gui => gui.BuildText(full, TextBlockDisplayStyle.WrappedText);
         }
 
+        if ((model.scenario ?? model.rangeAnalysis?.finishedResult?.baseScenario) is { stall: true } stalled && stalled.slowestGoals.Contains(element)) {
+            tooltipOptions.DrawBelowHeader += gui => gui.BuildText(LSs.RangeAnalysisChestStalled, TextBlockDisplayStyle.WrappedText);
+        }
+
         switch (gui.BuildFactorioObjectWithEditableText(element.goods, text, out string newText, ButtonDisplayStyle.ProductionTableScaled(iconColor),
             tooltipOptions)) {
 
@@ -1833,36 +1837,42 @@ goodsHaveNoProduction:;
             unbalanced = described?.imbalances.Count > 0;
         }
 
-        List<(string label, Action action)> buttons = [];
+        // The links to the witness, unless the sheet shows it, or it is milder than the unbalanced scenario that the sheet shows, and to a worse
+        // witness. Each has the description of its target.
+        List<(ChestScenario scenario, (string label, Action action) button)> links = [];
 
-        // The link to the witness, unless the sheet shows it, or it is milder than the unbalanced scenario that the sheet shows.
         if (target != null && !target.SameState(shown ?? described) && !(unbalanced && described?.IsWorseThan(target) == true)) {
-            buttons.Add((LSs.RangeAnalysisShowScenario, () => model.ShowWitness(target)));
+            links.Add((target, (ShowLabel(target, false), () => model.ShowWitness(target))));
         }
 
         if (worse != null && !worse.SameState(shown ?? described)) {
-            buttons.Add((LSs.RangeAnalysisShowWorse, () => model.ShowWitness(worse)));
+            links.Add((worse, (ShowLabel(worse, true), () => model.ShowWitness(worse))));
         }
 
-        if (shown != null) {
-            buttons.Add((LSs.RangeAnalysisBackToNominal, model.ShowNominal));
-        }
+        (string label, Action action)[] back = shown != null ? [(LSs.RangeAnalysisBackToNominal, model.ShowNominal)] : [];
 
         if (unbalanced && described != null) {
-            // The shown scenario, or the base scenario, is unbalanced. The kind of the imbalance is the first line of the tooltip.
+            // The shown scenario, or the base scenario, is unbalanced: the first row describes it, and each link has a row of its own, with
+            // the description of its target. The details of the shown scenario are the tooltip of the first row.
+            List<BannerRow> rows = [new(UnbalancedText(described, shown != null), UnbalancedDetails(described), back)];
+            rows.AddRange(links.Select(l => new BannerRow(OtherScenarioText(l.scenario), UnbalancedDetails(l.scenario), [l.button])));
             BuildRangeAnalysisBanner(gui, shown == null ? SchemeColor.BannerRed : SchemeColor.Error,
-                shown == null ? SchemeColor.BackgroundText : SchemeColor.ErrorText, updating, UnbalancedText(described), UnbalancedDetails(described),
-                UnbalancedHelp(described), [.. buttons]);
+                shown == null ? SchemeColor.BackgroundText : SchemeColor.ErrorText, updating, UnbalancedHelp(described), [.. rows]);
         }
         else if (target != null) {
-            string balanced = shown != null ? LSs.RangeAnalysisScenarioBalancedOtherUnbalanced : LSs.RangeAnalysisNominalBalancedOtherUnbalanced;
+            string text = OtherScenarioText(target);
+
+            if (shown != null) {
+                text = LSs.RangeAnalysisScenarioBalancedNow + " " + text;
+            }
+
             BuildRangeAnalysisBanner(gui, shown == null ? SchemeColor.TagColorOrange : SchemeColor.BannerOrangeStrong,
-                shown == null ? SchemeColor.BackgroundText : SchemeColor.PureForeground, updating, balanced + " " + UnbalancedText(target),
-                UnbalancedDetails(target), UnbalancedHelp(target), [.. buttons]);
+                shown == null ? SchemeColor.BackgroundText : SchemeColor.PureForeground, updating, LSs.RangeAnalysisConversionHint,
+                new BannerRow(text, UnbalancedDetails(target), [.. links.Select(l => l.button), .. back]));
         }
         else if (shown != null) {
-            BuildRangeAnalysisBanner(gui, SchemeColor.BannerGreenStrong, SchemeColor.PureForeground, updating, LSs.RangeAnalysisScenarioBalanced,
-                ChestsDetails(shown), null, [.. buttons]);
+            BuildRangeAnalysisBanner(gui, SchemeColor.BannerGreenStrong, SchemeColor.PureForeground, updating, null,
+                new BannerRow(LSs.RangeAnalysisScenarioBalanced, ChestsDetails(shown), back));
         }
         else {
             // No unbalanced scenario (yet): the status of the analysis, which the button of the mode also shows. A light color, so that the banner does not
@@ -1873,30 +1883,41 @@ goodsHaveNoProduction:;
                 SchemeColor.Error => (SchemeColor.BannerRed, SchemeColor.BackgroundText),
                 _ => (SchemeColor.BannerYellow, SchemeColor.BackgroundText),
             };
-            BuildRangeAnalysisBanner(gui, background, text, false, status, hint, null);
+            BuildRangeAnalysisBanner(gui, background, text, false, null, new BannerRow(status, hint, []));
         }
     }
 
+    /// <summary>Returns the label of the button that shows <paramref name="scenario"/> (<paramref name="worse"/>: than the one shown).</summary>
+    private static string ShowLabel(ChestScenario scenario, bool worse) => scenario.stall ? LSs.RangeAnalysisShowStall
+        : worse ? LSs.RangeAnalysisShowWorse
+        : double.IsNaN(scenario.share) ? LSs.RangeAnalysisShowUnbalanced : LSs.RangeAnalysisShowSlowdown;
+
     /// <summary>
-    /// Returns the short description of an unbalanced scenario for the banner: a stall and what stops, or a slowdown and the share at an equal
-    /// split. Its full chests and unbalanced links are in <see cref="UnbalancedDetails"/>.
+    /// Returns the description of the unbalanced scenario that the sheet shows (<paramref name="inScenario"/>) or of the base scenario: a stall,
+    /// or a slowdown and the share at an equal split. Its full chests, the goals and the unbalanced links are in
+    /// <see cref="UnbalancedDetails"/>.
     /// </summary>
-    private static string UnbalancedText(ChestScenario scenario) {
-        bool allRequesting = scenario.fullChests.Count == 0;
-
+    private static string UnbalancedText(ChestScenario scenario, bool inScenario) {
         if (scenario.stall) {
-            string goals = GoalNames(scenario.slowestGoals, 3);
-
-            return allRequesting ? LSs.RangeAnalysisStallAllRequesting.L(goals) : LSs.RangeAnalysisStallFullChests.L(goals);
+            return inScenario ? LSs.RangeAnalysisStallThis : LSs.RangeAnalysisStallAllRequesting;
         }
 
         if (!double.IsNaN(scenario.share)) {
             string share = DataUtils.FormatAmount((float)scenario.share, UnitOfMeasure.Percent);
 
-            return allRequesting ? LSs.RangeAnalysisSlowdownAllRequesting.L(share) : LSs.RangeAnalysisSlowdownFullChests.L(share);
+            return inScenario ? LSs.RangeAnalysisSlowdownThis.L(share) : LSs.RangeAnalysisSlowdownAllRequesting.L(share);
         }
 
-        return allRequesting ? LSs.RangeAnalysisUnbalancedAllRequesting : LSs.RangeAnalysisUnbalancedFullChests;
+        return inScenario ? LSs.RangeAnalysisUnbalancedThis : LSs.RangeAnalysisUnbalancedAllRequesting;
+    }
+
+    /// <summary>Returns the short description of an unbalanced scenario that the sheet does not show (it has no share).</summary>
+    private static string OtherScenarioText(ChestScenario scenario) {
+        bool baseScenario = scenario.fullChests.Count == 0;
+
+        return scenario.stall ? baseScenario ? LSs.RangeAnalysisStallBase : LSs.RangeAnalysisStallFullChests
+            : !double.IsNaN(scenario.share) ? baseScenario ? LSs.RangeAnalysisSlowdownBase : LSs.RangeAnalysisSlowdownFullChests
+            : baseScenario ? LSs.RangeAnalysisUnbalancedBase : LSs.RangeAnalysisUnbalancedFullChests;
     }
 
     /// <summary>
@@ -2003,41 +2024,46 @@ goodsHaveNoProduction:;
     /// <summary>The padding of the buttons of the banner: smaller than usual, so that the banner stays one line of text high.</summary>
     private static readonly Padding BannerButtonPadding = new(0.5f, 0.1f);
 
+    /// <summary>One row of the banner: a text with its tooltip, and the buttons.</summary>
+    private readonly record struct BannerRow(string text, string? details, (string label, Action action)[] buttons);
+
     /// <summary>
-    /// Builds the banner of the range analysis: one row with a text on the left (wrapped if needed, with its details in a tooltip), and the
-    /// buttons side by side and a help icon on the right. The buttons are low, so the row is about one line of text high.
+    /// Builds the banner of the range analysis: rows with a text on the left (wrapped if needed, with its details in a tooltip) and the
+    /// buttons side by side on the right, and a help icon at the right end of the first row. The buttons are low, so a row is about one line of
+    /// text high.
     /// </summary>
-    /// <param name="rowText">The text of the banner.</param>
-    /// <param name="details">The tooltip of the text, or <see langword="null"/>.</param>
-    /// <param name="help">The tooltip of the help icon at the right end, or <see langword="null"/> for no icon.</param>
-    /// <param name="buttons">The buttons, from left to right: their labels and actions.</param>
-    private static void BuildRangeAnalysisBanner(ImGui gui, SchemeColor background, SchemeColor text, bool updating, string rowText, string? details,
-        string? help, params (string label, Action action)[] buttons) {
+    /// <param name="help">The tooltip of the help icon, or <see langword="null"/> for no icon.</param>
+    private static void BuildRangeAnalysisBanner(ImGui gui, SchemeColor background, SchemeColor text, bool updating, string? help,
+        params BannerRow[] rows) {
 
         using (gui.EnterGroup(new Padding(0.5f, 0.2f), RectAllocator.LeftAlign, text)) {
-            using (gui.EnterRow(allocator: RectAllocator.RightRow)) {
-                if (help != null) {
-                    gui.BuildIcon(Icon.Help, 1.25f, text);
-                    _ = gui.BuildButton(gui.lastRect, SchemeColor.None, SchemeColor.None).WithTooltip(gui, help);
-                }
+            for (int i = 0; i < rows.Length; i++) {
+                (string rowText, string? details, var buttons) = rows[i];
 
-                foreach (var (label, action) in buttons.Reverse()) {
-                    if (gui.BuildButton(label, padding: BannerButtonPadding)) {
-                        action();
+                using (gui.EnterRow(allocator: RectAllocator.RightRow)) {
+                    if (i == 0 && help != null) {
+                        gui.BuildIcon(Icon.Help, 1.25f, text);
+                        _ = gui.BuildButton(gui.lastRect, SchemeColor.None, SchemeColor.None).WithTooltip(gui, help);
                     }
-                }
 
-                gui.allocator = RectAllocator.RemainingRow;
+                    foreach (var (label, action) in buttons.Reverse()) {
+                        if (gui.BuildButton(label, padding: BannerButtonPadding)) {
+                            action();
+                        }
+                    }
 
-                if (updating) {
-                    rowText += " " + LSs.RangeAnalysisUpdating;
-                }
+                    gui.allocator = RectAllocator.RemainingRow;
 
-                // Next to buttons the text starts at the height of their text.
-                gui.BuildText(rowText, TextBlockDisplayStyle.WrappedText, topOffset: buttons.Length > 0 ? BannerButtonPadding.top : 0f);
+                    if (updating && i == 0) {
+                        rowText += " " + LSs.RangeAnalysisUpdating;
+                    }
 
-                if (details != null) {
-                    _ = gui.BuildButton(gui.lastRect, SchemeColor.None, SchemeColor.None).WithTooltip(gui, details);
+                    // Next to buttons the text starts at the height of their text.
+                    gui.BuildText(rowText, TextBlockDisplayStyle.WrappedText, topOffset: buttons.Length > 0 ? BannerButtonPadding.top : 0f);
+
+                    if (details != null) {
+                        _ = gui.BuildButton(gui.lastRect, SchemeColor.None, SchemeColor.None).WithTooltip(gui, details);
+                    }
                 }
             }
         }

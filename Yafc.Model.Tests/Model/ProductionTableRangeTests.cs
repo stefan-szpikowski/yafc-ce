@@ -372,6 +372,20 @@ public class ProductionTableRangeTests {
     }
 
     [Fact]
+    public async Task Edit_ForgetsTheOldResultAtOnce() {
+        Sheet sheet = CreateSheet();
+        _ = await SolveAndAnalyse(sheet);
+        Assert.NotNull(sheet.table.rangeAnalysis!.finishedResult);
+
+        sheet.a.amount = 2;
+        _ = await sheet.table.Solve(sheet.page);
+
+        Assert.Null(sheet.table.rangeAnalysis.finishedResult); // The banner shows "Analysing…" until the new analysis has a witness.
+        await sheet.table.rangeAnalysis.task;
+        Assert.NotNull(sheet.table.rangeAnalysis.finishedResult);
+    }
+
+    [Fact]
     public async Task VoidForTheWaste_ProvesThatEveryScenarioBalances() {
         Sheet sheet = CreateSheet();
         sheet.waste.algorithm = LinkAlgorithm.AllowOverProduction;
