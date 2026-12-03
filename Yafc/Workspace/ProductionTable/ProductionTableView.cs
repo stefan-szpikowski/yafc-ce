@@ -1847,23 +1847,30 @@ goodsHaveNoProduction:;
 
         // The links to the witness, unless the sheet shows it, or it is milder than the unbalanced scenario that the sheet shows, and to a worse
         // witness. Each has the description of its target.
-        List<(ChestScenario scenario, (string label, Action action) button)> links = [];
+        List<(ChestScenario scenario, bool worse, (string label, Action action, string? tooltip) button)> links = [];
 
         if (target != null && !target.SameState(shown ?? described) && !(unbalanced && described?.IsWorseThan(target) == true)) {
-            links.Add((target, (ShowLabel(target, false), () => model.ShowWitness(target))));
+            links.Add((target, false, (ShowLabel(target, false), () => model.ShowWitness(target), null)));
         }
 
         if (worse != null && !worse.SameState(shown ?? described)) {
-            links.Add((worse, (ShowLabel(worse, true), () => model.ShowWitness(worse))));
+            links.Add((worse, true, (ShowLabel(worse, true), () => model.ShowWitness(worse), null)));
         }
 
-        (string label, Action action)[] back = shown != null ? [(LSs.RangeAnalysisBackToNominal, model.ShowNominal)] : [];
+        if (links.Count == 2) {
+            // Two links side by side: say how they differ.
+            links[0] = links[0] with { button = links[0].button with { tooltip = LSs.RangeAnalysisViewedHint } };
+            links[1] = links[1] with { button = links[1].button with { tooltip = worse!.stall ? LSs.RangeAnalysisWorseStallHint : LSs.RangeAnalysisWorseSlowdownHint } };
+        }
+
+        (string label, Action action, string? tooltip)[] back = shown != null ? [(LSs.RangeAnalysisBackToNominal, model.ShowNominal, null)] : [];
 
         if (unbalanced && described != null) {
             // The shown scenario, or the base scenario, is unbalanced: the first row describes it, and each link has a row of its own, with
             // the description of its target. The details of the shown scenario are the tooltip of the first row.
             List<BannerRow> rows = [new(UnbalancedText(described, shown != null), UnbalancedDetails(described), back)];
-            rows.AddRange(links.Select(l => new BannerRow(OtherScenarioText(l.scenario), UnbalancedDetails(l.scenario), [l.button])));
+            rows.AddRange(links.Select(l => new BannerRow(l.worse ? WorseScenarioText(l.scenario) : OtherScenarioText(l.scenario), UnbalancedDetails(l.scenario),
+                [l.button])));
             BuildRangeAnalysisBanner(gui, shown == null ? SchemeColor.BannerRed : SchemeColor.Error,
                 shown == null ? SchemeColor.BackgroundText : SchemeColor.ErrorText, updating, UnbalancedHelp(described), [.. rows]);
         }
@@ -1915,6 +1922,9 @@ goodsHaveNoProduction:;
 
         return inScenario ? LSs.RangeAnalysisUnbalancedThis : LSs.RangeAnalysisUnbalancedAllRequesting;
     }
+
+    /// <summary>Returns the text of the link to a witness that is worse than the one that the player viewed.</summary>
+    private static string WorseScenarioText(ChestScenario scenario) => scenario.stall ? LSs.RangeAnalysisFoundStall : LSs.RangeAnalysisFoundBiggerSlowdown;
 
     /// <summary>Returns <see cref="OtherScenarioText"/> as a clause for "…, but __1__.".</summary>
     private static string OtherScenarioClause(ChestScenario scenario) {
@@ -2039,7 +2049,7 @@ goodsHaveNoProduction:;
     private static readonly Padding BannerButtonPadding = new(0.5f, 0.1f);
 
     /// <summary>One row of the banner: a text with its tooltip, and the buttons.</summary>
-    private readonly record struct BannerRow(string text, string? details, (string label, Action action)[] buttons);
+    private readonly record struct BannerRow(string text, string? details, (string label, Action action, string? tooltip)[] buttons);
 
     /// <summary>
     /// Builds the banner of the range analysis: rows with a text on the left (wrapped if needed, with its details in a tooltip) and the
@@ -2060,8 +2070,14 @@ goodsHaveNoProduction:;
                         _ = gui.BuildButton(gui.lastRect, SchemeColor.None, SchemeColor.None).WithTooltip(gui, help);
                     }
 
-                    foreach (var (label, action) in buttons.Reverse()) {
-                        if (gui.BuildButton(label, padding: BannerButtonPadding)) {
+                    foreach (var (label, action, tooltip) in buttons.Reverse()) {
+                        ButtonEvent evt = gui.BuildButton(label, padding: BannerButtonPadding);
+
+                        if (tooltip != null) {
+                            _ = evt.WithTooltip(gui, tooltip);
+                        }
+
+                        if (evt) {
                             action();
                         }
                     }
