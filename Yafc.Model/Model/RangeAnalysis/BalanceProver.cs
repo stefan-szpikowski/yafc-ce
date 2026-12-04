@@ -331,8 +331,8 @@ internal static class BalanceProver {
         }
 
         bool[] minimal = double.IsNaN(share) ? state : MinimiseSlowdown(model, real, shares, state, share, token);
-        // Without a proof that nothing stalls, the state may stall: then all goals are checked.
-        StateDescription description = Describe(model, real, cone, shares, minimal, best.noStallProven ? [] : null);
+        // If the stalling goals are not known, the state may stall: then all goals are checked.
+        StateDescription description = Describe(model, real, cone, shares, minimal, best.stallingGoals);
 
         if (description.solution.status != StateClass.Unbalanced) {
             // Stage B classified the state differently, by its rounding errors.
@@ -340,7 +340,7 @@ internal static class BalanceProver {
         }
 
         return new StageAResult(description.stall ? StageAStatus.Stall : StageAStatus.Slowdown, minimal, description, double.PositiveInfinity,
-            description.stall ? description.slowestGoals : best.stallingGoals, best.noStallProven);
+            best.stallingGoals);
     }
 
     /// <summary>
