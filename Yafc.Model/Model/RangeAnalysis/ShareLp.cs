@@ -62,12 +62,13 @@ internal sealed class ShareLp : IDisposable {
         }
 
         foreach (int row in model.goalRows) {
-            // The goal's amount is replaced by its delivery: production minus consumption, minus the delivery, is within the bounds of 0.
+            // The goal's amount is replaced by its delivery (see RangeModel.Goal).
+            var (amount, sign) = model.Goal(row, zeroChests);
             var (min, max) = RangeModel.Bounds(model.rowKinds[row], 0);
             Constraint constraint = rows[row]!; // null-forgiving: goal rows are not free.
             constraint.SetBounds(min, max);
             Variable delivery = solver.MakeNumVar(0, 0, "a" + row);
-            constraint.SetCoefficient(delivery, model.chestOfRow[row] >= 0 ? -1 : -Math.Sign(model.rowAmounts[row]));
+            constraint.SetCoefficient(delivery, -sign);
             Constraint minimum = solver.MakeConstraint(0, double.PositiveInfinity, "share" + row);
             minimum.SetCoefficient(delivery, 1);
             deliveries[row] = delivery;
@@ -75,7 +76,7 @@ internal sealed class ShareLp : IDisposable {
             gains[row] = solver.MakeNumVar(0, 0, "gain" + row);
 
             if (model.chestOfRow[row] < 0) {
-                SetGoalAmount(row, Math.Abs(model.rowAmounts[row]));
+                SetGoalAmount(row, amount);
             }
         }
 
@@ -133,7 +134,7 @@ internal sealed class ShareLp : IDisposable {
         List<int>? slowest = null;
 
         if (solver.Solve() == Solver.ResultStatus.OPTIMAL) {
-            slowest = [.. model.goalRows.Where(row => GoalAmount(row, chestAmounts) > 0 && gains[row]!.SolutionValue() < SlowestGain / 2)];
+            slowest = [.. model.goalRows.Where(row => model.Goal(row, chestAmounts).amount > 0 && gains[row]!.SolutionValue() < SlowestGain / 2)];
         }
 
         share.SetBounds(0, 1);
@@ -147,13 +148,6 @@ internal sealed class ShareLp : IDisposable {
         return slowest;
     }
 
-    /// <summary>Returns the amount of a goal row in a state.</summary>
-    private double GoalAmount(int row, double[] chestAmounts) {
-        int chest = model.chestOfRow[row];
-
-        return chest >= 0 ? chestAmounts[chest] : Math.Abs(model.rowAmounts[row]);
-    }
-
     private double SolveOnce(double[] chestAmounts) {
         SetState(chestAmounts);
 
@@ -165,7 +159,7 @@ internal sealed class ShareLp : IDisposable {
             int row = model.chests[i].row;
 
             if (deliveries[row] != null) {
-                SetGoalAmount(row, chestAmounts[i]);
+                SetGoalAmount(row, model.Goal(row, chestAmounts).amount);
             }
             else {
                 SetRowBounds(row, chestAmounts);

@@ -236,6 +236,17 @@ internal sealed class RangeModel {
     };
 
     /// <summary>
+    /// Returns what a goal row (<see cref="goalRows"/>) needs in a state: its amount (0 or more), and the sign of the delivery to the goal in the
+    /// production minus consumption of the row. Production minus consumption, minus the sign times the delivery, is within the bounds of 0
+    /// (<see cref="Bounds"/>).
+    /// </summary>
+    public (double amount, int sign) Goal(int row, double[] chestAmounts) {
+        int chest = chestOfRow[row];
+
+        return chest >= 0 ? (chestAmounts[chest], 1) : (Math.Abs(rowAmounts[row]), Math.Sign(rowAmounts[row]));
+    }
+
+    /// <summary>
     /// Returns the chest amounts of a state.
     /// </summary>
     /// <param name="requesting">For each chest, <see langword="true"/> if it requests (Max), or <see langword="false"/> if it is full (Min).</param>
