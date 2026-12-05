@@ -38,9 +38,25 @@ internal sealed class SlowdownBound {
     private readonly List<bool[]> newWitnesses = [];
 
     /// <param name="witness">The worst unbalanced state that Stage A found, or <see langword="null"/>.</param>
-    /// <param name="token">Cancels the split by throwing <see cref="OperationCanceledException"/>.</param>
-    public SlowdownBound(RangeModel model, bool[]? witness, CancellationToken token) {
+    public SlowdownBound(RangeModel model, bool[]? witness) {
         this.model = model;
+
+        if (witness != null) {
+            newWitnesses.Add(witness);
+        }
+    }
+
+    /// <summary>The hard chests: those that the easy chests' share of the threshold does not cover. Set by <see cref="Run"/>.</summary>
+    public int[] hard { get; private set; } = [];
+
+    /// <summary>
+    /// The imbalance budget of the states with the easy chests full, per second: the threshold minus the residuals of the easy chests. Set by
+    /// <see cref="Run"/>.
+    /// </summary>
+    public double budget { get; private set; }
+
+    /// <summary>Splits the chests into the easy and the hard ones (<see cref="hard"/>, <see cref="budget"/>).</summary>
+    private void Split(CancellationToken token) {
         int n = model.chests.Length;
         double[] residuals = new double[n];
 
@@ -68,17 +84,7 @@ internal sealed class SlowdownBound {
 
         hard = [.. hardChests.Order()];
         budget = model.threshold - easy;
-
-        if (witness != null) {
-            newWitnesses.Add(witness);
-        }
     }
-
-    /// <summary>The hard chests: those that the easy chests' share of the threshold does not cover.</summary>
-    public int[] hard { get; }
-
-    /// <summary>The imbalance budget of the states with the easy chests full, per second: the threshold minus the residuals of the easy chests.</summary>
-    public double budget { get; }
 
     /// <summary>Notes an unbalanced state that the analysis found elsewhere: the search stops at it. Can be called from any thread.</summary>
     public void AddWitness(bool[] state) {
@@ -96,6 +102,7 @@ internal sealed class SlowdownBound {
     /// be a worse witness.</param>
     /// <param name="token">Cancels the search by throwing <see cref="OperationCanceledException"/>.</param>
     public double Run(Action<double> progress, Action<bool[]> candidate, CancellationToken token) {
+        Split(token);
         using ShareLp shares = new(model);
         using ShareLp lpShares = new(model, imbalanceBudget: PolicyLp.LpBudgetShare * budget);
         using PolicyLp policy = new(model, hard, budget);

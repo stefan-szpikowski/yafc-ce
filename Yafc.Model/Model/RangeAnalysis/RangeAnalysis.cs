@@ -82,17 +82,27 @@ public sealed class RangeAnalysisResult {
     /// has finished, until <see cref="RangeSizing.isFinished"/>.
     /// </summary>
     public RangeSizing? sizing { get; init; }
+    /// <summary>
+    /// No scenario has a lower share λ* (<see cref="ChestScenario.share"/>) than this, and this is proven; 0 until more is proven. The narrowing
+    /// of the worst slowdown (<see cref="SlowdownBound"/>) raises it towards the share of the worst scenario after the search for unbalanced
+    /// scenarios, while the sizing runs, and after it.
+    /// </summary>
+    public double shareBound { get; init; }
 
-    /// <summary>Returns this result with another <see cref="sizing"/>.</summary>
-    internal RangeAnalysisResult With(RangeSizing? newSizing) => new(status, isRunning) {
-        witness = witness,
-        noStallProven = noStallProven,
-        stallingGoals = stallingGoals,
-        shown = shown,
-        baseScenario = baseScenario,
-        error = error,
-        sizing = newSizing,
-    };
+    /// <summary>
+    /// Returns this result with another <see cref="sizing"/> and <see cref="shareBound"/>. A bound of 1 proves that every scenario balances.
+    /// </summary>
+    internal RangeAnalysisResult With(RangeSizing? newSizing, double newShareBound)
+        => new(status == RangeAnalysisStatus.BalanceNotProven && newShareBound >= 1 ? RangeAnalysisStatus.BalanceProven : status, isRunning) {
+            witness = witness,
+            noStallProven = noStallProven,
+            stallingGoals = stallingGoals,
+            shown = shown,
+            baseScenario = baseScenario,
+            error = error,
+            sizing = newSizing,
+            shareBound = newShareBound,
+        };
 }
 
 /// <summary>
@@ -338,7 +348,8 @@ public sealed class RangeAnalysis {
 
     /// <summary>
     /// Runs Stage A (the search for unbalanced scenarios) and Stage B (the sizing) in parallel, and publishes their results on the model thread.
-    /// After its own search, the thread of Stage A ranks the unbalanced states that Stage B meets, and publishes each worse witness.
+    /// After its own search, the thread of Stage A narrows the worst slowdown from below (<see cref="SlowdownBound"/>), and another one ranks the
+    /// unbalanced states that Stage B and the narrowing meet, and publishes each worse witness.
     /// </summary>
     private async Task RunAsync(RangeModel model, List<bool[]> recheck, bool[]? shownState, ProductionTable table, ProjectPage page,
         int currentGeneration, CancellationToken token) {
@@ -348,11 +359,13 @@ public sealed class RangeAnalysis {
         object gate = new();
         RangeAnalysisResult? pending = null;
         bool late = false;
-        // The unbalanced states that Stage B meets, for the ranking.
-        Channel<bool[]> unbalancedStates = Channel.CreateUnbounded<bool[]>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+        // The unbalanced states that Stage B and the narrowing meet, for the ranking.
+        Channel<bool[]> unbalancedStates = Channel.CreateUnbounded<bool[]>(new UnboundedChannelOptions { SingleReader = true });
         Task ranking = Task.CompletedTask;
+        Task narrowing = Task.CompletedTask;
         // Only used on the model thread.
         RangeSizing? sizing = null;
+        double shareBound = 0;
         Task<RangeSizing>? stageB = null;
         bool stageBObserved = false;
 
@@ -361,14 +374,9 @@ public sealed class RangeAnalysis {
             await Publish(new RangeAnalysisResult(RangeAnalysisStatus.Analysing));
             _ = PublishAfterDelay();
             stageB = Task.Run(() => {
-                try {
-                    using SizingSearch search = new(model, recheck, s => _ = PublishSizing(s), s => unbalancedStates.Writer.TryWrite(s), token);
+                using SizingSearch search = new(model, recheck, s => _ = PublishSizing(s), s => unbalancedStates.Writer.TryWrite(s), token);
 
-                    return search.Run();
-                }
-                finally {
-                    _ = unbalancedStates.Writer.TryComplete();
-                }
+                return search.Run();
             }, token);
 
             StageAResult? stageA = null;
@@ -390,7 +398,9 @@ public sealed class RangeAnalysis {
 
             // A stall is the worst witness already, and a proof leaves no unbalanced state to rank.
             if (stageA?.status is StageAStatus.Slowdown or StageAStatus.NotProven) {
-                ranking = Task.Run(() => RankUnbalancedStates(stageA, stageAResult), token);
+                SlowdownBound bound = new(model, stageA.witness);
+                ranking = Task.Run(() => RankUnbalancedStates(stageA, stageAResult, bound), token);
+                narrowing = Task.Run(() => bound.Run(b => _ = PublishBound(b), s => unbalancedStates.Writer.TryWrite(s), token), token);
             }
 
             RangeSizing finalSizing;
@@ -406,6 +416,9 @@ public sealed class RangeAnalysis {
             }
 
             await PublishSizing(finalSizing);
+            // The ranking ends when both sources of unbalanced states have ended; a failure of the narrowing is logged below.
+            _ = await Task.WhenAny(narrowing);
+            _ = unbalancedStates.Writer.TryComplete();
             await ranking;
         }
         catch (OperationCanceledException) {
@@ -418,14 +431,16 @@ public sealed class RangeAnalysis {
                 await Observe(stageB, "The sizing of the range analysis failed");
             }
 
-            await Observe(ranking, "The ranking of the unbalanced states of the sizing failed");
+            await Observe(narrowing, "The narrowing of the worst slowdown failed");
+            _ = unbalancedStates.Writer.TryComplete();
+            await Observe(ranking, "The ranking of the unbalanced states failed");
         }
 
         async Task Publish(RangeAnalysisResult progress) {
             await switcher.SwitchToForeground();
 
             if (currentGeneration == generation && result.isRunning) {
-                result = progress.With(sizing);
+                result = progress.With(sizing, shareBound);
 
                 if (progress.witness != null) {
                     finishedResult = result;
@@ -446,7 +461,7 @@ public sealed class RangeAnalysis {
 
             sizing = newSizing;
             previousSizing = newSizing;
-            RangeAnalysisResult updated = result.With(sizing);
+            RangeAnalysisResult updated = result.With(sizing, shareBound);
 
             if (finishedResult == result) {
                 finishedResult = updated;
@@ -469,7 +484,7 @@ public sealed class RangeAnalysis {
                 return;
             }
 
-            result = final.With(sizing);
+            result = final.With(sizing, shareBound);
             finishedResult = result;
             stallingGoals = final.stallingGoals;
             table.ApplyScenarioEvaluation(final.shown);
@@ -477,8 +492,27 @@ public sealed class RangeAnalysis {
             table.chestMode.ReportChange();
         }
 
-        // Runs on a background thread. Each witness is published without waiting, so that the ranking does not continue on the model thread.
-        async Task RankUnbalancedStates(StageAResult best, RangeAnalysisResult published) {
+        async Task PublishBound(double bound) {
+            await switcher.SwitchToForeground();
+
+            if (currentGeneration != generation || bound <= shareBound) {
+                return;
+            }
+
+            shareBound = bound;
+            RangeAnalysisResult updated = result.With(sizing, shareBound);
+
+            if (finishedResult == result) {
+                finishedResult = updated;
+            }
+
+            result = updated;
+            page.ContentChanged(true);
+        }
+
+        // Runs on a background thread. Each witness is published without waiting, so that the ranking does not continue on the model thread. The
+        // narrowing stops at each witness.
+        async Task RankUnbalancedStates(StageAResult best, RangeAnalysisResult published, SlowdownBound bound) {
             using Phase1Lp real = new(model, RangeCopy.Real);
             using Phase1Lp cone = BalanceProver.CreateCone(model);
             using ShareLp shares = new(model);
@@ -494,6 +528,7 @@ public sealed class RangeAnalysis {
                 }
 
                 best = worse;
+                bound.AddWitness(worse.witness!); // null-forgiving: the ranking returns only witnesses.
                 _ = PublishStageA(new RangeAnalysisResult(StatusOf(worse.status)) {
                     witness = Scenario(model, worse.witness!, worse.description!), // null-forgiving: the ranking returns only witnesses.
                     shown = published.shown,

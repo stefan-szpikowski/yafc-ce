@@ -38,6 +38,7 @@ Date:
         - Choose whether the Summary page shows all goods, only the issues, or only the desired products of the pages and the page groups, with the flows of these goods on every page.
         - Add the peaks to the "Output chest mode": next to the building counts and the flows of the sheet (including electricity and fuel) and of its page on the Summary page, the largest value found over the scenarios is shown as "^max". Clicking it shows the scenario that needs it. The built building count is compared with the peak.
         - Update the banner of the "Output chest mode" to describe an unbalanced scenario by the cheapest goods that carry the imbalance, instead of any of them.
+        - Narrow the worst slowdown of the "Output chest mode" when checking each chest alone does not decide: YAFC proves step by step that no scenario slows down below a share, until the share reaches the worst scenario found or every scenario is proven to balance.
     Fixes:
         - Support prototype-stage JSON and string exports in mods. YAFC suppresses script-output file writes while continuing to load the mod.
         - Cost analysis: mining recipes in Factorio 2.0 were always penalized as if the resource was extremely rare. Mined resources are now considerably cheaper.

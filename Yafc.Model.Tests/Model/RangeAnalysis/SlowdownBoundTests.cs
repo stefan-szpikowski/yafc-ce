@@ -15,7 +15,7 @@ public class SlowdownBoundTests {
     private sealed record Outcome(double bound, List<double> progress, List<bool[]> candidates);
 
     private static Outcome Run(RangeModel model, bool[] witness = null, CancellationToken token = default) {
-        SlowdownBound bound = new(model, witness, token);
+        SlowdownBound bound = new(model, witness);
         List<double> progress = [];
         List<bool[]> candidates = [];
         double final = bound.Run(progress.Add, candidates.Add, token);
@@ -59,7 +59,7 @@ public class SlowdownBoundTests {
         for (int instance = 0; instance < 40; instance++) {
             RangeModel model = RangeModelBuilder.Random(random, Threshold, general);
             StageAResult stageA = RangeModelBuilder.RunStageA(model);
-            SlowdownBound bound = new(model, stageA.witness, CancellationToken.None);
+            SlowdownBound bound = new(model, stageA.witness);
             List<double> progress = [];
             List<bool[]> candidates = [];
             double final = bound.Run(progress.Add, candidates.Add, CancellationToken.None);

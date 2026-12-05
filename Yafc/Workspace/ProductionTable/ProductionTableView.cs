@@ -2021,6 +2021,7 @@ goodsHaveNoProduction:;
         ChestScenario? target = viewed ?? best;
         ChestScenario? worse = viewed != null && best != null && best.IsWorseThan(viewed) ? best : null;
         bool updating = analysis?.result.isRunning ?? true;
+        double shareBound = analysis?.result.shareBound ?? 0;
         ChestScenario? described = shown ?? model.AnalysedBaseScenario();
         bool unbalanced;
 
@@ -2067,10 +2068,10 @@ goodsHaveNoProduction:;
             // The shown scenario, or the base scenario, is unbalanced: the first row describes it, and each link has a row of its own, with
             // the description of its target. The details of the shown scenario are the tooltip of the first row. The sizing leaves unbalanced
             // scenarios out, so the numbers of a shown one may be above the worst cases; its tooltip says why.
-            string details = UnbalancedDetails(described) + (shown != null ? "\n\n" + LSs.RangeAnalysisShowingScenarioHint : "");
+            string details = UnbalancedDetails(described, shareBound) + (shown != null ? "\n\n" + LSs.RangeAnalysisShowingScenarioHint : "");
             List<BannerRow> rows = [new(UnbalancedText(described, shown != null), details, back)];
-            rows.AddRange(links.Select(l => new BannerRow(l.worse ? WorseScenarioText(l.scenario) : OtherScenarioText(l.scenario), UnbalancedDetails(l.scenario),
-                [l.button])));
+            rows.AddRange(links.Select(l => new BannerRow(l.worse ? WorseScenarioText(l.scenario) : OtherScenarioText(l.scenario),
+                UnbalancedDetails(l.scenario, shareBound), [l.button])));
             // An imbalance of unknown kind may be a stall.
             BannerColor color = described.stall || double.IsNaN(described.share) ? BannerColor.Red : BannerColor.Orange;
             BuildRangeAnalysisBanner(gui, color, shown == null, updating, UnbalancedHelp(described), [.. rows]);
@@ -2080,7 +2081,7 @@ goodsHaveNoProduction:;
             string text = (shown != null ? LSs.RangeAnalysisScenarioBalancedBut : LSs.RangeAnalysisNominalBalanced).L(clause);
 
             BuildRangeAnalysisBanner(gui, BannerColor.Yellow, shown == null, updating, LSs.RangeAnalysisConversionHint,
-                new BannerRow(text, UnbalancedDetails(target), [.. links.Select(l => l.button).Reverse(), .. back]));
+                new BannerRow(text, UnbalancedDetails(target, shareBound), [.. links.Select(l => l.button).Reverse(), .. back]));
         }
         else if (shown != null) {
             BuildRangeAnalysisBanner(gui, updating ? BannerColor.Grey : StatusColor(analysis?.result), false, updating, null,
@@ -2096,7 +2097,8 @@ goodsHaveNoProduction:;
                 hint += "\n\n" + LSs.RangeAnalysisExtraProductsHint;
             }
 
-            BuildRangeAnalysisBanner(gui, StatusColor(analysis?.result), true, false, null, new BannerRow(status + RangeSizingStatus(" · "), hint, []));
+            BuildRangeAnalysisBanner(gui, StatusColor(analysis?.result), true, false, null,
+                new BannerRow(status + ShareBoundStatus(analysis?.result, " · ") + RangeSizingStatus(" · "), hint, []));
         }
     }
 
@@ -2178,9 +2180,10 @@ goodsHaveNoProduction:;
 
     /// <summary>
     /// Returns the details of an unbalanced scenario for the tooltip of the banner: its full chests, the goals that stall or are the slowest,
-    /// and all links that cannot be balanced, as paragraphs.
+    /// all links that cannot be balanced, and for a slowdown the proven bound of all slowdowns (<see cref="RangeAnalysisResult.shareBound"/>),
+    /// as paragraphs.
     /// </summary>
-    private static string UnbalancedDetails(ChestScenario scenario) {
+    private static string UnbalancedDetails(ChestScenario scenario, double shareBound) {
         List<string> paragraphs = [];
 
         if (ChestsDetails(scenario) is string chests) {
@@ -2196,8 +2199,34 @@ goodsHaveNoProduction:;
             paragraphs.Add(string.Join("\n", scenario.imbalances.Select(ImbalanceText)));
         }
 
+        if (shareBound > 0 && !scenario.stall && !double.IsNaN(scenario.share)) {
+            // The bound reached the share of the scenario, as far as the banner shows the shares.
+            string bound = FormatShareBound(shareBound);
+            paragraphs.Add(bound == DataUtils.FormatAmount((float)scenario.share, UnitOfMeasure.Percent) ? LSs.RangeAnalysisWorstSlowdownProven
+                : LSs.RangeAnalysisShareBoundHint.L(bound));
+        }
+
         return string.Join("\n\n", paragraphs);
     }
+
+    /// <summary>
+    /// Returns a proven bound of the shares as a percentage, rounded down to the precision of the shown shares, so that it never claims more
+    /// than is proven.
+    /// </summary>
+    private static string FormatShareBound(double shareBound) {
+        double percent = shareBound * 100;
+        double step = percent >= 10 ? 0.1 : 0.01;
+
+        return DataUtils.FormatAmount((float)(Math.Floor((percent / step) + 1e-9) * step / 100), UnitOfMeasure.Percent);
+    }
+
+    /// <summary>
+    /// Returns the proven bound of the slowdowns, after <paramref name="separator"/>, while the analysis has not decided whether every scenario
+    /// balances or found a slowdown; otherwise an empty text.
+    /// </summary>
+    private static string ShareBoundStatus(RangeAnalysisResult? result, string separator)
+        => result is { status: RangeAnalysisStatus.BalanceNotProven or RangeAnalysisStatus.SlowdownFound, shareBound: > 0 }
+            ? separator + LSs.RangeAnalysisShareBound.L(FormatShareBound(result.shareBound)) : "";
 
     /// <summary>Returns the surplus or shortage of an unbalanced link, for the tooltip of the banner.</summary>
     private static string ImbalanceText(RangeImbalance imbalance) {
@@ -2223,9 +2252,9 @@ goodsHaveNoProduction:;
         bool enabled = model.rangeAnalysisEnabled;
         var (status, hint, color) = enabled ? DescribeRangeAnalysis(model)
             : (LSs.RangeAnalysisOff, null, SchemeColor.BackgroundTextFaint);
-        string sizing = RangeSizingStatus("\n");
+        string progress = (enabled ? ShareBoundStatus(model.rangeAnalysis?.result, "\n") : "") + RangeSizingStatus("\n");
         string group = model.owner is ProjectPage { group: not null } ? "\n\n" + LSs.RangeAnalysisGroupHint : "";
-        string tooltip = LSs.RangeAnalysis + ": " + status + (hint == null ? "" : "\n" + hint) + sizing + "\n\n" + LSs.RangeAnalysisHint + group + "\n\n"
+        string tooltip = LSs.RangeAnalysis + ": " + status + (hint == null ? "" : "\n" + hint) + progress + "\n\n" + LSs.RangeAnalysisHint + group + "\n\n"
             + (enabled ? LSs.RangeAnalysisClickToSwitchOff : LSs.RangeAnalysisClickToSwitchOn);
 
         // The same size and position as the menu buttons of the other column headers (TextDataColumn.BuildHeader).

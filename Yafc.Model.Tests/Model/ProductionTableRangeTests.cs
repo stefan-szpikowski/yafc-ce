@@ -664,6 +664,21 @@ public class ProductionTableRangeTests {
     }
 
     [Fact]
+    public async Task ShareBound_ReachesTheWorstSlowdown() {
+        RangeModel model = BalanceProverTests.HiddenSlowdown();
+        Sheet sheet = CreateSheet();
+
+        RangeAnalysis analysis = new();
+        analysis.Update(model, sheet.table, sheet.page);
+        await analysis.task;
+
+        // The bound is proven with a smaller imbalance budget, so it may be a little below the share of the witness.
+        double share = analysis.result.witness!.share;
+        Assert.InRange(analysis.result.shareBound, share - 1e-3, share + ShareLp.Noise);
+        Assert.Same(analysis.result, analysis.finishedResult);
+    }
+
+    [Fact]
     public async Task Sizing_ReportsTheSurplusOfAnOverproductionLink() {
         Sheet sheet = CreateSheet();
         sheet.waste.algorithm = LinkAlgorithm.AllowOverProduction;
