@@ -18,7 +18,7 @@ namespace Yafc.Model;
 /// state with chest i requesting, with the same share and ρᵢ more imbalance. So the easy chests (the smallest ρᵢ, at most half the threshold
 /// together) can stay full: a bound proven for those states with the rest of the threshold holds for all states.</item>
 /// <item>The policy LP (<see cref="PolicyLp"/>) proves a bound for a set of states (a node: some hard chests fixed, the others open) with one
-/// plan for each state, affine in the state. Its root is solved with more and more stealable columns (<see cref="RootColumns"/>), each
+/// plan for each state, affine in the state. Its root is solved with more and more stealable columns (<see cref="LargerRootColumns"/>), each
 /// a relaxation of the previous one.</item>
 /// <item>Then branch and bound on the hard chests, best first (the node with the lowest bound): a node is split on the chest whose fixing the
 /// duals of its LP estimate to gain the most on both sides. A node is closed when the state that its duals point to is no better than its
@@ -105,7 +105,7 @@ internal sealed class SlowdownBound {
         Split(token);
         using ShareLp shares = new(model);
         using ShareLp lpShares = new(model, imbalanceBudget: PolicyLp.LpBudgetShare * budget);
-        using PolicyLp policy = new(model, hard, budget);
+        using PolicyLp policy = new(model, hard, budget, LimitedColumns(model));
         PriorityQueue<Node, (double share, int depth)> open = new();
         // The lowest share of the closed nodes, and of the known states (with the budget of the policy LP, and with the threshold).
         double closed = double.PositiveInfinity;
@@ -117,18 +117,16 @@ internal sealed class SlowdownBound {
         double rootShare = 0;
         PolicySolution? rootSolution = null;
 
-        foreach (bool[] columns in RootColumns(token)) {
-            policy.SetStealable(columns);
+        // The first root is the LP of the branch and bound. Each larger set of stealable columns gets its own LP: after a relaxation of the bounds,
+        // the warm start was much slower than a new LP on the sample sheets.
+        if (IsRootClosed(policy)) {
+            return Finish(rootShare);
+        }
 
-            if (policy.Solve(root, rootShare, token) is not PolicySolution solution) {
-                continue;
-            }
+        foreach (bool[] columns in LargerRootColumns(token)) {
+            using PolicyLp larger = new(model, hard, budget, columns);
 
-            rootShare = Math.Max(rootShare, solution.share);
-            rootSolution = solution;
-            Report(rootShare);
-
-            if (IsClosed(root, rootShare, solution)) {
+            if (IsRootClosed(larger)) {
                 return Finish(rootShare);
             }
         }
@@ -138,7 +136,6 @@ internal sealed class SlowdownBound {
             return Finish(rootShare);
         }
 
-        policy.SetStealable(LimitedColumns(model));
         open.Enqueue(new Node(root, rootShare, 0, rootSolution?.fullGains ?? new double[hard.Length],
             rootSolution?.requestingGains ?? new double[hard.Length]), (rootShare, 0));
 
@@ -173,6 +170,18 @@ internal sealed class SlowdownBound {
         }
 
         return Finish(closed);
+
+        bool IsRootClosed(PolicyLp lp) {
+            if (lp.Solve(root, rootShare, token) is not PolicySolution solution) {
+                return false;
+            }
+
+            rootShare = Math.Max(rootShare, solution.share);
+            rootSolution = solution;
+            Report(rootShare);
+
+            return IsClosed(root, rootShare, solution);
+        }
 
         double Finish(double bound) {
             Report(bound);
@@ -268,14 +277,12 @@ internal sealed class SlowdownBound {
     }
 
     /// <summary>
-    /// Returns the stealable columns of the roots, each set larger than the one before: the columns with a limit; the pool (<see cref="PoolColumns"/>);
-    /// the pool and the columns of the phase-1 plan of all chests full. A larger set gives a bound that is at least as high, but its LP can be
-    /// much slower, so the smaller ones come first. A set that is not larger is skipped.
+    /// Returns the stealable columns of the roots after the first one (the columns with a limit), each set larger than the one before: the pool
+    /// (<see cref="PoolColumns"/>); the pool and the columns of the phase-1 plan of all chests full. A larger set gives a bound that is at least as
+    /// high, but its LP can be much slower, so the smaller ones come first. A set that is not larger is skipped.
     /// </summary>
-    private IEnumerable<bool[]> RootColumns(CancellationToken token) {
+    private IEnumerable<bool[]> LargerRootColumns(CancellationToken token) {
         bool[] limited = LimitedColumns(model);
-
-        yield return limited;
 
         if (hard.Length == 0) {
             // Without increments, the columns do not matter.

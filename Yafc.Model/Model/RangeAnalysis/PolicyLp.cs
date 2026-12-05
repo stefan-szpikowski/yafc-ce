@@ -28,8 +28,8 @@ internal sealed record PolicySolution(double share, double[] fullGains, double[]
 /// with one term per chest: min(0, qᵢ) for a lower bound and max(0, qᵢ) for an upper bound, where qᵢ is what zᵢ = 1 adds. A node fixes some
 /// chests: a full chest drops its terms, a requesting chest keeps them whole. Both only relax the LP of the parent, so one instance serves all
 /// nodes by changing bounds.</para>
-/// <para>The increments may decrease the base plan only on the <see cref="SetStealable">stealable</see> columns: without this restriction
-/// the LP grows too slow on large sheets, and its result is valid for any restriction.</para>
+/// <para>The increments may decrease the base plan only on the stealable columns: without this restriction the LP grows too slow on large
+/// sheets, and its result is valid for any restriction.</para>
 /// <para>The share is not taken from the solver: <see cref="Certify"/> computes the worst imbalance of the explicit plans directly, so the
 /// tolerances of the solver cannot make the bound wrong. The LP spends only <see cref="LpBudgetShare"/> of the budget, so that its rounding
 /// errors fit into the rest.</para>
@@ -71,7 +71,9 @@ internal sealed class PolicyLp : IDisposable {
 
     /// <param name="hard">The hard chests, each with its increment.</param>
     /// <param name="budget">The imbalance budget of the states with the easy chests full, per second.</param>
-    public PolicyLp(RangeModel model, int[] hard, double budget) {
+    /// <param name="stealable">For each column, <see langword="true"/> if the increments may decrease the base plan on it. Allowing more columns
+    /// only relaxes the LP.</param>
+    public PolicyLp(RangeModel model, int[] hard, double budget, bool[] stealable) {
         this.model = model;
         this.hard = hard;
         this.budget = budget;
@@ -155,7 +157,7 @@ internal sealed class PolicyLp : IDisposable {
             for (int column = 0; column < model.columnCount; column++) {
                 double limit = model.ColumnUpperBound(column, RangeCopy.Real) > 0 ? double.PositiveInfinity : 0;
                 increases[i][column] = solver.MakeNumVar(0, limit, "p" + i + "_" + column);
-                decreases[i][column] = solver.MakeNumVar(0, 0, "n" + i + "_" + column);
+                decreases[i][column] = solver.MakeNumVar(0, stealable[column] ? limit : 0, "n" + i + "_" + column);
                 SetEntries(rows[i + 1], increases[i][column], column, 1);
                 SetEntries(rows[i + 1], decreases[i][column], column, -1);
             }
@@ -194,18 +196,6 @@ internal sealed class PolicyLp : IDisposable {
 
     /// <summary>Returns the index in <see cref="hard"/> of the chest of a row, or -1.</summary>
     private int OwnHard(int row) => model.chestOfRow[row] is int chest and >= 0 ? hardOfChest[chest] : -1;
-
-    /// <summary>
-    /// Sets the columns on which the increments may decrease the base plan. Allowing more columns only relaxes the LP.
-    /// </summary>
-    public void SetStealable(bool[] columns) {
-        for (int i = 0; i < hard.Length; i++) {
-            for (int column = 0; column < model.columnCount; column++) {
-                bool open = columns[column] && model.ColumnUpperBound(column, RangeCopy.Real) > 0;
-                decreases[i][column].SetBounds(0, open ? double.PositiveInfinity : 0);
-            }
-        }
-    }
 
     /// <summary>
     /// Solves the LP of a node, and returns the proven share and the estimates for branching, or <see langword="null"/> if the solver failed.
