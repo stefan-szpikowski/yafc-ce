@@ -1,4 +1,5 @@
-﻿using Xunit;
+﻿using System;
+using Xunit;
 
 namespace Yafc.Model.Tests.Model;
 
@@ -109,5 +110,37 @@ public class GoalTests {
         Assert.Equal([a, x], model.goalRows);
         Assert.Equal(0.5, Share(model, [true]), ShareTolerance);
         Assert.Equal(0, Share(model, [false]), ShareTolerance); // With A full, nothing consumes X.
+    }
+
+    [Theory]
+    [InlineData(RangeRowKind.Equal, 2)] // A fixed target.
+    [InlineData(RangeRowKind.AtLeast, 2)]
+    [InlineData(RangeRowKind.Equal, -2)] // A desired ingredient.
+    [InlineData(RangeRowKind.AtMost, -2)]
+    public void Share_CountsAConstantGoalOfEachKind(object kind, double amount) {
+        // The only recipe of the goal has the limit 1/s, and it produces (or consumes) 1 per run: the goal gets half of its amount.
+        RangeModelBuilder builder = new();
+        int a = builder.Chest(0, 1);
+        int goal = builder.Row((RangeRowKind)kind, amount);
+        builder.Column((a, 1));
+        builder.Column(1, (goal, Math.Sign(amount)));
+        RangeModel model = builder.Build(Threshold);
+
+        Assert.Equal([a, goal], model.goalRows);
+        Assert.Equal(0.5, Share(model, [true]), ShareTolerance);
+    }
+
+    [Theory]
+    [InlineData(RangeRowKind.Equal)]
+    [InlineData(RangeRowKind.AtLeast)]
+    public void Share_CountsAChestAtItsAmountInTheState(object kind) {
+        // Chest A takes 0.6/s when full and 1.2/s when it requests, and its only recipe has the limit 0.3/s.
+        RangeModelBuilder builder = new();
+        int a = builder.Chest(0.6, 1.2, (RangeRowKind)kind);
+        builder.Column(0.3, (a, 1));
+        RangeModel model = builder.Build(Threshold);
+
+        Assert.Equal(0.25, Share(model, [true]), ShareTolerance);
+        Assert.Equal(0.5, Share(model, [false]), ShareTolerance);
     }
 }
