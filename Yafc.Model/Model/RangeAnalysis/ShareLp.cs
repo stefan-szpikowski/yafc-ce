@@ -30,6 +30,7 @@ internal sealed class ShareLp : IDisposable {
 
     private readonly RangeModel model;
     private readonly bool dualSimplex;
+    private readonly double imbalanceBudget;
     private readonly Solver solver;
     private readonly Variable share;
     private readonly Constraint?[] rows;
@@ -41,14 +42,16 @@ internal sealed class ShareLp : IDisposable {
     private readonly Variable?[] gains;
 
     /// <param name="dualSimplex">Use the dual simplex; the retry of a failed solve uses the other one.</param>
-    public ShareLp(RangeModel model, bool dualSimplex = true) {
+    /// <param name="imbalanceBudget">The imbalance budget per second, or NaN for the threshold of the model.</param>
+    public ShareLp(RangeModel model, bool dualSimplex = true, double imbalanceBudget = double.NaN) {
         this.model = model;
         this.dualSimplex = dualSimplex;
+        this.imbalanceBudget = double.IsNaN(imbalanceBudget) ? model.threshold : imbalanceBudget;
         solver = Phase1Lp.CreateGlop(dualSimplex, Phase1Lp.IterationLimit(model));
         share = solver.MakeNumVar(0, 1, "share");
         solver.Objective().SetCoefficient(share, 1);
         solver.Objective().SetMaximization();
-        Constraint budget = solver.MakeConstraint(0, model.threshold * model.solverFactor, "budget");
+        Constraint budget = solver.MakeConstraint(0, this.imbalanceBudget * model.solverFactor, "budget");
         rows = Phase1Lp.AddSlackRows(solver, model, (_, slack) => budget.SetCoefficient(slack, 1));
         deliveries = new Variable?[model.rowCount];
         minimums = new Constraint?[model.rowCount];
@@ -112,7 +115,7 @@ internal sealed class ShareLp : IDisposable {
             return result;
         }
 
-        using ShareLp retry = new(model, !dualSimplex);
+        using ShareLp retry = new(model, !dualSimplex, imbalanceBudget);
 
         return retry.SolveOnce(chestAmounts);
     }

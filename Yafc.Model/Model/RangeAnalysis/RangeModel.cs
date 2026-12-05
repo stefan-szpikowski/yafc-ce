@@ -247,6 +247,24 @@ internal sealed class RangeModel {
     }
 
     /// <summary>
+    /// Returns the bounds of production minus consumption of a row in a state, when every goal gets at least <paramref name="share"/> of its
+    /// amount, as in the <see cref="ShareLp"/>: a goal's delivery is between the share of its amount and its amount (<see cref="Goal"/>).
+    /// </summary>
+    public (double min, double max) ShareBounds(int row, double[] chestAmounts, double share) {
+        int chest = chestOfRow[row];
+
+        if (!IsGoal(rowKinds[row], chest >= 0 ? chests[chest].max : rowAmounts[row])) {
+            return RowBounds(row, chestAmounts, RangeCopy.Real, -1);
+        }
+
+        var (amount, sign) = Goal(row, chestAmounts);
+        var (min, max) = Bounds(rowKinds[row], 0);
+        var (lowest, highest) = sign > 0 ? (share * amount, amount) : (-amount, -share * amount);
+
+        return (min + lowest, max + highest);
+    }
+
+    /// <summary>
     /// Returns the chest amounts of a state.
     /// </summary>
     /// <param name="requesting">For each chest, <see langword="true"/> if it requests (Max), or <see langword="false"/> if it is full (Min).</param>
