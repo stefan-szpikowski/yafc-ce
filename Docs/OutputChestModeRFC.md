@@ -107,7 +107,7 @@ The mathematics behind this section and the next one is explained in the compani
 
 **Scenarios.** In a scenario each chest is full (its amount is Min) or requesting (exactly Max). An unbalanced scenario therefore means "the requesting chests cannot be served at their full rates while the other chests are full". The model does not describe what the factory physically does then (a line halts, or lines slow down); it tells the player that the design has such a scenario.
 
-**Imbalance.** The imbalance Φ of a scenario is the smallest total amount that the factory cannot balance: an LP may leave links unbalanced and minimises the total (the "phase 1" of the simplex method). Each link counts in its own units:
+**Imbalance.** The imbalance Φ of a scenario is the smallest total amount that the factory cannot balance. The *phase-1 LP* computes it: it may leave links unbalanced and minimises the total. The simplex method solves the same LP in its first phase, to find out whether an LP has a solution at all. Each link counts in its own units:
 
 $$\Phi(z)=\min\ \sum_\ell (s^+_\ell+s^-_\ell)\quad\text{such that}\quad A r - s^+ + s^- = b(z),\ r\ge 0,\ s^\pm\ge 0 ,$$
 
