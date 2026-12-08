@@ -218,12 +218,8 @@ The PRs can stop at any point: PR 2 alone is useful (search for unbalanced scena
 
 Changes outside the new folder: `ProductionTable` (the mode, the shown scenario, the chest rows of the LP), `ProductionTableContent` (`amountMin`; the amounts of a row at any rate), `SolverModel` (PR 1), `ProductionTableView` (the display of the mode), `ProductionLinkSummaryScreen`, `DropDownPanel` (a fix: a text edit is kept when its menu closes) and the English locale. PR 1 is useful on its own: the LP of a sheet becomes plain data that other analyses can reuse, and the solve gets its first unit tests.
 
-## 9. Questions for maintainers
-1. Is a per-sheet toggle right, or should the mode be a page type?
-2. PR 1 is a standalone refactor. Is it welcome as the first PR?
-3. Any objection to the new saved property (§10.6)?
-4. Is the scenario view acceptable: a sheet solved for a scenario that is not saved and not in the undo history, switched on request?
-5. Is it acceptable that the narrowing (§6.2) runs without a time limit, keeping one CPU core busy until it finishes or the sheet changes, and that on some sheets it ends with a proven bound below the worst slowdown found, or does not end at all?
+## 9. Question for maintainers
+Is it acceptable that the narrowing (§6.2) runs without a time limit, keeping one CPU core busy until it finishes or the sheet changes, and that on some sheets it ends with a proven bound below the worst slowdown found, or does not end at all?
 
 ## 10. Details
 
