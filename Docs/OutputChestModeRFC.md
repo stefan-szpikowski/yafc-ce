@@ -56,7 +56,7 @@ Goals:
 
 Non-goals:
 * Time and logistics: buffer sizes, start-up, belt and inserter throughput, circuit logic, how the game shares resources between lines. The analysis is steady-state, like the rest of YAFC.
-* Chests for desired ingredients: the sheet consumes exactly their amounts in every scenario.
+* A minimum for links with a negative amount (desired ingredients): the sheet consumes exactly their amounts in every scenario.
 * Peaks proven exact, or a proof that every scenario balances, for every sheet within a fixed time: both problems are intractable in general (§6). The common case is proven at once; otherwise the player gets a proven bound of the worst slowdown, which tightens while the analysis runs.
 
 ## 4. What the player sees
