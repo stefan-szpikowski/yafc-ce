@@ -184,6 +184,7 @@ On random networks the search found the true maximum for 99% of the rows. On che
 ## 7. Design decisions and alternatives
 
 Decisions:
+* **Fixed building counts are ignored** in this mode (§5). As an equality, a fixed row that feeds a chest would make every scenario with that chest full unbalanced; as an upper limit, it would report too few buildings as a slowdown, while the built building count already warns about them (§10.1).
 * **No tolerance, a threshold relative to the amounts** (§4.5). An earlier version had tolerances per type in Preferences (1 item, 100 fluid units, 100 MJ per hour), summed with weights. They were removed: the imbalances below them were not rounding errors but the same flaws, scaled with the requested amounts; the weight of fluids made a surplus look smaller when the sheet could turn it into a fluid; and a fixed threshold fails at large scales (at 1000 times the amounts of a sample sheet, a threshold of $10^{-6}$ items per hour reported rounding errors as imbalances, and the search took 320 s instead of 22 s).
 * **Scaled LPs.** The LPs of the analysis solve for rates scaled so that the amounts add up to 100 per second. GLOP's tolerances are absolute: with tiny amounts it reported a real imbalance as 0.
 * **Classification by the phase-1 LP**, not by the normal LP's status (relaxed tolerance) and not by a single penalty LP (min cost + large penalty × imbalance). The penalty LP was faster but reported 1–2 false imbalances near the tolerance.
