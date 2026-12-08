@@ -1,6 +1,6 @@
 ﻿# [Feature Design] Output chest mode: find unbalanced scenarios and size the factory for the peaks when output chests fill up
 
-**Status:** a working implementation exists in a fork, as stacked pull requests: PR 1 (a refactor of the solve, no behaviour change; merged as #796), PR 2 and 2b (the mode and the search for unbalanced scenarios), PR 3 (the peaks) and PR 3b (the narrowing of the worst slowdown). The design, the scope and the split into PRs are open to discussion, and parts can be left out (§8). A follow-up proposal, *Full-load speed* (not yet published), builds on this one.
+**Status:** a working implementation exists in a fork, as stacked pull requests: PR 1 (a refactor of the solve, no behaviour change; merged as #796), PR 2 (the mode and the search for unbalanced scenarios), PR 3 (the peaks) and PR 3b (the narrowing of the worst slowdown). The design, the scope and the split into PRs are open to discussion, and parts can be left out (§8). A follow-up proposal, *Full-load speed* (not yet published), builds on this one.
 
 **Target:** YAFC-CE, projects `Yafc.Model` and `Yafc`. No new dependency: the analysis uses the LP solver GLOP of the Google OR-Tools package that YAFC already uses.
 
@@ -205,15 +205,14 @@ Alternatives considered and rejected:
 
 ## 8. Implementation and complexity
 
-The mode is off by default and isolated: the analysis lives in a new folder, `Yafc.Model/Model/RangeAnalysis/`, and its UI mostly in `ProductionTableView`. No new dependency. PR 2 to 3b add about 5200 lines of production code (including documentation comments) and 2200 lines of tests; the follow-up proposal about 1200 and 650 more.
+The mode is off by default and isolated: the analysis lives in a new folder, `Yafc.Model/Model/RangeAnalysis/`, and its UI mostly in `ProductionTableView`. No new dependency.
 
-The PRs can stop at any point: PR 2 alone is useful (search for unbalanced scenarios, without peaks), PR 2b tells stalls from slowdowns, PR 3 adds the peaks, PR 3b the narrowing of the worst slowdown, and the follow-up is optional.
+The PRs can stop at any point: PR 2 alone is useful (search for unbalanced scenarios, stalls and slowdowns, without peaks), PR 3 adds the peaks, PR 3b the narrowing of the worst slowdown, and the follow-up is optional.
 
 | PR | Content |
 |---|---|
 | 1 | `ProductionTable.Solve` split into building a `SolverModel`, solving it and applying the solution; no behaviour change |
-| 2 | the mode, minimums, Stage A and its result, the scenario view |
-| 2b | stalls and slowdowns: the stall search, the worst slowdown and its share, their report |
+| 2 | the mode, minimums, Stage A with stalls and slowdowns (the stall search, the worst slowdown and its share) and its result, the scenario view |
 | 3 | Stage B, peaks in the sheet, the cheapest description of an imbalance |
 | 3b | the narrowing of the worst slowdown: the policy LP with its direct check, the branch and bound, the proven bound in the result |
 
