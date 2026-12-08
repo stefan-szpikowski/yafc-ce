@@ -275,26 +275,16 @@ Is it acceptable that the narrowing (§6.2) runs without a time limit, keeping o
 Unit tests with synthetic Lua data and hand-built models compare Stage A, the narrowing and Stage B with brute force over all scenarios on random sheets, homogeneous and general (Min > 0, constant links). For the narrowing: every published bound is at most the lowest share of all scenarios, and the final one reaches the lowest share of the scenarios with the easy chests full, with the LP's budget; a failing solver proves nothing. Hand-built sheets cover typical imbalances, the threshold at scales from $10^{-12}$ to $10^{9}$, the witness, the scenario view, cancellation and saving. The descriptions of the PRs list the tests.
 
 ### 10.8 Measurements
-Sample sheet: Pyanodons, 322 recipe rows, 325 links (one is free and dropped, §10.2; the other 324 rows: 320 `=`, 4 `≥`; 233 item, 90 fluid and 1 energy row), 49 chests (all items, Max 0.001–2/s), coefficients 0.003–4000. C#, OR-Tools 9.15.6755, Linux, one core. A balanced variant allows a surplus of construction robots.
+The numbers in this document were measured during the work on the implementation; they are indicative. The sample sheet: Pyanodons, 322 recipe rows, 325 links, 49 chests (Max 0.001–2/s), coefficients 0.003–4000; a balanced variant allows a surplus of construction robots. Linux, one core.
 
-| Measurement | Result |
-|---|---|
-| Stage A, N + 1 LPs (benchmark) | ≈ 0.4 s; proves the balanced variant, finds a single-chest witness on the original (only one chest requests; 1.01 items/h) |
-| Imbalances of the original | up to about 31 items per hour (a surplus of construction robots) |
-| Stage A (implementation, without Stage B) | the original: 44 of 49 goals can stall; the simplest stall has 8 full chests, and 15 products stop in it, after 3 s (without trying the chests of the best stall first 6 s, without stopping the passes early 9 s); the balanced variant: proven after 0.35 s; other sample sheets and variants (minimums): as before, 0.3 s more for the cone LPs |
-| Witness simplification (benchmark) | 48 full chests → 5, 0.3 s |
-| Normal LP / phase-1 LP / LP with imbalance limit | 1.2 / 7 / 3 ms |
-| Normal LP status with YAFC's tolerance | accepted 2 unbalanced scenarios; `ABNORMAL` for some balanced ones |
-| Threshold (sample sheets at 0.001–1000 times their amounts) | rounding errors below $6 \cdot 10^{-11}$ of the amounts, the smallest real imbalance $3.5 \cdot 10^{-9}$ of them; same results at every scale |
-| Stage B (implementation) | 27 s on the original (6114 scenarios), 22 s on the balanced variant (8540) |
-| Stage B vs brute force on chest subsets | balanced variant 100% of the maxima, original 241/260 |
-| Rows above their nominal value | 132 of 322 on the original (a void recipe: 0 → 52 buildings) |
-| Sum of the rows' peaks, balanced variant | 1990 buildings vs 1432 nominal |
-| Independent groups of chests | one group; only 1 of the 324 links, if cut, would separate any chests |
-| Narrowing (implementation, alone, without Stage B; limit 300 s), the sample sheet with minimums (44 hard chests) | every scenario proven balanced after 7.6–12 s; with random minimums, a bound of 87.1% after 21 s and no progress until 300 s (Stage B finds no unbalanced scenario there either) |
-| Narrowing, cancellation | an edit interrupts a running LP within 0.1 s |
-
-Before the implementation, a Python prototype checked the mathematics on random layered networks: the simple scenarios alone right for 98.4% of the rows and the Jacobian search for 99.0% (48 of 60 networks fully right, about 118 solves). Its timings do not carry over to real sheets, whose by-products couple almost all rows.
+What they show:
+* Stage A decides the sample sheets within seconds: it finds the stalls of the original and proves the balanced variant in under half a second.
+* Stage B takes 20–30 s. On chest subsets it found every maximum of the balanced variant and 93% of those of the original.
+* The narrowing takes from seconds (a proof) to no end (a bound that stops rising).
+* The relative threshold separates rounding errors from the smallest real imbalance by a factor of about 50, at every scale.
+* The status of YAFC's normal LP cannot classify scenarios: it accepted unbalanced ones.
+* By-products couple the whole sheet: its chests form a single group.
+* A prototype on random networks: the simple scenarios alone were right for 98.4% of the rows, with the Jacobian search for 99.0%.
 
 ### 10.9 Future work: a faster narrowing for large sheets
 The narrowing's LP has one copy of the sheet per hard chest, and GLOP solves it slowly when there are many hard chests and many columns from which the increments may take. A Dantzig–Wolfe decomposition would keep one small master LP with the base plan and a pool of increments, priced by LPs of the size of the sheet, and the pool would serve all groups of the branch and bound (branch and price). A prototype stalled without dual stabilisation (§7); with it (for example Wentges smoothing, with a bounded mass of the increments) it may scale to sheets that the direct LP cannot finish.
