@@ -175,8 +175,6 @@ The order of the scenarios:
 
 On random networks the search found the true maximum for 99% of the rows. On chest subsets of the balanced variant of the sample sheet it matched a full enumeration, and its Jacobian phase raised 120 rows above the simple scenarios. Stage B takes about 20 s on the balanced variant of the sample sheet (about 8500 scenarios) and 27 s on the original.
 
-The peaks come from different scenarios, so their sum (1990 buildings on the balanced variant of the sample sheet) is larger than the plan of the base scenario (1432).
-
 ### 6.4 In the background
 * The analysis of a sheet starts when YAFC solves the sheet: for every sheet with the mode on when a project is opened, then for the edited sheet. Each analysis keeps up to two CPU cores busy, one per stage: Stage A usually for one to a few seconds, Stage B for 20–30 s on the sample sheet. Where the single chests do not decide, the narrowing (§6.2) keeps the core of Stage A busy until it finishes, which can take minutes on a large sheet, or longer. It goes on when the player switches to another page, and its results stay with the sheet.
 * An edit that changes the problem cancels the running analysis, and a new one starts after the next solve. Other changes, such as showing a scenario, leave it running.
@@ -295,7 +293,7 @@ Sample sheet: Pyanodons, 322 recipe rows, 325 links (one is free and dropped, §
 | Stage B (implementation) | 27 s on the original (6114 scenarios), 22 s on the balanced variant (8540) |
 | Stage B vs brute force on chest subsets | balanced variant 100% of the maxima, original 241/260 |
 | Rows above their nominal value | 132 of 322 on the original (a void recipe: 0 → 52 buildings) |
-| Sum of the peaks, balanced variant | 1990 buildings vs 1432 nominal |
+| Sum of the rows' peaks, balanced variant | 1990 buildings vs 1432 nominal |
 | Independent groups of chests | one group; only 1 of the 324 links, if cut, would separate any chests |
 | Narrowing (implementation, alone, without Stage B; limit 300 s), the sample sheet with minimums (44 hard chests) | every scenario proven balanced after 7.6–12 s; with random minimums, a bound of 87.1% after 21 s and no progress until 300 s (Stage B finds no unbalanced scenario there either) |
 | Narrowing, cancellation | an edit interrupts a running LP within 0.1 s |
