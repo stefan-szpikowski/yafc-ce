@@ -76,11 +76,11 @@ For an unbalanced scenario, the sheet reports the full chests of the witness, th
 **Which witness.** Stalls come first: if any scenario stalls, the witness is the stall with the fewest full chests, never a slowdown. Otherwise it is the worst slowdown found, the one with the lowest share. A quick analysis shows only its final witness; one that takes longer than 2 s shows the best witness so far and replaces it as better ones come. Once the player has opened a witness, the sheet keeps offering it; if a worse slowdown turns up later, the sheet offers that one too. An edit starts a new analysis and forgets the opened witness.
 
 ### 4.3 Looking at a scenario
-On request, the sheet shows the witness: the full chests get their minimum, and the plan leaves the unbalanced links unbalanced, marked like the existing infeasibility diagnostics. The peaks skip unbalanced scenarios (§4.4), so the numbers of this view can be above them. The scenario is applied in memory only: it is not saved and not recorded in the undo history. The sheet never switches by itself, because a view that changes without an edit is confusing, and because the player must be able to look at the result of a fix.
+On request, the sheet shows the witness: the full chests get their minimum, and the unbalanced links stay unbalanced, marked like the existing infeasibility diagnostics. The peaks skip unbalanced scenarios (§4.4), so the numbers of this view can be above them. The scenario exists in memory only: it is not saved and not in the undo history.
 
-The player can also pick a scenario: switch a chest between full and requesting in the shown scenario, or show a chest alone, the scenario in which only this chest requests. A scenario picked this way is checked at once with one LP, without restarting the analysis, and its result is reported like any other.
+The player can also pick a scenario: switch a chest between full and requesting, or show a chest alone (only this chest requests). Such a scenario is checked at once with one LP, without restarting the analysis. The last 10 viewed scenarios are also candidates for the worst slowdown.
 
-An edit never switches the view, also an edit of a chest: the same chests stay full, with their new amounts. After an edit the analysis runs again, and the previous result stays shown, marked as outdated, until the new one comes. The last 10 scenarios that the player viewed are candidates for the worst slowdown. When the player has fixed the shown scenario, the sheet stays on it and reports it as balanced (and any other unbalanced scenario).
+The sheet never switches the scenario by itself, also not after an edit: a view that changes on its own is confusing, and after a fix the player wants to see its result. After an edit of a chest, the same chests stay full, with their new amounts. Until the new analysis ends, the previous result stays shown, marked as outdated.
 
 ### 4.4 Peaks
 ```
