@@ -2,7 +2,7 @@
 
 This document explains, step by step, the mathematics behind YAFC's *Output chest mode* (proposal #792). It is written for players and other curious readers who have no background in optimisation; school algebra is enough.
 
-What you will meet on the way: linear programming (how YAFC plans a factory), convex functions (why a few scenarios stand for all of them), robust plans and branch and bound (how to prove something about billions of scenarios without trying them), and a heuristic search for worst cases. All of them are standard tools of operations research, the field that plans refineries, airline schedules and power grids.
+What you will meet on the way: linear programming (how YAFC plans a factory), convex functions (why a few scenarios stand for all of them), robust plans and branch and bound (how to prove something about billions of scenarios without trying them), and a heuristic search for peaks. All of them are standard tools of operations research, the field that plans refineries, airline schedules and power grids.
 
 ## 1. A factory is a set of balance equations
 
@@ -142,27 +142,27 @@ An unbalanced scenario that a search finds is often a strange one: in a test on 
 
 A stall is simplified for the chest that stalls: a change is kept if that chest still gets nothing. Opening a chest only adds options, so here one round suffices. A slowdown is simplified only as long as its share does not rise, so the simpler example is as bad as the one found. Among several stalls, YAFC shows the one with the fewest full chests.
 
-## 8. Worst-case machine counts: a harder question
+## 8. Peak machine counts: a harder question
 
-The second question is how many machines each row needs in the worst scenario, and how much of each good flows. Here YAFC answers with the *cheapest* plan of each scenario, because that is the plan the sheet shows.
+The second question is how many machines each row needs at its peak, over all scenarios, and how much of each good flows. Here YAFC answers with the *cheapest* plan of each scenario, because that is the plan the sheet shows.
 
 Recall the tar factory with the two recipes added in section 5:
 * **coking** makes 1 coke and 1 tar; **resin** turns 1 tar into 1 resin;
 * the **tar void** destroys tar (cheap); **tar from oil** makes tar (more expensive);
 * the coke chest and the resin chest want 1 per second each.
 
-The base scenario (both chests requesting) needs no void and no oil: the tar from coking goes to resin. With the resin chest full, the void destroys 1 tar per second; with the coke chest full, oil makes 1 tar per second for the resin. So both rows are 0 in the base scenario and 1 in their worst case, `0 ^1` on the sheet.
+The base scenario (both chests requesting) needs no void and no oil: the tar from coking goes to resin. With the resin chest full, the void destroys 1 tar per second; with the coke chest full, oil makes 1 tar per second for the resin. So both rows are 0 in the base scenario and 1 at their peak, `0 ^1` on the sheet.
 
 **Why there is no shortcut this time.** "The largest rate of a row in the cheapest plan, over all scenarios" is a question on two levels: an inner level, where YAFC picks the cheapest plan, and an outer level, where we look for the scenario that makes the row largest. The question of section 6 (is any scenario unbalanced?) is already hard in general, and this one has no equivalent of the single-chest shortcut, because the cheapest plan does not add up like the imbalance does: the cheapest plan for two chests is not the sum of the cheapest plans for each.
 
-**A good search instead.** So YAFC searches cleverly and says honestly "worst case found":
+**A good search instead.** So YAFC searches cleverly and says honestly "peak found":
 1. It evaluates the base scenario and the scenarios that the player looked at.
 2. It evaluates every scenario that differs from "all requesting" or from "all full" in at most two chests: about 2450 scenarios for 49 chests.
-3. It follows the slopes. Around a scenario, the cheapest plan changes linearly with the chest amounts, as long as it uses the same recipes (it is *piecewise linear*). So YAFC nudges each chest by 1% and watches how every row reacts. For the void row of the tar factory, more coke means more void (the slope is +1), and more resin means less void (−1). To make the void as large as possible, the coke chest should request and the resin chest should be full, which is exactly the worst case. For every row, YAFC jumps to the scenario in which every chest goes the way that makes that row larger, and repeats from every scenario that raised some row's maximum. This is a local search guided by a linearisation; the proposal calls it the *Jacobian-guided search* (the Jacobian is the table of these slopes, one per row and chest).
+3. It follows the slopes. Around a scenario, the cheapest plan changes linearly with the chest amounts, as long as it uses the same recipes (it is *piecewise linear*). So YAFC nudges each chest by 1% and watches how every row reacts. For the void row of the tar factory, more coke means more void (the slope is +1), and more resin means less void (−1). To make the void as large as possible, the coke chest should request and the resin chest should be full, which is exactly the peak. For every row, YAFC jumps to the scenario in which every chest goes the way that makes that row larger, and repeats from every scenario that raised some row's maximum. This is a local search guided by a linearisation; the proposal calls it the *Jacobian-guided search* (the Jacobian is the table of these slopes, one per row and chest).
 
-On random test networks, this search found the true worst case for 99% of the rows. On the balanced variant of the sample sheet it matched a full enumeration of chest subsets, and the slope phase raised 120 rows above what the simple scenarios found.
+On random test networks, this search found the true peak for 99% of the rows. On the balanced variant of the sample sheet it matched a full enumeration of chest subsets, and the slope phase raised 120 rows above what the simple scenarios found.
 
-**What the numbers mean.** Each row's worst case comes from its own scenario, so the worst cases do not form one plan: on the sample sheet (with its imbalance fixed) they add up to 1990 buildings, against 1432 in the base scenario. A different question would be "what is the smallest set of machines that copes with every scenario?" That is a *robust optimisation* problem, harder still; its exact methods were tried and took far too long.
+**What the numbers mean.** Each row's peak comes from its own scenario, so the peaks do not form one plan: on the sample sheet (with its imbalance fixed) they add up to 1990 buildings, against 1432 in the base scenario. A different question would be "what is the smallest set of machines that copes with every scenario?" That is a *robust optimisation* problem, harder still; its exact methods were tried and took far too long.
 
 ## 9. Further reading
 

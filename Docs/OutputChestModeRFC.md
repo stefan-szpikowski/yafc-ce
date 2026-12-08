@@ -1,6 +1,6 @@
-﻿# [Feature Design] Output chest mode: find unbalanced scenarios and worst-case sizes when output chests fill up
+﻿# [Feature Design] Output chest mode: find unbalanced scenarios and size the factory for the peaks when output chests fill up
 
-**Status:** a working implementation exists in a fork, as stacked pull requests: PR 1 (a refactor of the solve, no behaviour change; merged as #796), PR 2 and 2b (the mode and the search for unbalanced scenarios), PR 3 (the worst cases) and PR 3b (the narrowing of the worst slowdown). The design, the scope and the split into PRs are open to discussion, and parts can be left out (§8). A follow-up proposal, *Full-load speed* (not yet published), builds on this one.
+**Status:** a working implementation exists in a fork, as stacked pull requests: PR 1 (a refactor of the solve, no behaviour change; merged as #796), PR 2 and 2b (the mode and the search for unbalanced scenarios), PR 3 (the peaks) and PR 3b (the narrowing of the worst slowdown). The design, the scope and the split into PRs are open to discussion, and parts can be left out (§8). A follow-up proposal, *Full-load speed* (not yet published), builds on this one.
 
 **Target:** YAFC-CE, projects `Yafc.Model` and `Yafc`. No new dependency: the analysis uses the LP solver GLOP of the Google OR-Tools package that YAFC already uses.
 
@@ -14,7 +14,7 @@ This proposal adds an optional, per-sheet **Output chest mode**. When the player
 
 * each desired product is an *output chest*, which is either **requesting** (it gets its amount, as today) or **full** (it gets its *minimum*, 0 by default);
 * in the background, YAFC checks **every combination of full and requesting chests** (a *scenario*) for an **unbalanced scenario**: a scenario that the sheet cannot balance, because a by-product has nowhere to go or an ingredient has no source, so part of the factory stops or slows down. Such a scenario is reported with a short example that the sheet shows on request; otherwise YAFC usually *proves* that there is none, typically within a second. YAFC tells a **stall**, in which a desired product gets nothing at all, from a **slowdown**, in which every product gets something but not all get their amounts; for a slowdown the sheet gives the share that every product gets at an equal split. Where the quick proof does not decide, YAFC **narrows the worst slowdown**: it proves that no scenario slows down below a share, and raises that share until it meets the worst scenario found, or reaches 100%, which proves that every scenario balances;
-* for every building count and every flow, electricity and fuel included, the sheet shows the **worst case found** over the scenarios (`^max`), so the player sees where machines, belts, pipes or power plants need more than in the base scenario.
+* for every building count and every flow, electricity and fuel included, the sheet shows the **peak found** over the scenarios (`^max`), so the player sees where machines, belts, pipes or power plants need more than in the base scenario.
 
 With the mode off, nothing changes. The analysis uses YAFC's own linear program of the sheet (recipes, modules, beacons, links, costs), so it agrees with the sheet, and it never blocks the UI.
 
@@ -26,8 +26,8 @@ Terms used below:
 | full / requesting | the chest gets its minimum (Min) / its amount (Max) |
 | scenario | a choice of full and requesting chests; in the **base scenario** all chests request |
 | nominal value | a number of the base scenario: the number that YAFC shows today |
-| worst case, `^max` | the largest value found over the analysed scenarios |
-| sizing | finding how many machines each row needs, and how much of each good flows; here: the worst cases over the scenarios |
+| peak, `^max` | the largest value found over the analysed scenarios |
+| sizing | finding how many machines each row needs, and how much of each good flows; here: the peaks over the scenarios |
 | imbalance | the amount per second that the factory cannot balance in a scenario: a surplus that nothing consumes or a shortage that nothing supplies |
 | unbalanced scenario | a scenario whose imbalance is above the rounding errors of the solvers (§4.5): part of the factory stops or slows down in it |
 | stall | an unbalanced scenario in which a desired product (or another fixed target) gets nothing at all: its line stops |
@@ -49,15 +49,15 @@ In a real sheet such chains are hidden among hundreds of rows. The numbers in th
 
 Goals:
 * Opt-in, per sheet. Nothing changes when the mode is off, and switching it off and on again loses nothing.
-* The sheet looks almost the same: every number keeps its nominal value and gets its worst case.
-* Honest answers: a reported unbalanced scenario is real; "proven" appears only with a proof; worst cases say "found" and come with the scenario that produced them.
+* The sheet looks almost the same: every number keeps its nominal value and gets its peak.
+* Honest answers: a reported unbalanced scenario is real; "proven" appears only with a proof; peaks say "found" and come with the scenario that produced them.
 * Works on large sheets (hundreds of rows, dozens of chests), in the background, without blocking the UI.
 * Interactive: after a change of the sheet, the player gets information useful enough to keep working on it as soon as possible, without waiting for the end of the analysis. Meanwhile the analysis keeps updating what the sheet shows.
 
 Non-goals:
 * Time and logistics: buffer sizes, start-up, belt and inserter throughput, circuit logic, how the game shares resources between lines. The analysis is steady-state, like the rest of YAFC.
-* Ranges for desired ingredients: they stay fixed.
-* Worst cases proven optimal, or a proof that every scenario balances, for every sheet within a fixed time: both problems are intractable in general (§6). The common case is proven at once; otherwise the player gets a proven bound of the worst slowdown, which tightens while the analysis runs.
+* Chests for desired ingredients: the sheet consumes exactly their amounts in every scenario.
+* Peaks proven exact, or a proof that every scenario balances, for every sheet within a fixed time: both problems are intractable in general (§6). The common case is proven at once; otherwise the player gets a proven bound of the worst slowdown, which tightens while the analysis runs.
 
 ## 4. What the player sees
 
@@ -76,13 +76,13 @@ For an unbalanced scenario, the sheet reports the full chests of the witness, th
 **Which witness.** Stalls come first: if any scenario stalls, the witness is the stall with the fewest full chests, never a slowdown. Otherwise it is the worst slowdown found, the one with the lowest share. A quick analysis shows only its final witness; one that takes longer than 2 s shows the best witness so far and replaces it as better ones come. Once the player has opened a witness, the sheet keeps offering it; if a worse slowdown turns up later, the sheet offers that one too. An edit starts a new analysis and forgets the opened witness.
 
 ### 4.3 Looking at a scenario
-On request, the sheet shows the witness: the full chests get their minimum, and the plan leaves the unbalanced links unbalanced, marked like the existing infeasibility diagnostics. The worst cases skip unbalanced scenarios (§4.4), so the numbers of this view can be above them. The scenario is applied in memory only: it is not saved and not recorded in the undo history. The sheet never switches by itself, because a view that changes without an edit is confusing, and because the player must be able to look at the result of a fix.
+On request, the sheet shows the witness: the full chests get their minimum, and the plan leaves the unbalanced links unbalanced, marked like the existing infeasibility diagnostics. The peaks skip unbalanced scenarios (§4.4), so the numbers of this view can be above them. The scenario is applied in memory only: it is not saved and not recorded in the undo history. The sheet never switches by itself, because a view that changes without an edit is confusing, and because the player must be able to look at the result of a fix.
 
 The player can also pick a scenario: switch a chest between full and requesting in the shown scenario, or show a chest alone, the scenario in which only this chest requests. A scenario picked this way is checked at once with one LP, without restarting the analysis, and its result is reported like any other.
 
 An edit never switches the view, also an edit of a chest: the same chests stay full, with their new amounts. After an edit the analysis runs again, and the previous result stays shown, marked as outdated, until the new one comes. The last 10 scenarios that the player viewed are candidates for the worst slowdown. When the player has fixed the shown scenario, the sheet stays on it and reports it as balanced (and any other unbalanced scenario).
 
-### 4.4 Worst cases
+### 4.4 Peaks
 ```
  Recipe          Buildings   Ingredients           Products
  Iron plate        6.0       [iron ore 12/s]       [iron plate 12/s]
@@ -90,11 +90,11 @@ An edit never switches the view, also an edit of a chest: the same chests stay f
  Tar void          0         [tar 0/s]
                   ^3          ^1.8
 ```
-For every building count and every flow (the ingredients, products and fuel of each row, and the totals of the sheet and of nested tables), the sheet shows the worst case found, `^max`, together with the nominal value. On request it shows the scenario that needs it.
+For every building count and every flow (the ingredients, products and fuel of each row, and the totals of the sheet and of nested tables), the sheet shows the peak found, `^max`, together with the nominal value. On request it shows the scenario that needs it.
 
-The worst case of a summary, for example the iron ore that the whole sheet consumes, is the largest total that occurs in a single scenario. It can be less than the sum of the rows' worst cases, because the rows reach their worst cases in different scenarios. Unbalanced scenarios are not included, so while one is reported, the worst cases cover only the balanced scenarios, and the imbalance should be fixed first.
+The peak of a summary, for example the iron ore that the whole sheet consumes, is the largest total that occurs in a single scenario. It can be less than the sum of the rows' peaks, because the rows reach their peaks in different scenarios. Unbalanced scenarios are not included, so while one is reported, the peaks cover only the balanced scenarios, and the imbalance should be fixed first.
 
-The nominal values are the plan of the base scenario. The intended use: the player designs for the nominal values and adds capacity where a worst case is higher, or changes the design (a void, a sink, another recipe) where the worst case comes from a by-product that loses its consumer.
+The nominal values are the plan of the base scenario. The intended use: the player designs for the nominal values and adds capacity where a peak is higher, or changes the design (a void, a sink, another recipe) where the peak comes from a by-product that loses its consumer.
 
 ### 4.5 No tolerance
 Any imbalance makes a scenario unbalanced, however small; only the rounding errors of the solvers are ignored. A scenario is unbalanced when its imbalance is above a billionth ($10^{-9}$) of the sum of the sheet's amounts (the chests at their maximum and the other fixed amounts), and there is no setting for it. The imbalance of a design flaw grows with the amounts, and so do the rounding errors, so the answer is the same at any scale; a tolerance in items per hour would hide a flaw at one scale and report it at another. A player who accepts a small surplus says so in the sheet, as today: a link that allows over-production, or a void recipe. On the sample sheets, at 0.001 to 1000 times their amounts, the rounding errors stayed below $6 \cdot 10^{-11}$ of the amounts and the smallest real imbalance was $3.5 \cdot 10^{-9}$ of them. Small imbalances are real: on the sample sheet they come from the same flaws as its large imbalances (down to 0.0004 items per hour, in scenarios that use little of the flawed line).
@@ -119,7 +119,7 @@ where $r$ are the recipe rates, $A$ the link coefficients of the recipes, $b(z)$
 
 **What is reported.**
 * Search for unbalanced scenarios: a stall or a slowdown found, with a witness; all scenarios balance, proven; or no stall and no slowdown found, not proven. Without a stall, also a proven lower bound of $\lambda^*$ over all scenarios (§6.2).
-* Worst case of a row: its largest rate (shown as buildings) in YAFC's cheapest plan over the analysed scenarios, with the scenario that produced it; flows likewise. Unbalanced scenarios do not count for the worst cases.
+* Peak of a row: its largest rate (shown as buildings) in YAFC's cheapest plan over the analysed scenarios, with the scenario that produced it; flows likewise. Unbalanced scenarios do not count for the peaks.
 * Nominal values: the base scenario, solved exactly like the normal solve.
 
 ## 6. How it works
@@ -163,19 +163,19 @@ When the single chests decide neither way, Stage A goes on: it proves a lower bo
 
 **Without a time limit.** The narrowing runs until it finishes or an edit cancels it (a running LP is interrupted), on the thread of Stage A, alongside Stage B. The number of groups can grow exponentially with the number of hard chests. On the sample sheet with minimums it proved every scenario balanced within 12 s; with random minimums its bound stopped rising below 100%, and no unbalanced scenario was known there (§10.8).
 
-### 6.3 Worst-case search (Stage B)
-The largest rate of a row in the *cheapest* plan over all scenarios is a problem on two levels (the cheapest plan inside, the worst scenario outside), with no shortcut like the single-chest bound: the cheapest plans of single chests do not add up to the cheapest plan of a scenario. So Stage B is an *anytime* search. It evaluates many scenarios, keeps for every row and flow the largest value with its scenario, and publishes the results while it runs; hence "worst case found".
+### 6.3 Peak search (Stage B)
+The largest rate of a row in the *cheapest* plan over all scenarios is a problem on two levels (the cheapest plan inside, the scenario with the largest rate outside), with no shortcut like the single-chest bound: the cheapest plans of single chests do not add up to the cheapest plan of a scenario. So Stage B is an *anytime* search. It evaluates many scenarios, keeps for every row and flow the largest value with its scenario, and publishes the results while it runs; hence "peak found".
 
-A scenario is evaluated by YAFC's normal LP; if the imbalance of its solution, computed directly, is within the threshold, that is the plan (about 1 ms). Otherwise a phase-1 LP measures Φ: an unbalanced scenario does not count for the worst cases, and Stage A ranks it (§10.3); a balanced scenario that the normal LP failed to solve (a numerical failure) is sized by the cheapest plan with that imbalance.
+A scenario is evaluated by YAFC's normal LP; if the imbalance of its solution, computed directly, is within the threshold, that is the plan (about 1 ms). Otherwise a phase-1 LP measures Φ: an unbalanced scenario does not count for the peaks, and Stage A ranks it (§10.3); a balanced scenario that the normal LP failed to solve (a numerical failure) is sized by the cheapest plan with that imbalance.
 
 The order of the scenarios:
-1. the base scenario, then the scenarios that the player viewed, so the first published worst cases already cover the scenario on the screen;
+1. the base scenario, then the scenarios that the player viewed, so the first published peaks already cover the scenario on the screen;
 2. all *simple* scenarios: at most two chests changed from "all requesting" or from "all full" (about 2450 for 49 chests);
 3. a **Jacobian-guided search**: from the scenario that produced a row's largest value, each chest is moved by 1% of its range to see in which direction every row grows; for each row the search jumps to the scenario in which every chest moves the way that increases that row, and it repeats from every scenario that raised a maximum.
 
 On random networks the search found the true maximum for 99% of the rows. On chest subsets of the balanced variant of the sample sheet it matched a full enumeration, and its Jacobian phase raised 120 rows above the simple scenarios. Stage B takes about 20 s on the balanced variant of the sample sheet (about 8500 scenarios) and 27 s on the original.
 
-The worst cases come from different scenarios, so their sum (1990 buildings on the balanced variant of the sample sheet) is larger than the plan of the base scenario (1432). "The smallest set of buildings that suffices in every scenario" is a different, robust design problem; its exact methods were tried and are far too slow (§7).
+The peaks come from different scenarios, so their sum (1990 buildings on the balanced variant of the sample sheet) is larger than the plan of the base scenario (1432). "The smallest set of buildings that suffices in every scenario" is a different, robust design problem; its exact methods were tried and are far too slow (§7).
 
 ### 6.4 In the background
 * The analysis of a sheet starts when YAFC solves the sheet: for every sheet with the mode on when a project is opened, then for the edited sheet. Each analysis keeps up to two CPU cores busy, one per stage: Stage A usually for one to a few seconds, Stage B for 20–30 s on the sample sheet. Where the single chests do not decide, the narrowing (§6.2) keeps the core of Stage A busy until it finishes, which can take minutes on a large sheet, or longer. It goes on when the player switches to another page, and its results stay with the sheet.
@@ -198,9 +198,9 @@ Alternatives considered and rejected:
 * **Splitting the chests into independent groups:** correct, but by-products such as ash (burnt fuel), coke and hydrogen couple almost everything; the sample sheet is one group. The single-chest bound of §6.1 is the extreme, always valid form of such a split.
 * **A mixed-integer program for unbalanced scenarios** (instead of the narrowing): by LP duality, the imbalance of a scenario equals the value of the best *certificate*, a price for each link such that no recipe gains value, valued at the link amounts. Only the chest terms depend on the scenario, so a MILP with one yes/no variable per chest searches all scenarios at once: the flexibility test of chemical process design (Halemane & Grossmann 1983; Swaney & Grossmann 1985) in its duality-based form (Zhang, Grossmann & Lima 2016), with the products of prices and chest variables linearised exactly (McCormick 1976). It was implemented with SCIP. Plain, it did not finish in 60 s on the sample sheet; with tight bounds of the chests' prices (Gleixner et al. 2017) it proved the 49-chest variant in 0.003 s. Rejected: SCIP is native code, so a crash would take YAFC down; its tolerances limit the smallest imbalance that it can prove absent; it gives no bound before it ends, so it needs a time budget, after which nothing is known; and it does not rank slowdowns.
 * **Dantzig–Wolfe decomposition of the narrowing's LP** (Dantzig & Wolfe 1960), with the increments as columns shared by all groups: tried; without dual stabilisation the master LP stalled (many columns with a positive reduced cost, no progress) and grew slower than the direct LP. Left as future work (§10.9).
-* **Proving that the found building counts suffice for every scenario** (a MILP like the one above, with the worst cases as limits, iterated as column-and-constraint generation): neither a witness nor a proof in 30–60 s on the sample sheet. The smallest robust set of buildings has the same subproblem.
-* **Additive capacities** (the sum of the single-chest plans, sufficient by construction): 3434 buildings against 1990 for the worst cases found. Too loose to show.
-* **Exact worst cases** by a strong-duality MILP, a KKT/big-M formulation, multiparametric LP or Benders decomposition: unbounded prices bring back big-M constants, Pyanodons coefficients (0.003 to 4000) make big-M badly conditioned, the number of regions grows exponentially, and Benders cuts are invalid when maximising over scenarios.
+* **Proving that the found building counts suffice for every scenario** (a MILP like the one above, with the peaks as limits, iterated as column-and-constraint generation): neither a witness nor a proof in 30–60 s on the sample sheet. The smallest robust set of buildings has the same subproblem.
+* **Additive capacities** (the sum of the single-chest plans, sufficient by construction): 3434 buildings against 1990 for the peaks found. Too loose to show.
+* **Exact peaks** by a strong-duality MILP, a KKT/big-M formulation, multiparametric LP or Benders decomposition: unbounded prices bring back big-M constants, Pyanodons coefficients (0.003 to 4000) make big-M badly conditioned, the number of regions grows exponentially, and Benders cuts are invalid when maximising over scenarios.
 * **Random scenarios after the search:** 500 never improved a maximum on the sample sheet; not used.
 * **Letting the player tag sinks and recyclers:** unnecessary, because the question is whether *any* balance exists.
 
@@ -208,14 +208,14 @@ Alternatives considered and rejected:
 
 The mode is off by default and isolated: the analysis lives in a new folder, `Yafc.Model/Model/RangeAnalysis/`, and its UI mostly in `ProductionTableView`. No new dependency. PR 2 to 3b add about 5200 lines of production code (including documentation comments) and 2200 lines of tests; the follow-up proposal about 1200 and 650 more.
 
-The PRs can stop at any point: PR 2 alone is useful (search for unbalanced scenarios, without worst cases), PR 2b tells stalls from slowdowns, PR 3 adds the worst cases, PR 3b the narrowing of the worst slowdown, and the follow-up is optional.
+The PRs can stop at any point: PR 2 alone is useful (search for unbalanced scenarios, without peaks), PR 2b tells stalls from slowdowns, PR 3 adds the peaks, PR 3b the narrowing of the worst slowdown, and the follow-up is optional.
 
 | PR | Content |
 |---|---|
 | 1 | `ProductionTable.Solve` split into building a `SolverModel`, solving it and applying the solution; no behaviour change |
 | 2 | the mode, minimums, Stage A and its result, the scenario view |
 | 2b | stalls and slowdowns: the stall search, the worst slowdown and its share, their report |
-| 3 | Stage B, worst cases in the sheet, the cheapest description of an imbalance |
+| 3 | Stage B, peaks in the sheet, the cheapest description of an imbalance |
 | 3b | the narrowing of the worst slowdown: the policy LP with its direct check, the branch and bound, the proven bound in the result |
 
 Changes outside the new folder: `ProductionTable` (the mode, the shown scenario, the chest rows of the LP), `ProductionTableContent` (`amountMin`; the amounts of a row at any rate), `SolverModel` (PR 1), `ProductionTableView` (the display of the mode), `ProductionLinkSummaryScreen`, `DropDownPanel` (a fix: a text edit is kept when its menu closes) and the English locale. PR 1 is useful on its own: the LP of a sheet becomes plain data that other analyses can reuse, and the solve gets its first unit tests.
@@ -235,9 +235,9 @@ Changes outside the new folder: `ProductionTable` (the mode, the shown scenario,
 * **Solve of an unbalanced scenario.** The normal solve allows the reported imbalances, each larger by a margin: the threshold or 1e-5 of the link's production plus consumption, whichever is larger. With exactly the smallest imbalance, the solve has only solutions on the edge of its bounds, and its rounding errors can leave it without any; then YAFC's infeasibility diagnostics ignore the recipe costs.
 * **Picking a scenario.** Switching a chest starts from the shown scenario, or from the base scenario; without full chests the sheet returns to the base scenario. Chests with Min = Max cannot be switched (they do not change between scenarios).
 * **History:** the viewed scenarios (at most 10, the latest first) are kept in memory; after an edit of a chest, the shown and the viewed scenarios keep their full chests with the new amounts; a chest that was removed or became a fixed target (Min = Max) is no longer full, and a scenario without full chests is the base scenario.
-* **Worst cases.** In the base scenario `^max` is at least the nominal value (the base scenario is one of the analysed scenarios). The accumulators of solar panels and lightning attractors (the only quantity that is not linear in the recipe rates) get the count at the row's worst-case building count.
-* **Electricity and fuel** are ordinary goods in YAFC, made by ordinary generator rows, so they get worst cases like any other good; a linked electricity is an ordinary intermediate good. Generators follow the demand like any other recipe, so electricity takes part in an imbalance only through other goods: a fuel that is a by-product and must be burnt, or a fuel that comes only from a line whose chest is full.
-* **Built building count.** YAFC lets the player enter how many buildings of a row are built, and warns when the plan needs more. In this mode the warning compares the built count with the worst case.
+* **Peaks.** In the base scenario `^max` is at least the nominal value (the base scenario is one of the analysed scenarios). The accumulators of solar panels and lightning attractors (the only quantity that is not linear in the recipe rates) get the count at the row's peak building count.
+* **Electricity and fuel** are ordinary goods in YAFC, made by ordinary generator rows, so they get peaks like any other good; a linked electricity is an ordinary intermediate good. Generators follow the demand like any other recipe, so electricity takes part in an imbalance only through other goods: a fuel that is a by-product and must be burnt, or a fuel that comes only from a line whose chest is full.
+* **Built building count.** YAFC lets the player enter how many buildings of a row are built, and warns when the plan needs more. In this mode the warning compares the built count with the peak.
 
 ### 10.2 Formulation
 * Rows: `Match` (=), `AllowOverProduction` (≥), `AllowOverConsumption` (≤); links without both a producer and a consumer are free and dropped. Chest rows are always present, also with the amount 0: the normal solve drops a link without consumers when its amount is 0, which would let a stopped line keep producing into nowhere and hide exactly these imbalances. The scenario view keeps them too. A scenario $z \in \{0,1\}^N$ gives the chest amounts $y_i = \text{Min}_i + z_i\Delta_i$, $\Delta_i = \text{Max}_i - \text{Min}_i$.
@@ -261,7 +261,7 @@ Changes outside the new folder: `ProductionTable` (the mode, the shown scenario,
 ### 10.4 Stage B, step by step
 * **Evaluator** of a scenario: (1) the normal LP, built exactly like the normal solve; its solution is used if its imbalance, computed directly, is within the threshold; (2) otherwise the phase-1 LP with strict tolerances: Φ > θ means unbalanced; (3) otherwise the normal LP failed only numerically (not seen on the sample sheets at their own scale): the cheapest plan with an imbalance of at most Φ, or the phase-1 plan if that LP fails too.
 * The base scenario is solved first and cold, like the normal solve, so degenerate optima cannot make the nominal numbers differ from the normal solve.
-* The first worst cases are published after the base and the viewed scenarios, then at most once per second. The search stops after 20 000 solves of the normal LP.
+* The first peaks are published after the base and the viewed scenarios, then at most once per second. The search stops after 20 000 solves of the normal LP.
 * Jacobian search: the derivatives at a scenario are finite differences, one perturbed solve per chest (a requesting chest moved down, a full chest up, by 1% of its range), evaluated by the same evaluator as the scenarios, so a perturbed scenario with a small imbalance does not stall the search. For each row, a chest becomes requesting if its derivative is positive and full if it is negative.
 * The search is deterministic for a given sheet, but it depends on its path and on which of several equally cheap plans the LP returns.
 
@@ -295,7 +295,7 @@ Sample sheet: Pyanodons, 322 recipe rows, 325 links (one is free and dropped, §
 | Stage B (implementation) | 27 s on the original (6114 scenarios), 22 s on the balanced variant (8540) |
 | Stage B vs brute force on chest subsets | balanced variant 100% of the maxima, original 241/260 |
 | Rows above their nominal value | 132 of 322 on the original (a void recipe: 0 → 52 buildings) |
-| Sum of the worst cases, balanced variant | 1990 buildings vs 1432 nominal |
+| Sum of the peaks, balanced variant | 1990 buildings vs 1432 nominal |
 | Independent groups of chests | one group; only 1 of the 324 links, if cut, would separate any chests |
 | Narrowing (implementation, alone, without Stage B; limit 300 s), the sample sheet with minimums (44 hard chests) | every scenario proven balanced after 7.6–12 s; with random minimums, a bound of 87.1% after 21 s and no progress until 300 s (Stage B finds no unbalanced scenario there either) |
 | Narrowing, cancellation | an edit interrupts a running LP within 0.1 s |
