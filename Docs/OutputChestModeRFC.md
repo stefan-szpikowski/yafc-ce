@@ -96,8 +96,8 @@ The peak of a summary, for example the iron ore that the whole sheet consumes, i
 
 The nominal values are the plan of the base scenario. The intended use: the player designs for the nominal values and adds capacity where a peak is higher, or changes the design (a void, a sink, another recipe) where the peak comes from a by-product that loses its consumer.
 
-### 4.5 No tolerance
-Any imbalance makes a scenario unbalanced, however small; only the rounding errors of the solvers are ignored. A scenario is unbalanced when its imbalance is above a billionth ($10^{-9}$) of the sum of the sheet's amounts (the chests at their maximum and the other fixed amounts), and there is no setting for it. The imbalance of a design flaw grows with the amounts, and so do the rounding errors, so the answer is the same at any scale; a tolerance in items per hour would hide a flaw at one scale and report it at another. A player who accepts a small surplus says so in the sheet, as today: a link that allows over-production, or a void recipe. On the sample sheets, at 0.001 to 1000 times their amounts, the rounding errors stayed below $6 \cdot 10^{-11}$ of the amounts and the smallest real imbalance was $3.5 \cdot 10^{-9}$ of them. Small imbalances are real: on the sample sheet they come from the same flaws as its large imbalances (down to 0.0004 items per hour, in scenarios that use little of the flawed line).
+### 4.5 Rounding errors
+Any imbalance makes a scenario unbalanced, however small; only the rounding errors of the solvers are ignored. A scenario is unbalanced when its imbalance is above a billionth ($10^{-9}$) of the sum of the sheet's amounts (the chests at their maximum and the other fixed amounts). The imbalance of a design flaw grows with the amounts, and so do the rounding errors, so the answer is the same at any scale. A player who accepts a small surplus says so in the sheet, as today: with a link that allows over-production, or a void recipe.
 
 ## 5. What is computed
 
