@@ -124,7 +124,7 @@ where $r$ are the recipe rates, $A$ the link coefficients of the recipes, $b(z)$
 
 ## 6. How it works
 
-Both parts run in the background, in parallel, on their own copy of the LP (`RangeModel`).
+Both parts, Stage A (the search for unbalanced scenarios, §6.1–6.2) and Stage B (the peak search, §6.3), run in the background, in parallel, on their own copy of the LP (`RangeModel`).
 
 ### 6.1 Search for unbalanced scenarios (Stage A)
 Whether a scenario can be balanced does not depend on costs, so this part ignores them.
