@@ -118,12 +118,14 @@ public class GoalTests {
     [InlineData(RangeRowKind.Equal, -2)] // A desired ingredient.
     [InlineData(RangeRowKind.AtMost, -2)]
     public void Share_CountsAConstantGoalOfEachKind(object kind, double amount) {
-        // The only recipe of the goal has the limit 1/s, and it produces (or consumes) 1 per run: the goal gets half of its amount.
+        // The only recipe of the goal needs 1 R per run, of which the sheet may consume at most 1/s, and it produces (or consumes) 1 per run: the
+        // goal gets half of its amount.
         RangeModelBuilder builder = new();
         int a = builder.Chest(0, 1);
         int goal = builder.Row((RangeRowKind)kind, amount);
+        int r = builder.Row(RangeRowKind.AtLeast, -1);
         builder.Column((a, 1));
-        builder.Column(1, (goal, Math.Sign(amount)));
+        builder.Column((r, -1), (goal, Math.Sign(amount)));
         RangeModel model = builder.Build(Threshold);
 
         Assert.Equal([a, goal], model.goalRows);
@@ -134,10 +136,12 @@ public class GoalTests {
     [InlineData(RangeRowKind.Equal)]
     [InlineData(RangeRowKind.AtLeast)]
     public void Share_CountsAChestAtItsAmountInTheState(object kind) {
-        // Chest A takes 0.6/s when full and 1.2/s when it requests, and its only recipe has the limit 0.3/s.
+        // Chest A takes 0.6/s when full and 1.2/s when it requests, and its only recipe needs 1 R per run, of which the sheet may consume at most
+        // 0.3/s.
         RangeModelBuilder builder = new();
         int a = builder.Chest(0.6, 1.2, (RangeRowKind)kind);
-        builder.Column(0.3, (a, 1));
+        int r = builder.Row(RangeRowKind.AtLeast, -0.3);
+        builder.Column((r, -1), (a, 1));
         RangeModel model = builder.Build(Threshold);
 
         Assert.Equal(0.25, Share(model, [true]), ShareTolerance);

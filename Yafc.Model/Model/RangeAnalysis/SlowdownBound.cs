@@ -2,7 +2,6 @@
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
-using Google.OrTools.LinearSolver;
 
 namespace Yafc.Model;
 
@@ -105,7 +104,7 @@ internal sealed class SlowdownBound {
         Split(token);
         using ShareLp shares = new(model);
         using ShareLp lpShares = new(model, imbalanceBudget: PolicyLp.LpBudgetShare * budget);
-        using PolicyLp policy = new(model, hard, budget, LimitedColumns(model));
+        using PolicyLp policy = new(model, hard, budget, new bool[model.columnCount]);
         PriorityQueue<Node, (double share, int depth)> open = new();
         // The lowest share of the closed nodes, and of the known states (with the budget of the policy LP, and with the threshold).
         double closed = double.PositiveInfinity;
@@ -277,107 +276,41 @@ internal sealed class SlowdownBound {
     }
 
     /// <summary>
-    /// Returns the stealable columns of the roots after the first one (the columns with a limit), each set larger than the one before: the pool
-    /// (<see cref="PoolColumns"/>); the pool and the columns of the phase-1 plan of all chests full. A larger set gives a bound that is at least as
-    /// high, but its LP can be much slower, so the smaller ones come first. A set that is not larger is skipped.
+    /// Returns the stealable columns of the roots after the first one (no stealable columns), each set larger than the one before: the columns
+    /// of the cheapest plan of all chests full (what the factory runs then); those and the columns of the phase-1 plan of all chests full.
+    /// A larger set gives a bound that is at least as high, but its LP can be much slower, so the smaller ones come first. A set that is not
+    /// larger is skipped.
     /// </summary>
     private IEnumerable<bool[]> LargerRootColumns(CancellationToken token) {
-        bool[] limited = LimitedColumns(model);
-
         if (hard.Length == 0) {
             // Without increments, the columns do not matter.
             yield break;
         }
 
-        bool[] pool = PoolColumns(model, PolicyLp.LpBudgetShare * budget, token);
+        bool[] cheapest = new bool[model.columnCount];
+        double[] allFull = model.ChestAmounts(new bool[model.chests.Length]);
 
-        if (Count(pool) > Count(limited)) {
-            yield return pool;
+        using (CostLp cost = new(model)) {
+            token.ThrowIfCancellationRequested();
+            AddRunning(cheapest, cost.Solve(allFull));
         }
 
-        bool[] union = [.. pool];
-        double[] allFull = model.ChestAmounts(new bool[model.chests.Length]);
+        if (Count(cheapest) > 0) {
+            yield return cheapest;
+        }
+
+        bool[] union = [.. cheapest];
 
         using (Phase1Lp real = new(model, RangeCopy.Real)) {
             token.ThrowIfCancellationRequested();
             AddRunning(union, real.Evaluate(allFull).recipesPerSecond);
         }
 
-        if (Count(union) > Count(pool)) {
+        if (Count(union) > Count(cheapest)) {
             yield return union;
         }
 
         static int Count(bool[] columns) => columns.Count(c => c);
-    }
-
-    private static bool[] LimitedColumns(RangeModel model) => [.. model.columnLimits.Select(limit => limit != null)];
-
-    /// <summary>
-    /// Returns the columns from which the increments are likely to take: those of the cheapest plan of all chests full (what the factory runs
-    /// then), and for each column with a limit those of a plan of all chests full that runs it as much as possible with as little else as
-    /// possible (the chain that takes its products), and the columns with a limit.
-    /// </summary>
-    /// <param name="imbalance">The imbalance that the plans may have, per second.</param>
-    private static bool[] PoolColumns(RangeModel model, double imbalance, CancellationToken token) {
-        const double OtherWeight = 1e-4;
-        bool[] columns = LimitedColumns(model);
-        double[] allFull = model.ChestAmounts(new bool[model.chests.Length]);
-
-        using (CostLp cost = new(model)) {
-            token.ThrowIfCancellationRequested();
-            AddRunning(columns, cost.Solve(allFull));
-        }
-
-        using Solver solver = Phase1Lp.CreateGlop(dualSimplex: true, Phase1Lp.IterationLimit(model));
-        double factor = model.solverFactor;
-        Constraint budget = solver.MakeConstraint(0, imbalance * factor, "budget");
-        Constraint?[] rows = new Constraint?[model.rowCount];
-
-        for (int row = 0; row < model.rowCount; row++) {
-            if (model.rowKinds[row] == RangeRowKind.Free) {
-                continue;
-            }
-
-            var (min, max) = model.RowBounds(row, allFull, RangeCopy.Real, -1);
-            Constraint constraint = solver.MakeConstraint(min * factor, max * factor, model.rowNames[row]);
-            Variable positive = solver.MakeNumVar(0, double.PositiveInfinity, "s+" + row);
-            Variable negative = solver.MakeNumVar(0, double.PositiveInfinity, "s-" + row);
-            constraint.SetCoefficient(positive, 1);
-            constraint.SetCoefficient(negative, -1);
-            budget.SetCoefficient(positive, 1);
-            budget.SetCoefficient(negative, 1);
-            rows[row] = constraint;
-        }
-
-        Variable[] rates = new Variable[model.columnCount];
-
-        for (int column = 0; column < model.columnCount; column++) {
-            rates[column] = solver.MakeNumVar(0, model.ColumnUpperBound(column, RangeCopy.Real) * factor, model.columnNames[column]);
-
-            foreach (var (row, amount) in model.columnEntries[column]) {
-                rows[row]!.SetCoefficient(rates[column], amount); // null-forgiving: entries are never on free rows.
-            }
-        }
-
-        solver.Objective().SetMaximization();
-
-        for (int limited = 0; limited < model.columnCount; limited++) {
-            if (model.columnLimits[limited] is not > 0) {
-                continue;
-            }
-
-            token.ThrowIfCancellationRequested();
-
-            for (int column = 0; column < model.columnCount; column++) {
-                solver.Objective().SetCoefficient(rates[column], column == limited ? 1 : -OtherWeight);
-            }
-
-            if (solver.Solve() == Solver.ResultStatus.OPTIMAL) {
-                AddRunning(columns, [.. rates.Select(rate => rate.SolutionValue())]);
-            }
-        }
-
-        return columns;
     }
 
     /// <summary>Adds the columns that run in a plan (if there is one) to <paramref name="columns"/>.</summary>

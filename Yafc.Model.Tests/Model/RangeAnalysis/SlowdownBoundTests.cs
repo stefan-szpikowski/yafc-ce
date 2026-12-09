@@ -85,13 +85,14 @@ public class SlowdownBoundTests {
 
     [Fact]
     public void Run_ProvesABalanceThatTheSingleChestsDoNot() {
-        // Each chest has its own recipe with a limit at its amount: every state balances, but the homogeneous copy (without the limited
-        // columns) cannot serve a chest alone.
+        // Each chest has its own recipe, which needs a resource of which the sheet may consume just enough: every state balances, but the
+        // homogeneous copy (in which the sheet may consume none) cannot serve a chest alone.
         RangeModelBuilder builder = new();
         int a = builder.Chest(0, 1);
         int b = builder.Chest(0, 2);
-        builder.Column(1, (a, 1));
-        builder.Column(1, (b, 2));
+        int ra = builder.Row(RangeRowKind.AtLeast, -1), rb = builder.Row(RangeRowKind.AtLeast, -1);
+        builder.Column((ra, -1), (a, 1));
+        builder.Column((rb, -1), (b, 2));
         RangeModel model = builder.Build(Threshold);
         Assert.Equal(StageAStatus.NotProven, RangeModelBuilder.RunStageA(model).status);
 
@@ -103,13 +104,12 @@ public class SlowdownBoundTests {
 
     [Fact]
     public void Run_ReachesTheWorstSlowdownAndFindsItsState() {
-        // A and B share the resource R, whose source has the limit 1/s: with both requesting, each gets two thirds; with one full, the other
-        // gets all it needs. Only both requesting is unbalanced.
+        // A and B share the resource R, of which the sheet may consume at most 1/s: with both requesting, each gets two thirds; with one full,
+        // the other gets all it needs. Only both requesting is unbalanced.
         RangeModelBuilder builder = new();
         int a = builder.Chest(0.5, 1);
         int b = builder.Chest(0.5, 0.5 + 1e-3);
-        int r = builder.Row();
-        builder.Column(1, (r, 1));
+        int r = builder.Row(RangeRowKind.AtLeast, -1);
         builder.Column((a, 1), (r, -1));
         builder.Column((b, 1), (r, -1));
         RangeModel model = builder.Build(1e-6);
@@ -133,11 +133,10 @@ public class SlowdownBoundTests {
         Assert.InRange(outcome.bound, LowestShare(model, model.threshold) - 1e-4, 1);
     }
 
-    /// <summary>Three chests that share a resource with a limit: the more chests request, the less each gets.</summary>
+    /// <summary>Three chests that share a resource, of which the sheet may consume at most 1.5/s: the more chests request, the less each gets.</summary>
     private static RangeModel SharedResource(out bool[] worst) {
         RangeModelBuilder builder = new();
-        int r = builder.Row();
-        builder.Column(1.5, (r, 1));
+        int r = builder.Row(RangeRowKind.AtLeast, -1.5);
 
         for (int i = 0; i < 3; i++) {
             int chest = builder.Chest(0.25, 1);

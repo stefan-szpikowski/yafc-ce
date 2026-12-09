@@ -145,8 +145,7 @@ internal sealed class PolicyLp : IDisposable {
         decreases = new Variable[hard.Length][];
 
         for (int column = 0; column < model.columnCount; column++) {
-            double limit = model.ColumnUpperBound(column, RangeCopy.Real);
-            basePlan[column] = solver.MakeNumVar(0, limit * factor, model.columnNames[column]);
+            basePlan[column] = solver.MakeNumVar(0, double.PositiveInfinity, model.columnNames[column]);
             SetEntries(rows[0], basePlan[column], column, 1);
         }
 
@@ -155,25 +154,20 @@ internal sealed class PolicyLp : IDisposable {
             decreases[i] = new Variable[model.columnCount];
 
             for (int column = 0; column < model.columnCount; column++) {
-                double limit = model.ColumnUpperBound(column, RangeCopy.Real) > 0 ? double.PositiveInfinity : 0;
-                increases[i][column] = solver.MakeNumVar(0, limit, "p" + i + "_" + column);
-                decreases[i][column] = solver.MakeNumVar(0, stealable[column] ? limit : 0, "n" + i + "_" + column);
+                increases[i][column] = solver.MakeNumVar(0, double.PositiveInfinity, "p" + i + "_" + column);
+                decreases[i][column] = solver.MakeNumVar(0, stealable[column] ? double.PositiveInfinity : 0, "n" + i + "_" + column);
                 SetEntries(rows[i + 1], increases[i][column], column, 1);
                 SetEntries(rows[i + 1], decreases[i][column], column, -1);
             }
         }
 
-        // The plan of every state is within the bounds of the columns: r₀ minus all decreases is at least 0, r₀ plus all increases at most the limit.
+        // The plan of every state runs no column below 0: r₀ minus all decreases is at least 0.
         for (int column = 0; column < model.columnCount && hard.Length > 0; column++) {
             Constraint lowest = solver.MakeConstraint(0, double.PositiveInfinity, "low" + column);
             lowest.SetCoefficient(basePlan[column], 1);
-            double limit = model.ColumnUpperBound(column, RangeCopy.Real);
-            Constraint? highest = double.IsFinite(limit) ? solver.MakeConstraint(double.NegativeInfinity, limit * factor, "high" + column) : null;
-            highest?.SetCoefficient(basePlan[column], 1);
 
             for (int i = 0; i < hard.Length; i++) {
                 lowest.SetCoefficient(decreases[i][column], -1);
-                highest?.SetCoefficient(increases[i][column], 1);
             }
         }
 
@@ -314,7 +308,7 @@ internal sealed class PolicyLp : IDisposable {
     /// <remarks>
     /// For each row, the worst state is found separately: the plans are affine in z, so the production of a row is lowest when exactly the
     /// increments that lower it are applied, and its own chest has two cases. The sum of these worst imbalances is at least the imbalance of
-    /// any one state. Where r(z) leaves the bounds of a column, the plan is clipped, which changes each row by at most the coefficient times the
+    /// any one state. Where r(z) runs a column below 0, the plan is clipped, which changes each row by at most the coefficient times the
     /// excess; that is added too.
     /// </remarks>
     private double Certify(bool?[] node, double[] baseRates, double[][] increments, double parentShare, double lpShare) {
@@ -330,15 +324,13 @@ internal sealed class PolicyLp : IDisposable {
 
         for (int column = 0; column < model.columnCount; column++) {
             double lowest = baseRates[column];
-            double highest = baseRates[column];
 
             for (int i = 0; i < hard.Length; i++) {
                 double increment = increments[i][column];
                 lowest += node[i] == true ? increment : Math.Min(0, increment);
-                highest += node[i] == true ? increment : Math.Max(0, increment);
             }
 
-            double excess = Math.Max(0, -lowest) + Math.Max(0, highest - model.ColumnUpperBound(column, RangeCopy.Real));
+            double excess = Math.Max(0, -lowest);
 
             if (excess > 0) {
                 foreach (var (_, amount) in model.columnEntries[column]) {
