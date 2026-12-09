@@ -383,6 +383,8 @@ public class BalanceProverTests {
         RangeModelBuilder builder = new();
         int x = builder.Chest(0, 1), b = builder.Chest(0, 1), c = builder.Chest(0, 1), d = builder.Chest(0, 1), e = builder.Chest(0, 1);
         int w1 = builder.Row(), w2 = builder.Row();
+        // The voids are limited by links that allow over-consumption up to the limit.
+        int void1 = builder.Row(RangeRowKind.AtMost, 0.3), void2 = builder.Row(RangeRowKind.AtMost, 0.5);
         builder.Column((x, 1), (w2, -1));
         builder.Column((x, 1), (w1, 1));
         builder.Column((b, 1), (w2, 1));
@@ -391,8 +393,8 @@ public class BalanceProverTests {
         builder.Column((d, 1));
         builder.Column((e, 1), (w1, -1));
         builder.Column((e, 1));
-        builder.Column(0.3, (w1, -1));
-        builder.Column(0.5, (w2, -1));
+        builder.Column((w1, -1), (void1, 1));
+        builder.Column((w2, -1), (void2, 1));
 
         return builder.Build(Threshold);
     }

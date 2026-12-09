@@ -51,8 +51,7 @@ internal sealed class RangeModelBuilder {
         => With(model, model.threshold, columnCosts, rowCosts ?? model.rowCosts);
 
     private static RangeModel With(RangeModel model, double threshold, double[] columnCosts, double[] rowCosts) => new(model.columnNames,
-        model.columnLimits, model.rowNames, model.rowKinds, model.rowAmounts, model.columnEntries, model.chests, threshold,
-        model.rowLinks) {
+        model.rowNames, model.rowKinds, model.rowAmounts, model.columnEntries, model.chests, threshold, model.rowLinks) {
 
         columnCosts = columnCosts,
         rowCosts = rowCosts,

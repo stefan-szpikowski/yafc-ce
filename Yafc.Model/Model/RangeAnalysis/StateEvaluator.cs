@@ -8,7 +8,7 @@ namespace Yafc.Model;
 /// The result of <see cref="StateEvaluator.Evaluate"/>.
 /// </summary>
 /// <param name="status">The classification of the state.</param>
-/// <param name="recipesPerSecond">For <see cref="StateClass.Balanced"/>: the solution that sizes the state, within the bounds of the columns.</param>
+/// <param name="recipesPerSecond">For <see cref="StateClass.Balanced"/>: the solution that sizes the state.</param>
 /// <param name="phase1">The phase-1 solution, if the evaluation needed it; for <see cref="StateClass.Unbalanced"/> it names the unbalanced links.</param>
 internal sealed record StateResult(StateClass status, double[]? recipesPerSecond, StateSolution? phase1);
 
@@ -89,7 +89,7 @@ internal sealed class StateEvaluator : IDisposable {
 
 /// <summary>
 /// The normal linear program of a sheet (minimum cost, the relaxed tolerance of the normal solve), built exactly like
-/// <see cref="SolverModel.Solve"/> builds it, for the states of the chests. The columns with a limit may run between 0 and the limit.
+/// <see cref="SolverModel.Solve"/> builds it, for the states of the chests.
 /// </summary>
 internal sealed class CostLp : IDisposable {
     private readonly RangeModel model;
@@ -106,13 +106,7 @@ internal sealed class CostLp : IDisposable {
         vars = new Variable[model.columnCount];
 
         for (int column = 0; column < vars.Length; column++) {
-            Variable variable = solver.MakeNumVar(0f, double.PositiveInfinity, model.columnNames[column]);
-
-            if (model.columnLimits[column] is double limit) {
-                variable.SetBounds(0, limit);
-            }
-
-            vars[column] = variable;
+            vars[column] = solver.MakeNumVar(0f, double.PositiveInfinity, model.columnNames[column]);
         }
 
         constraints = new Constraint[model.rowCount];
@@ -135,8 +129,7 @@ internal sealed class CostLp : IDisposable {
     public int solveCount { get; private set; }
 
     /// <summary>
-    /// Solves the state with the given chest amounts. Returns the solution, within the bounds of the columns, or <see langword="null"/> if the
-    /// solver did not find one.
+    /// Solves the state with the given chest amounts. Returns the solution, or <see langword="null"/> if the solver did not find one.
     /// </summary>
     public double[]? Solve(double[] chestAmounts) {
         foreach (var chest in model.chests) {
@@ -154,7 +147,8 @@ internal sealed class CostLp : IDisposable {
         double[] recipesPerSecond = new double[vars.Length];
 
         for (int column = 0; column < vars.Length; column++) {
-            recipesPerSecond[column] = Math.Clamp(vars[column].SolutionValue(), 0, model.ColumnUpperBound(column, RangeCopy.Real));
+            // The solution may be negative by the solver's tolerance; the direct check of the imbalance needs an exact solution.
+            recipesPerSecond[column] = Math.Max(vars[column].SolutionValue(), 0);
         }
 
         return recipesPerSecond;
@@ -176,8 +170,8 @@ internal enum LimitedObjective {
 
 /// <summary>
 /// A linear program in which the rows of the sheet may be unbalanced, with a limit on the total imbalance:
-/// minimise the objective such that each row ℓ of A r + s⁺ - s⁻ is within its bounds, Σ_ℓ (s⁺_ℓ + s⁻_ℓ) ≤ budget and r ≥ 0, with the
-/// columns' limits. It uses the dual simplex (3 ms instead of 54 ms with the primal one); a failed solve is retried once in a fresh
+/// minimise the objective such that each row ℓ of A r + s⁺ - s⁻ is within its bounds, Σ_ℓ (s⁺_ℓ + s⁻_ℓ) ≤ budget and r ≥ 0.
+/// It uses the dual simplex (3 ms instead of 54 ms with the primal one); a failed solve is retried once in a fresh
 /// instance with the primal simplex.
 /// </summary>
 internal sealed class LimitedLp : IDisposable {
@@ -202,7 +196,7 @@ internal sealed class LimitedLp : IDisposable {
         vars = new Variable[model.columnCount];
 
         for (int column = 0; column < vars.Length; column++) {
-            vars[column] = solver.MakeNumVar(0, model.ColumnUpperBound(column, RangeCopy.Real) * model.solverFactor, model.columnNames[column]);
+            vars[column] = solver.MakeNumVar(0, double.PositiveInfinity, model.columnNames[column]);
 
             if (objective == LimitedObjective.RecipeCost) {
                 target.SetCoefficient(vars[column], model.columnCosts[column]);
@@ -246,8 +240,8 @@ internal sealed class LimitedLp : IDisposable {
 
     /// <summary>
     /// Solves the state with the given chest amounts and the limit on the imbalance. The LP is solved in the scale of
-    /// <see cref="RangeModel.solverFactor"/>, like the phase-1 LP. Returns the solution, within the bounds of the
-    /// columns, or <see langword="null"/> if the solver did not find the optimum, also after the retry.
+    /// <see cref="RangeModel.solverFactor"/>, like the phase-1 LP. Returns the solution, or <see langword="null"/> if
+    /// the solver did not find the optimum, also after the retry.
     /// </summary>
     public double[]? Solve(double[] chestAmounts, double maximumImbalance) {
         if (SolveOnce(chestAmounts, maximumImbalance) is double[] solution) {
@@ -274,7 +268,8 @@ internal sealed class LimitedLp : IDisposable {
         double[] recipesPerSecond = new double[vars.Length];
 
         for (int column = 0; column < vars.Length; column++) {
-            recipesPerSecond[column] = Math.Clamp(vars[column].SolutionValue() / model.solverFactor, 0, model.ColumnUpperBound(column, RangeCopy.Real));
+            // The solution may be negative by the solver's tolerance; the direct check of the imbalance needs an exact solution.
+            recipesPerSecond[column] = Math.Max(vars[column].SolutionValue() / model.solverFactor, 0);
         }
 
         return recipesPerSecond;

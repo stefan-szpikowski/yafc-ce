@@ -657,7 +657,8 @@ public class ProductionTableRangeTests {
 
         Assert.Equal(RangeAnalysisStatus.SlowdownFound, analysis.result.status);
         Assert.Same(analysis.result, analysis.finishedResult);
-        Assert.Equal(0.25, analysis.result.witness!.share, 1e-3);
+        // The imbalance budget of the share LP (the threshold, 1e-3) may raise the share by up to the threshold.
+        Assert.Equal(0.25, analysis.result.witness!.share, 2e-3);
         Assert.True(analysis.result.sizing!.isFinished);
     }
 
