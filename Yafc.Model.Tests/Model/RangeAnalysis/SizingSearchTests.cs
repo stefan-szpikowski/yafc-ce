@@ -91,6 +91,35 @@ public class SizingSearchTests {
     }
 
     [Fact]
+    public void Evaluate_SolvesTheNormalLpWithoutThePresolve_WhenGlopFailsAfterThePresolve() {
+        // The loop of SolverModelTests.Solve_FindsTheSolution_WhenGlopFailsAfterThePresolve: GLOP's presolve returns ABNORMAL for it, although
+        // the solution without the presolve is easy. The chest has its own recipe.
+        RangeModelBuilder builder = new();
+        int chest = builder.Chest(0, 1);
+        int[] links = [.. Enumerable.Range(0, 8).Select(_ => builder.Row())];
+        builder.Column((links[1], 1), (links[2], -1));
+        builder.Column((links[2], 1), (links[3], -1));
+        builder.Column((links[0], -1), (links[3], 1));
+        builder.Column((links[1], -1), (links[4], 1));
+        builder.Column((links[4], -100), (links[5], 100));
+        builder.Column((links[4], 100), (links[5], -150));
+        builder.Column((links[5], -100), (links[6], -30), (links[7], 30));
+        builder.Column((links[0], 1), (links[6], 500), (links[7], -500));
+        builder.Column((chest, 1));
+        RangeModel model = RangeModelBuilder.WithCosts(builder.Build(Threshold), [1, 1, 1, 1, 1, 6, 1, 1, 1]);
+        using StateEvaluator evaluator = new(model);
+
+        StateResult result = evaluator.Evaluate([1]);
+
+        Assert.Equal(StateClass.Balanced, result.status);
+        Assert.Equal(1, evaluator.statistics.normal);
+        Assert.Equal([0, 0, 0, 0, 0, 0, 0, 0, 1], result.recipesPerSecond!, (x, y) => Math.Abs(x - y) < 1e-9);
+        // The next state is solved by the normal LP too, now without the presolve.
+        Assert.Equal(StateClass.Balanced, evaluator.Evaluate([0.5]).status);
+        Assert.Equal(2, evaluator.statistics.normal);
+    }
+
+    [Fact]
     public void Nominal_IsSolvedFirst_LikeTheNormalSolve() {
         RangeModel model = WasteConsumer();
         using CostLp normal = new(model);

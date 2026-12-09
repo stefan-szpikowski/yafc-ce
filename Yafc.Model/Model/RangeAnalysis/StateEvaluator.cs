@@ -17,8 +17,8 @@ internal sealed record StateResult(StateClass status, double[]? recipesPerSecond
 /// </summary>
 /// <remarks>
 /// <list type="number">
-/// <item>The normal linear program (minimum cost, the relaxed tolerance of the normal solve). If the imbalance of its solution, computed
-/// directly, is within the threshold of the model, the state is balanced and that solution sizes it.</item>
+/// <item>The normal linear program (minimum cost, the relaxed tolerance of the normal solve), without the presolve once GLOP failed with it. If
+/// the imbalance of its solution, computed directly, is within the threshold of the model, the state is balanced and that solution sizes it.</item>
 /// <item>Otherwise the phase-1 LP gives the smallest imbalance Φ. Above the threshold, the state is unbalanced; it is not sized.</item>
 /// <item>Otherwise the normal LP failed only numerically (on the sample sheets this did not happen at their own scale). The state is sized by
 /// the cheapest solution whose imbalance is at most Φ, or, if that LP fails too, by the phase-1 solution.</item>
@@ -96,6 +96,7 @@ internal sealed class CostLp : IDisposable {
     private readonly Solver solver;
     private readonly Variable[] vars;
     private readonly Constraint[] constraints;
+    private bool presolve = true;
 
     public CostLp(RangeModel model) {
         this.model = model;
@@ -139,6 +140,16 @@ internal sealed class CostLp : IDisposable {
 
         solveCount++;
         Solver.ResultStatus status = solver.Solve();
+
+        if (status == Solver.ResultStatus.ABNORMAL && presolve) {
+            // GLOP's presolve can fail on a model that GLOP solves without it: the dual values that its postsolve computes can violate the
+            // tolerance. The next states are solved without the presolve too: it would fail on most of them again, and the warm start is
+            // fast without it (on a sample sheet, 27 s instead of 242 s with the presolve tried for each state).
+            presolve = false;
+            _ = solver.SetSolverSpecificParametersAsString(
+                Phase1Lp.GlopParameters(dualSimplex: false, Phase1Lp.IterationLimit(model), relaxedTolerance: true, presolve: false));
+            status = solver.Solve();
+        }
 
         if (status is not (Solver.ResultStatus.OPTIMAL or Solver.ResultStatus.FEASIBLE)) {
             return null;

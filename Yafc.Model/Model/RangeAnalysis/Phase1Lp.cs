@@ -117,12 +117,17 @@ internal sealed class Phase1Lp : IDisposable {
     /// </summary>
     internal static Solver CreateGlop(bool dualSimplex, long iterationLimit, bool relaxedTolerance = false) {
         Solver solver = Solver.CreateSolver("GLOP_LINEAR_PROGRAMMING");
-        string parameters = (relaxedTolerance ? "solution_feasibility_tolerance:1e-1 " : "") + (dualSimplex ? "use_dual_simplex:true " : "")
-            + "max_number_of_iterations:" + iterationLimit.ToString(CultureInfo.InvariantCulture);
-        _ = solver.SetSolverSpecificParametersAsString(parameters);
+        _ = solver.SetSolverSpecificParametersAsString(GlopParameters(dualSimplex, iterationLimit, relaxedTolerance));
 
         return solver;
     }
+
+    /// <summary>
+    /// Returns the parameters of <see cref="CreateGlop"/>, optionally without the presolve. Setting the parameters replaces all earlier ones.
+    /// </summary>
+    internal static string GlopParameters(bool dualSimplex, long iterationLimit, bool relaxedTolerance, bool presolve = true)
+        => (relaxedTolerance ? "solution_feasibility_tolerance:1e-1 " : "") + (dualSimplex ? "use_dual_simplex:true " : "")
+        + (presolve ? "" : "use_preprocessing:false ") + "max_number_of_iterations:" + iterationLimit.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>
     /// Returns the largest number of simplex iterations of one linear program of the range analysis: 10 × (3 × rows + columns), at least
