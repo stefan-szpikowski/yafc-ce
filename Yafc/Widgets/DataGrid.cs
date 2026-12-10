@@ -184,9 +184,9 @@ public class DataGrid<TData>(params DataColumn<TData>[] columns) where TData : c
     /// <param name="gui">The <see cref="ImGui"/> to draw the row into.</param>
     /// <param name="element">The data element passed to each column's <see cref="DataColumn{TData}.BuildElement"/>.</param>
     /// <param name="startX">X coordinate at which the row's bottom separator starts. Cells to the left of this X have no separator drawn.</param>
-    /// <param name="minRowHeight">Minimum height (in YAFC units) to allocate for each column's cell. The <see cref="RectAllocator.LeftRow"/>
-    /// allocator inside each column will widen its content rect to at least this height, which is useful when rendering rows of
-    /// multiple grids in parallel (e.g. side-by-side scroll areas) that must keep their per-row heights aligned.</param>
+    /// <param name="minRowHeight">Minimum height (in YAFC units) to allocate for each column's cell, also for an empty cell or one that
+    /// changes its allocator. This is useful when rendering rows of multiple grids in parallel (e.g. side-by-side scroll areas) that must
+    /// keep their per-row heights aligned.</param>
     /// <returns>The rectangle that the row occupies in the parent <paramref name="gui"/>.</returns>
     public Rect BuildRow(ImGui gui, TData element, float startX = 0f, float minRowHeight = 0f) {
         contentGui = gui;
@@ -202,6 +202,12 @@ public class DataGrid<TData>(params DataColumn<TData>[] columns) where TData : c
                     }
 
                     @group.SetManualRect(new Rect(x, 0, column.width, minRowHeight), RectAllocator.LeftRow);
+
+                    if (minRowHeight > 0f) {
+                        // The row allocator gives this empty rect the full minimum height.
+                        _ = gui.AllocateRect(0f, 0f);
+                    }
+
                     column.BuildElement(gui, element);
                     x += column.width + spacing;
                 }

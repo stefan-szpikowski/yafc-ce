@@ -280,6 +280,11 @@ public partial class Project : ModelObject {
             LeaveGroup(page, oldGroup);
         }
 
+        // A new group takes the output chest mode of its first page, so that joining does not switch it.
+        if (group != null && !group.pages.Any()) {
+            group.chestMode.enabled = ((ProductionTable)page.content).rangeAnalysisEnabled;
+        }
+
         page.RecordUndo().groupGuid = group?.guid;
 
         if (group != null && !pageGroups.Contains(group)) {
@@ -305,6 +310,7 @@ public partial class Project : ModelObject {
             if (lastPage) {
                 link.amount = settings?.amount ?? 0;
                 link.algorithm = settings?.algorithm ?? LinkAlgorithm.Match;
+                link.amountMin = settings?.amountMin;
             }
             else if (settings != null && settings.amount * link.addedToGroupGoal > 0) { // The goal still has the sign of what the page added.
                 float rest = Math.Max(0, Math.Abs(settings.amount) - Math.Abs(link.addedToGroupGoal));
@@ -315,7 +321,7 @@ public partial class Project : ModelObject {
         if (lastPage) {
             foreach (GroupGoods goal in group.goods) {
                 if (goal.amount != 0 && !table.linksOutsideGroup.Exists(l => l.goods == goal.goods)) {
-                    table.linksOutsideGroup.Add(new ProductionLink(table, goal.goods) { amount = goal.amount, algorithm = goal.algorithm });
+                    table.linksOutsideGroup.Add(new ProductionLink(table, goal.goods) { amount = goal.amount, algorithm = goal.algorithm, amountMin = goal.amountMin });
                 }
             }
         }

@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Linq;
+using System.Numerics;
 using System.Threading.Tasks;
 using Yafc.I18n;
 using Yafc.Model;
@@ -19,10 +20,10 @@ public class SummaryView : ProjectPageView<Summary> {
     private const float DefaultScrollHeight = 10f;
 
     /// <summary>
-    /// A row of the summary: a <paramref name="page"/>, a <paramref name="group"/> above its pages, or, if both are <see langword="null"/>, the
-    /// title of the pages outside groups.
+    /// A row of the summary: a <paramref name="page"/>, a <paramref name="group"/> above its pages (or the <paramref name="banner"/> of its
+    /// range analysis above it), or, if both are <see langword="null"/>, the title of the pages outside groups.
     /// </summary>
-    private sealed record SummaryRow(ProjectPage? page, PageGroup? group);
+    private sealed record SummaryRow(ProjectPage? page, PageGroup? group, bool banner = false);
 
     private class SummaryTabColumn : TextDataColumn<SummaryRow> {
         public SummaryTabColumn() : base(LSs.Page, firstColumnWidth) {
@@ -31,8 +32,20 @@ public class SummaryView : ProjectPageView<Summary> {
         public override void BuildElement(ImGui gui, SummaryRow row) {
             width = firstColumnWidth;
 
+            if (row.banner) {
+                return;
+            }
+
             if (row.group is PageGroup group) {
-                if (gui.BuildTextInput(group.name, out string newName, LSs.PageSettingsNewGroupHint, delayed: true) && newName != "") {
+                // The button of the range analysis mode of the group in the top left corner, as large as on the sheets, above its name.
+                gui.allocator = RectAllocator.LeftAlign;
+
+                if (PageGroupWidgets.ChestModeTable(group) is ProductionTable table) {
+                    float size = ProductionTableView.RangeAnalysisButtonSize;
+                    ProductionTableView.BuildRangeAnalysisButton(gui, table, gui.AllocateRect(size, size));
+                }
+
+                if (gui.BuildTextInput(group.name, out string newName, LSs.PageSettingsNewGroupHint, GroupNameInput, delayed: true) && newName != "") {
                     group.RecordUndo(true).name = newName;
                 }
 
@@ -70,6 +83,11 @@ public class SummaryView : ProjectPageView<Summary> {
         private bool onlyIssues => view.model?.filter == SummaryFilter.Issues;
 
         public override void BuildElement(ImGui gui, SummaryRow row) {
+            if (row.banner) {
+                // The banner is a panel over the row (BuildBanners).
+                return;
+            }
+
             if (row.group is PageGroup group) {
                 BuildGroup(gui, group);
 
@@ -205,7 +223,6 @@ public class SummaryView : ProjectPageView<Summary> {
 
             gui.allocator = RectAllocator.Stretch;
             gui.spacing = 0f;
-
             // Without the mouse wheel, scrolling the summary does not change the goals.
             if (gui.BuildGroupGoal(group, link.goods, iconColor, tooltipOptions, allowScroll: false) == GoodsWithAmountEvent.LeftButtonClick) {
                 gui.ShowDropDown(dropDown => dropDown.BuildGroupGoodsSettings(group, link.goods));
@@ -248,7 +265,6 @@ public class SummaryView : ProjectPageView<Summary> {
             gui.allocator = RectAllocator.Stretch;
             gui.spacing = 0f;
             UnitOfMeasure unit = element.goods.target.flowUnitOfMeasure;
-            DisplayAmount amount = new(element.amount, unit);
             ObjectTooltipOptions tooltipOptions = default;
 
             if (iconColor == SchemeColor.Error) {
@@ -260,13 +276,26 @@ public class SummaryView : ProjectPageView<Summary> {
                 };
             }
 
-            GoodsWithAmountEvent evt = gui.BuildFactorioObjectWithEditableAmount(element.goods, amount, ButtonDisplayStyle.ProductionTableScaled(iconColor),
-                tooltipOptions: tooltipOptions);
+            GoodsWithAmountEvent evt;
 
-            if (evt == GoodsWithAmountEvent.TextEditing && amount.Value != 0) {
-                _ = SetProviderAmount(element, page, amount.Value);
+            if (page.content is ProductionTable table && table.IsChest(element)) {
+                evt = gui.BuildChest(table, element, iconColor, tooltipOptions);
+
+                if (evt == GoodsWithAmountEvent.TextEditing) {
+                    _ = page.RunSolveJob();
+                }
             }
-            else if (evt == GoodsWithAmountEvent.LeftButtonClick) {
+            else {
+                DisplayAmount amount = new(element.amount, unit);
+                evt = gui.BuildFactorioObjectWithEditableAmount(element.goods, amount, ButtonDisplayStyle.ProductionTableScaled(iconColor),
+                    tooltipOptions: tooltipOptions);
+
+                if (evt == GoodsWithAmountEvent.TextEditing && amount.Value != 0) {
+                    _ = SetProviderAmount(element, page, amount.Value);
+                }
+            }
+
+            if (evt == GoodsWithAmountEvent.LeftButtonClick) {
                 _ = SetProviderAmount(element, page, YafcRounding(goodInfo.sum));
             }
         }
@@ -318,6 +347,8 @@ public class SummaryView : ProjectPageView<Summary> {
     private static readonly float ElementWidth = 3;
     private static readonly float ElementSpacing = 1;
     private static readonly float FirstColumnIconSize = 1.5f;
+    /// <summary>The input of the name of a group: lower than usual, so that it fits below the button of the range analysis mode.</summary>
+    private static readonly TextBoxDisplayStyle GroupNameInput = TextBoxDisplayStyle.DefaultTextInput with { Padding = new Padding(0.5f, 0.2f) };
 
     private struct GoodDetails {
         public float totalProvided;
@@ -350,6 +381,15 @@ public class SummaryView : ProjectPageView<Summary> {
     private List<(string name, GoodDetails details, bool enoughProduced)> displayedGoods = [];
     /// <summary>The height of each row on the right from its last build, which the same row on the left takes too.</summary>
     private Dictionary<SummaryRow, float> goodsRowHeights = [];
+    /// <summary>
+    /// The banner of each group in the range analysis mode: a panel over the empty rows of the banner in both scroll areas, as wide as the
+    /// view, so that it scrolls only vertically, with its group.
+    /// </summary>
+    private readonly Dictionary<PageGroup, ImGui> banners = [];
+    /// <summary>The height of each banner, which its rows take.</summary>
+    private Dictionary<PageGroup, float> bannerHeights = [];
+    /// <summary>The top of each banner in the right scroll area, from its last build.</summary>
+    private readonly Dictionary<PageGroup, float> bannerTops = [];
 
     private IEnumerable<(string name, GoodDetails details, bool enoughProduced)> GoodsToDisplay() {
         foreach (KeyValuePair<string, GoodDetails> goodInfo in allGoods) {
@@ -458,8 +498,8 @@ public class SummaryView : ProjectPageView<Summary> {
 
         foreach (SummaryRow row in GetRows()) {
             float rowWidth = row switch {
-                { group: PageGroup group } => gui.GetTextDimensions(out _, group.name).X
-                    + TextBoxDisplayStyle.DefaultTextInput.Padding.left + TextBoxDisplayStyle.DefaultTextInput.Padding.right,
+                { banner: true } => 0,
+                { group: PageGroup group } => gui.GetTextDimensions(out _, group.name).X + GroupNameInput.Padding.left + GroupNameInput.Padding.right,
                 { page: ProjectPage page } => gui.GetTextDimensions(out _, page.name).X,
                 _ => gui.GetTextDimensions(out _, LSs.SummaryPagesOutsideGroups, Font.subheader).X,
             };
@@ -492,6 +532,7 @@ public class SummaryView : ProjectPageView<Summary> {
         if (gui.isBuilding) {
             firstColumnWidth = CalculateFirstColumWidth(gui);
             rowHeight = ButtonDisplayStyle.ProductionTableUnscaled.Size + gui.PixelsToUnits(gui.GetFontSize().lineSize);
+            UpdateBanners(gui.width - ScrollArea.ScrollbarSize);
         }
 
         // Lay out left (sticky) and right (horizontally scrollable) side-by-side. The left side's scrollbar is
@@ -505,12 +546,68 @@ public class SummaryView : ProjectPageView<Summary> {
             // ProjectPageView.Build has populated visibleSize.
             float availableHeight = MathF.Max(DefaultScrollHeight, visibleSize.Y - headerHeight - gui.statePosition.Y);
             float leftWidth = firstColumnWidth + (2 * DataGrid<SummaryRow>.innerPadding.left) + DataGrid<SummaryRow>.innerPadding.right;
+            // The view of both scroll areas, without the scrollbars.
+            Rect view = new(gui.statePosition.X, gui.statePosition.Y, gui.width - ScrollArea.ScrollbarSize, availableHeight - ScrollArea.ScrollbarSize);
             using (gui.EnterFixedPositioning(leftWidth, 0, default)) {
                 leftScrollArea.Build(gui, availableHeight);
             }
             using (gui.EnterFixedPositioning(gui.width, 0, default)) {
                 rightScrollArea.Build(gui, availableHeight);
             }
+
+            BuildBanners(gui, view);
+        }
+    }
+
+    /// <summary>Builds the banners of the groups in the range analysis mode, and measures their heights for their rows.</summary>
+    private void UpdateBanners(float width) {
+        HashSet<PageGroup> groups = [.. GetRows().Where(r => r.banner).Select(r => r.group!)]; // null-forgiving: a banner is of a group.
+
+        foreach (PageGroup group in banners.Keys.Where(g => !groups.Contains(g)).ToList()) {
+            banners[group].Dispose();
+            _ = banners.Remove(group);
+        }
+
+        Dictionary<PageGroup, float> heights = [];
+
+        foreach (PageGroup group in groups) {
+            if (!banners.TryGetValue(group, out ImGui? banner)) {
+                banner = new ImGui(gui => ProductionTableView.BuildRangeAnalysisHeader(gui, PageGroupWidgets.ChestModeTable(group)), default, clip: true);
+                banners[group] = banner;
+            }
+
+            // The state of the analysis may have changed since the last build.
+            banner.Rebuild();
+            heights[group] = banner.CalculateState(width).Y;
+        }
+
+        if (!SameHeights(heights, bannerHeights)) {
+            bannerHeights = heights;
+            leftScrollArea.RebuildContents();
+            rightScrollArea.RebuildContents();
+        }
+    }
+
+    /// <summary>Draws each banner over its rows, at the vertical scroll position of the scroll areas, in the part of <paramref name="view"/> that shows them.</summary>
+    private void BuildBanners(ImGui gui, Rect view) {
+        if (!gui.isBuilding) {
+            return;
+        }
+
+        foreach ((PageGroup group, ImGui banner) in banners) {
+            if (!bannerTops.TryGetValue(group, out float top)) {
+                continue;
+            }
+
+            Rect rect = new(view.X, view.Y + top - rightScrollArea.scrollY, view.Width, bannerHeights[group]);
+            Rect visible = Rect.Intersect(rect, view);
+
+            if (visible == default) {
+                continue;
+            }
+
+            banner.offset = new Vector2(0, rect.Y - visible.Y);
+            gui.DrawPanel(visible, banner);
         }
     }
 
@@ -590,6 +687,10 @@ public class SummaryView : ProjectPageView<Summary> {
         List<SummaryRow> rows = [];
 
         foreach (PageGroup group in pages.Select(p => p.group).WhereNotNull().Distinct()) {
+            if (PageGroupWidgets.ChestModeTable(group) is { rangeAnalysisEnabled: true }) {
+                rows.Add(new SummaryRow(null, group, banner: true));
+            }
+
             rows.Add(new SummaryRow(null, group));
             rows.AddRange(pages.Where(p => p.group == group).Select(p => new SummaryRow(p, null)));
         }
@@ -617,15 +718,19 @@ public class SummaryView : ProjectPageView<Summary> {
 
     private void BuildRightScrollArea(ImGui gui) {
         Dictionary<SummaryRow, float> heights = [];
+        bannerTops.Clear();
 
         foreach (SummaryRow row in GetRows()) {
-            Rect rect = rightGrid.BuildRow(gui, row, minRowHeight: rowHeight);
+            // null-forgiving: a banner is of a group.
+            Rect rect = rightGrid.BuildRow(gui, row, minRowHeight: row.banner ? bannerHeights.GetValueOrDefault(row.group!) : rowHeight);
             heights[row] = rect.Height - DataGrid<SummaryRow>.innerPadding.top - DataGrid<SummaryRow>.innerPadding.bottom;
+
+            if (row.banner) {
+                bannerTops[row.group!] = rect.Y + DataGrid<SummaryRow>.innerPadding.top;
+            }
         }
 
-        if (gui.isBuilding && (heights.Count != goodsRowHeights.Count
-            || heights.Any(h => !goodsRowHeights.TryGetValue(h.Key, out float old) || old != h.Value))) {
-
+        if (gui.isBuilding && !SameHeights(heights, goodsRowHeights)) {
             goodsRowHeights = heights;
             leftScrollArea.RebuildContents();
         }
@@ -633,6 +738,9 @@ public class SummaryView : ProjectPageView<Summary> {
         // the bottom of this scroll area.
         _ = gui.AllocateRect(0, ScrollArea.ScrollbarSize);
     }
+
+    private static bool SameHeights<T>(Dictionary<T, float> a, Dictionary<T, float> b) where T : notnull
+        => a.Count == b.Count && a.All(h => b.TryGetValue(h.Key, out float height) && height == h.Value);
 
     private void Recalculate() => Recalculate(false);
 
@@ -650,7 +758,8 @@ public class SummaryView : ProjectPageView<Summary> {
             foreach (IProductionLink link in content.allLinks) {
                 if (link.amount != 0f) {
                     GoodDetails value = newGoods.GetValueOrDefault(link.goods.QualityName());
-                    value.totalProvided += YafcRounding(link.amount);
+                    // In a chest scenario, a full chest gets its minimum, as on the sheet.
+                    value.totalProvided += YafcRounding(content.ShownAmount(link));
                     value.goal = true;
                     newGoods[link.goods.QualityName()] = value;
                 }

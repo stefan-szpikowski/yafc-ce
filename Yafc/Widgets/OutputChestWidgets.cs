@@ -7,23 +7,24 @@ using Yafc.UI;
 namespace Yafc;
 
 /// <summary>
-/// Draws the output chests of the output chest mode (<see cref="ProductionTable.rangeAnalysisEnabled"/>): the desired products of the sheets.
+/// Draws the output chests of the output chest mode (<see cref="ProductionTable.rangeAnalysisEnabled"/>): the desired products of the sheets and
+/// the goals of the page groups, on the sheets and on the summary.
 /// </summary>
 public static class OutputChestWidgets {
     /// <summary>
     /// Draws <paramref name="chest"/> with its range "min–max", which the player can edit. In a chest scenario, a full chest shows its minimum in
     /// grey. An edit of the text is applied here; the caller handles the clicks.
     /// </summary>
-    /// <param name="table">The root table that has the chest (<see cref="ProductionTable.IsChest"/>).</param>
-    public static GoodsWithAmountEvent BuildChest(this ImGui gui, ProductionTable table, ProductionLink chest, SchemeColor iconColor,
-        ObjectTooltipOptions tooltipOptions) {
+    /// <param name="table">The root table of a page that has the chest (<see cref="ProductionTable.IsChest"/>).</param>
+    public static GoodsWithAmountEvent BuildChest<T>(this ImGui gui, ProductionTable table, T chest, SchemeColor iconColor,
+        ObjectTooltipOptions tooltipOptions) where T : ModelObject, IOutputChest {
 
         UnitOfMeasure unit = chest.goods.target.flowUnitOfMeasure;
         string text = DataUtils.FormatAmountRange(chest.rangeMin, chest.amount, unit);
 
         if (table.scenario?.IsFull(chest) == true) {
             // A full chest is grey, unless its link is unbalanced: then the red of the imbalance is more important.
-            if (!chest.flags.HasFlags(ProductionLink.Flags.LinkNotMatched)) {
+            if (chest.chestLink?.flags.HasFlags(ProductionLink.Flags.LinkNotMatched) != true) {
                 iconColor = SchemeColor.Grey;
             }
 
@@ -31,7 +32,7 @@ public static class OutputChestWidgets {
             tooltipOptions.DrawBelowHeader += gui => gui.BuildText(full, TextBlockDisplayStyle.WrappedText);
         }
 
-        if ((table.scenario ?? table.rangeAnalysis?.finishedResult?.baseScenario) is { stall: true } stalled && stalled.slowestGoals.Contains(chest)) {
+        if (table.IsStalled(chest)) {
             tooltipOptions.DrawBelowHeader += gui => gui.BuildText(LSs.RangeAnalysisChestStalled, TextBlockDisplayStyle.WrappedText);
         }
 
@@ -49,9 +50,9 @@ public static class OutputChestWidgets {
     /// Draws the settings of <paramref name="chest"/> for its menu: its minimum, and the buttons that show it full, requesting, or requesting
     /// alone.
     /// </summary>
-    /// <param name="table">The root table that has the chest (<see cref="ProductionTable.IsChest"/>).</param>
+    /// <param name="table">The root table of a page that has the chest (<see cref="ProductionTable.IsChest"/>).</param>
     /// <returns><see langword="true"/> if the player changed the minimum.</returns>
-    public static bool BuildChestSettings(this ImGui gui, ProductionTable table, ProductionLink chest) {
+    public static bool BuildChestSettings<T>(this ImGui gui, ProductionTable table, T chest) where T : ModelObject, IOutputChest {
         bool changed = false;
 
         using (gui.EnterRowWithHelpIcon(LSs.RangeAnalysisMinimumHint)) {
@@ -89,7 +90,7 @@ public static class OutputChestWidgets {
     /// Sets the range of <paramref name="chest"/>. A single amount (<paramref name="min"/> is <see langword="null"/>) changes the maximum and
     /// keeps the minimum, limited to the new maximum.
     /// </summary>
-    private static void SetRange(ProductionLink chest, float? min, float max) {
+    private static void SetRange<T>(T chest, float? min, float max) where T : ModelObject, IOutputChest {
         chest.RecordUndo().amount = max;
 
         if (min != null || chest.amountMin > max) {

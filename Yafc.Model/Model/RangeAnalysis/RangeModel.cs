@@ -36,12 +36,11 @@ internal enum RangeCopy {
 }
 
 /// <summary>
-/// A desired product of the root table whose amount depends on its output chest: <see cref="min"/> when the chest is full, <see cref="max"/>
-/// when it is requesting.
+/// A goal whose amount depends on its output chest: <see cref="min"/> when the chest is full, <see cref="max"/> when it is requesting.
 /// </summary>
-/// <param name="row">The row of the desired product's link.</param>
-/// <param name="link">The desired product, or <see langword="null"/> in models that are not built from a sheet (tests).</param>
-internal sealed record RangeChest(int row, double min, double max, ProductionLink? link) {
+/// <param name="row">The row of the goal's link.</param>
+/// <param name="goal">The desired product or the group goal, or <see langword="null"/> in models that are not built from a sheet (tests).</param>
+internal sealed record RangeChest(int row, double min, double max, IOutputChest? goal) {
     public double delta => max - min;
 
     public double Amount(bool requesting) => requesting ? max : min;
@@ -58,7 +57,7 @@ internal sealed record RangeChest(int row, double min, double max, ProductionLin
 internal readonly record struct RangeRowImbalance(int row, double amount, double throughput);
 
 /// <summary>
-/// The linear program of one sheet, as the range analysis sees it: the rows of the links with their constant amounts, the columns of
+/// The linear program of one sheet or page group, as the range analysis sees it: the rows of the links with their constant amounts, the columns of
 /// the recipes, and the chests, whose rows change between the states. The numbers are copied, so the analysis can run on a
 /// background thread without touching the sheet.
 /// </summary>
@@ -335,7 +334,7 @@ internal sealed class RangeModel {
             }
 
             if (chest.max > chest.min) {
-                chests.Add(new RangeChest(chest.row, chest.min, chest.max, chest.link));
+                chests.Add(new RangeChest(chest.row, chest.min, chest.max, chest.goal));
             }
             else {
                 amounts[chest.row] = chest.max; // A fixed target: a constant row, also while a scenario shows another amount.

@@ -106,7 +106,9 @@ public static class PageGroupWidgets {
 
         UnitOfMeasure unit = link.goods.target.flowUnitOfMeasure;
         gui.BuildText(LSs.GroupLinkFlows.L(DataUtils.FormatAmount(link.made, unit), DataUtils.FormatAmount(link.used, unit)), TextBlockDisplayStyle.WrappedText);
-        float rest = link.made - link.used - link.amount;
+        // In a chest scenario, a full chest of the goal gets its minimum.
+        float goal = ChestModeTable(link.group)?.ShownAmount(link) ?? link.amount;
+        float rest = link.made - link.used - goal;
         float threshold = 1e-4f * MathF.Max(1f, MathF.Max(link.made, link.used));
 
         if (rest > threshold) {
@@ -142,28 +144,53 @@ public static class PageGroupWidgets {
                 group.SetSettings(goods, algorithm, amount.Value);
             }
         }
+
+        if (settings != null && ChestTable(group, settings) is ProductionTable table && gui.BuildChestSettings(table, settings)) {
+            gui.Rebuild();
+        }
     }
 
     /// <summary>
-    /// Draws <paramref name="goods"/> of <paramref name="group"/> with the goal of the group, which the player can edit. A right click removes
-    /// the goal; the goods stay linked in the group, with their algorithm. The caller handles a left click.
+    /// Draws <paramref name="goods"/> of <paramref name="group"/> with the goal of the group, which the player can edit: a chest in the output
+    /// chest mode, or else an amount. A right click removes the goal; the goods stay linked in the group, with their algorithm. The caller handles
+    /// a left click.
     /// </summary>
     public static GoodsWithAmountEvent BuildGroupGoal(this ImGui gui, PageGroup group, IObjectWithQuality<Goods> goods, SchemeColor iconColor,
         ObjectTooltipOptions tooltipOptions, bool allowScroll = true) {
 
         GroupGoods? settings = group.GetSettings(goods);
         LinkAlgorithm algorithm = settings?.algorithm ?? LinkAlgorithm.Match;
-        DisplayAmount amount = new(settings?.amount ?? 0, goods.target.flowUnitOfMeasure);
-        GoodsWithAmountEvent evt = gui.BuildFactorioObjectWithEditableAmount(goods, amount, ButtonDisplayStyle.ProductionTableScaled(iconColor),
-            allowScroll, tooltipOptions);
+        GoodsWithAmountEvent evt;
 
-        if (evt == GoodsWithAmountEvent.TextEditing && amount.Value != 0) {
-            group.SetSettings(goods, algorithm, amount.Value);
+        if (settings != null && ChestTable(group, settings) is ProductionTable table) {
+            evt = gui.BuildChest(table, settings, iconColor, tooltipOptions);
         }
-        else if (evt == GoodsWithAmountEvent.RightButtonClick && settings?.amount is not (null or 0)) {
+        else {
+            DisplayAmount amount = new(settings?.amount ?? 0, goods.target.flowUnitOfMeasure);
+            evt = gui.BuildFactorioObjectWithEditableAmount(goods, amount, ButtonDisplayStyle.ProductionTableScaled(iconColor), allowScroll,
+                tooltipOptions);
+
+            if (evt == GoodsWithAmountEvent.TextEditing && amount.Value != 0) {
+                group.SetSettings(goods, algorithm, amount.Value);
+            }
+        }
+
+        if (evt == GoodsWithAmountEvent.RightButtonClick && settings?.amount is not (null or 0)) {
             group.SetSettings(goods, algorithm, 0);
         }
 
         return evt;
     }
+
+    /// <summary>
+    /// Returns the root table of a page of <paramref name="group"/>, for the output chest mode of the group: its pages share the mode, so any of
+    /// them shows the chests of the group's goals.
+    /// </summary>
+    public static ProductionTable? ChestModeTable(PageGroup group) => group.rootTables.FirstOrDefault();
+
+    /// <summary>
+    /// Returns the table that shows <paramref name="goal"/> of <paramref name="group"/> as an output chest (see <see cref="ChestModeTable"/>), or
+    /// <see langword="null"/> if it is not a chest.
+    /// </summary>
+    public static ProductionTable? ChestTable(PageGroup group, GroupGoods goal) => ChestModeTable(group) is ProductionTable table && table.IsChest(goal) ? table : null;
 }

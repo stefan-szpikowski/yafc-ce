@@ -1789,7 +1789,7 @@ goodsHaveNoProduction:;
     /// result of the analysis: red if the shown scenario stalls, orange if it slows down, yellow if it is balanced but another scenario is
     /// unbalanced or the balance is not proven, grey while the analysis runs and found nothing, and green when the balance is proven. The base
     /// scenario has the light version of the color. The banner links to the witness that the player opened (or else the best one), and to a
-    /// worse witness found later; the details are in the tooltip of its text.
+    /// worse witness found later; the details are in the tooltip of its text. The summary shows it above each page group.
     /// </summary>
     internal static void BuildRangeAnalysisHeader(ImGui gui, ProductionTable? model) {
         if (model == null || !model.rangeAnalysisEnabled) {
@@ -1943,7 +1943,7 @@ goodsHaveNoProduction:;
     /// <summary>Returns the text for the chests of the scenario: the base scenario, or some chests full.</summary>
     private static string ByChests(ChestScenario scenario, string baseScenario, string fullChests) => scenario.fullChests.Count == 0 ? baseScenario : fullChests;
 
-    private static string GoodsNames(IEnumerable<IProductionLink> links) => string.Join(LSs.ListSeparator, links.Select(l => l.goods.target.locName));
+    private static string GoodsNames(IEnumerable<IObjectWithQuality<Goods>> goods) => string.Join(LSs.ListSeparator, goods.Select(g => g.target.locName));
 
     /// <summary>
     /// Returns the full chests of a scenario, for the tooltip of the banner, or <see langword="null"/> if it has none. When all chests or all but
@@ -1952,8 +1952,8 @@ goodsHaveNoProduction:;
     private static string? ChestsDetails(ChestScenario scenario) => scenario.fullChests.Count == 0 ? null
         : scenario.requestingChests switch {
             [] => LSs.RangeAnalysisAllChestsFullHint,
-            [ProductionLink alone] => LSs.RangeAnalysisOnlyChestRequestingHint.L(alone.goods.target.locName),
-            _ => LSs.RangeAnalysisFullChestsHint.L(GoodsNames(scenario.fullChests)),
+            [IOutputChest alone] => LSs.RangeAnalysisOnlyChestRequestingHint.L(alone.goods.target.locName),
+            _ => LSs.RangeAnalysisFullChestsHint.L(GoodsNames(scenario.fullChests.Select(c => c.goods))),
         };
 
     /// <summary>
@@ -1968,7 +1968,7 @@ goodsHaveNoProduction:;
         }
 
         if (scenario.slowestGoals.Count > 0) {
-            string goals = GoodsNames(scenario.slowestGoals);
+            string goals = GoodsNames(scenario.slowestGoals.Select(g => g.goods));
             paragraphs.Add(scenario.stall ? LSs.RangeAnalysisStalledHint.L(goals) : LSs.RangeAnalysisSlowestHint.L(goals));
         }
 
@@ -2000,12 +2000,6 @@ goodsHaveNoProduction:;
             return;
         }
 
-        if (model.owner is ProjectPage { group: not null }) {
-            BuildRangeAnalysisButtonInGroup(gui);
-
-            return;
-        }
-
         // The same size and position as the menu buttons of the other column headers (TextDataColumn.BuildHeader).
         Rect cell = gui.statePosition;
         BuildRangeAnalysisButton(gui, model, new Rect(cell.X + ((cell.Width - RangeAnalysisButtonSize) / 2), cell.Y - 0.1f,
@@ -2020,7 +2014,8 @@ goodsHaveNoProduction:;
         bool enabled = model.rangeAnalysisEnabled;
         (string status, string? hint, SchemeColor color) = enabled ? DescribeRangeAnalysis(model)
             : (LSs.RangeAnalysisOff, null, SchemeColor.BackgroundTextFaint);
-        string tooltip = LSs.RangeAnalysis + ": " + status + (hint == null ? "" : "\n" + hint) + "\n\n" + LSs.RangeAnalysisHint + "\n\n"
+        string groupHint = model.owner is ProjectPage { group: not null } ? "\n\n" + LSs.RangeAnalysisGroupHint : "";
+        string tooltip = LSs.RangeAnalysis + ": " + status + (hint == null ? "" : "\n" + hint) + "\n\n" + LSs.RangeAnalysisHint + groupHint + "\n\n"
             + (enabled ? LSs.RangeAnalysisClickToSwitchOff : LSs.RangeAnalysisClickToSwitchOn);
 
         if (gui.isBuilding) {
@@ -2034,22 +2029,6 @@ goodsHaveNoProduction:;
         }
         else if (evt == ButtonEvent.Click) {
             model.rangeAnalysisEnabled = !enabled;
-        }
-    }
-
-    /// <summary>
-    /// Builds the button of the range analysis mode for a page in a group, which does not use the mode yet.
-    /// </summary>
-    private static void BuildRangeAnalysisButtonInGroup(ImGui gui) {
-        Rect cell = gui.statePosition;
-        Rect rect = new Rect(cell.X + ((cell.Width - RangeAnalysisButtonSize) / 2), cell.Y - 0.1f, RangeAnalysisButtonSize, RangeAnalysisButtonSize);
-
-        if (gui.isBuilding) {
-            gui.DrawIcon(rect, Icon.Search, SchemeColor.BackgroundTextFaint);
-        }
-
-        if (gui.BuildButton(rect, SchemeColor.None, SchemeColor.None) == ButtonEvent.MouseOver) {
-            gui.ShowTooltip(rect, LSs.RangeAnalysisNotInGroups, 25f);
         }
     }
 

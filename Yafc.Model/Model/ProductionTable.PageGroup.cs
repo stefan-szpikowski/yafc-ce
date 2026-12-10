@@ -17,10 +17,13 @@ public partial class ProductionTable {
         group.ClearLinks();
 
         foreach (ProductionTable table in tables) {
-            // The range analysis mode is off in a group, so this forgets the analysis and the scenarios.
-            table.ownChestMode?.Reset();
+            table.ownChestMode?.Reset(); // The analysis of the page alone ends when it joins the group.
             _ = table.Setup(allRecipes, allLinks, extraLinks);
         }
+
+        // The pages share the state of the output chest mode of the group, so any of them can handle it.
+        ProductionTable lead = tables[0];
+        lead.UpdateScenarios();
 
         foreach (ISolverRow recipe in allRecipes) {
             foreach (SolverProduct product in recipe.ProductsForSolver) {
@@ -52,6 +55,6 @@ public partial class ProductionTable {
             }
         }
 
-        return CreateSolverModel(allRecipes, allLinks, ignoreFixedBuildings: false);
+        return lead.CreateSolverModel(allRecipes, allLinks);
     }
 }

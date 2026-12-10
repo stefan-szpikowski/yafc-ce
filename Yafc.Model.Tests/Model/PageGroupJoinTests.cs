@@ -143,6 +143,23 @@ public class PageGroupJoinTests {
         Assert.Equal(expected, group.GetSettings(GetGoods("dummy_1"))!.algorithm);
     }
 
+    // The minimum of the output chest is an amount of the desired product, so it is kept only by a goal that takes over the whole desired product.
+    [Theory]
+    [InlineData(4f, 1f)]
+    [InlineData(2f, null)]
+    public async Task Apply_NewGoal_KeepsTheChestMinimumOfTheWholeDesiredProduct(float groupGoal, float? expectedMin) {
+        (_, PageGroup group, ProjectPage page, ProductionTable table) = CreateGroup();
+        ProductionLink dummy1 = CreateLink(table, "dummy_1", 4f);
+        dummy1.amountMin = 1f;
+        await Solve(group, page);
+        PageGroupJoin join = new(page, group);
+        Assert.Single(join.desiredProducts).groupGoal = groupGoal;
+
+        join.Apply();
+
+        Assert.Equal(expectedMin, group.GetSettings(GetGoods("dummy_1"))!.amountMin);
+    }
+
     // The joining page brings what it makes (or uses) into the group, so a goal that the group has for it is lowered by that amount. The algorithm
     // lets the page of the group be solved with the goal.
     [Theory]

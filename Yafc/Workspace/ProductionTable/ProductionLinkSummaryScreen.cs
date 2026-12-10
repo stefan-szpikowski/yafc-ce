@@ -67,7 +67,7 @@ public class ProductionLinkSummaryScreen : PseudoScreen, INavigationTarget, ICom
 
         if (link is GroupLink groupLink) {
             // The links of the pages of the group keep their goods out of the group, like the links of nested tables.
-            rows = groupLink.group.pages.SelectMany(p => ((ProductionTable)p.content).GetAllRecipes()).Select(e => (e, childLinks));
+            rows = groupLink.group.rootTables.SelectMany(t => t.GetAllRecipes()).Select(e => (e, childLinks));
         }
         else if (link is ProductionLink productionLink && FindProductionTable(productionLink, out List<ModelObject> parents) is ProductionTable prodTable) {
             rows = prodTable.GetAllRecipes(productionLink.owner)

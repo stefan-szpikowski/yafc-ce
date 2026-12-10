@@ -570,6 +570,7 @@ public class ProductionTableRangeTests {
 
         _ = CreatePageGroup(sheet.page);
         await sheet.page.SolvePage();
+        sheet.project.SetPageGroup(sheet.page, null); // Now the table has its own analysis again, not that of the group.
 
         Assert.Null(sheet.table.scenario);
         Assert.Empty(sheet.table.scenarioHistory);

@@ -91,15 +91,17 @@ public class PageGroupTests {
         Assert.Empty(group.goods);
     }
 
-    [Fact]
-    public void SetSettings_UndoRestoresTheOldSettings() {
+    [Theory]
+    [InlineData(LinkAlgorithm.Match, 0f)]
+    [InlineData(LinkAlgorithm.AllowOverConsumption, 2f)]
+    public void SetSettings_UndoRestoresTheOldSettings(LinkAlgorithm newAlgorithm, float newAmount) {
         (Project project, ProjectPage first, _) = CreateProject();
         PageGroup group = CreatePageGroup(first);
         IObjectWithQuality<Goods> goods = AnyGoods();
         group.SetSettings(goods, LinkAlgorithm.AllowOverProduction, 1f);
         project.undo.FlushPendingChanges();
 
-        group.SetSettings(goods, LinkAlgorithm.Match, 0f);
+        group.SetSettings(goods, newAlgorithm, newAmount);
         project.undo.FlushPendingChanges();
         project.undo.PerformUndo();
 
@@ -109,18 +111,46 @@ public class PageGroupTests {
     }
 
     [Fact]
-    public void RangeAnalysisEnabled_IsOffWhileThePageIsInAGroup() {
-        (Project project, ProjectPage first, _) = CreateProject();
-        ProductionTable table = (ProductionTable)first.content;
+    public void RangeAnalysisEnabled_OfAPageInAGroup_IsTheModeOfTheWholeGroup() {
+        (Project project, ProjectPage first, ProjectPage second) = CreateProject();
+        (ProductionTable outside, _) = CreatePage(project);
+        _ = CreatePageGroup(first, second);
+
+        ((ProductionTable)first.content).rangeAnalysisEnabled = true;
+
+        Assert.True(((ProductionTable)second.content).rangeAnalysisEnabled);
+        Assert.False(outside.rangeAnalysisEnabled);
+    }
+
+    [Fact]
+    public void RangeAnalysisEnabled_OfAPageThatLeavesItsGroup_IsItsOwnModeAgain() {
+        (Project project, ProjectPage first, ProjectPage second) = CreateProject();
+        PageGroup group = CreatePageGroup(first);
+        ProductionTable table = (ProductionTable)second.content;
         table.rangeAnalysisEnabled = true;
 
-        project.SetPageGroup(first, new PageGroup(project));
+        project.SetPageGroup(second, group);
 
         Assert.False(table.rangeAnalysisEnabled);
 
-        project.SetPageGroup(first, null);
+        project.SetPageGroup(second, null);
 
         Assert.True(table.rangeAnalysisEnabled);
+    }
+
+    // The first page keeps its mode in the new group; a page that joins later takes the mode of the group.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void SetPageGroup_ANewGroupTakesTheOutputChestModeOfItsFirstPage(bool enabled) {
+        (_, ProjectPage first, ProjectPage second) = CreateProject();
+        ((ProductionTable)first.content).rangeAnalysisEnabled = enabled;
+        ((ProductionTable)second.content).rangeAnalysisEnabled = !enabled;
+
+        _ = CreatePageGroup(first, second);
+
+        Assert.Equal(enabled, ((ProductionTable)first.content).rangeAnalysisEnabled);
+        Assert.Equal(enabled, ((ProductionTable)second.content).rangeAnalysisEnabled);
     }
 
     [Fact]
@@ -139,6 +169,7 @@ public class PageGroupTests {
         group.name = "Nauvis";
         IObjectWithQuality<Goods> goods = AnyGoods();
         group.SetSettings(goods, LinkAlgorithm.AllowOverConsumption, -2f);
+        group.GetSettings(goods)!.amountMin = 0.5f;
 
         (Project newProject, ErrorSeverity severity) = project.SaveAndLoad();
 
@@ -150,6 +181,7 @@ public class PageGroupTests {
         Assert.Equal(goods.QualityName(), newGoods.goods.QualityName());
         Assert.Equal(LinkAlgorithm.AllowOverConsumption, newGoods.algorithm);
         Assert.Equal(-2f, newGoods.amount);
+        Assert.Equal(0.5f, newGoods.amountMin);
         Assert.Same(newGroup, newProject.pages.Single(p => p.guid == first.guid).group);
         Assert.Null(newProject.pages.Single(p => p.guid == second.guid).group);
     }

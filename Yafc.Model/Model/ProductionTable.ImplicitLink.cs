@@ -4,12 +4,13 @@ namespace Yafc.Model;
 
 public partial class ProductionTable {
     /// <summary>
-    /// Returns <see langword="true"/> if two links from two builds of the sheet are the same link. Each build creates the implicit links and the
-    /// links of the fuel energy again, so they are compared by their goods and owners, or by their rows.
+    /// Returns <see langword="true"/> if two links from two builds of the sheet are the same link. Each build creates the implicit links, the links
+    /// of the fuel energy and the links of a page group again, so they are compared by their goods and by their owners, rows or groups.
     /// </summary>
     internal static bool SameLink(IProductionLink? a, IProductionLink? b)
         => a == b || (a is ImplicitLink x && b is ImplicitLink y && x.goods == y.goods && x.owner == y.owner && x.DisplayLink == y.DisplayLink)
-        || (a is FuelEnergyLink f && b is FuelEnergyLink g && f.row == g.row && f.goods == g.goods);
+        || (a is FuelEnergyLink f && b is FuelEnergyLink g && f.row == g.row && f.goods == g.goods)
+        || (a is GroupLink c && b is GroupLink d && c.goods == d.goods && c.group == d.group);
 
     /// <summary>
     /// Returns the link of <paramref name="links"/>, from the current build of the sheet, that is the same link as <paramref name="link"/> from an

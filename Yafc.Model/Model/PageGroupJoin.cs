@@ -270,6 +270,14 @@ public sealed class PageGroupJoin {
 
         foreach (DesiredProductChoice choice in desiredProducts) {
             SetSettings(choice.link.goods, choice.algorithm, choice.groupGoal);
+
+            // The minimum of the output chest is an amount of the desired product, so it is only valid for a goal that is the whole desired product.
+            bool isWholeProduct = choice.existingGroupGoal == null && choice.groupGoal == choice.link.amount;
+
+            if (isWholeProduct && group.GetSettings(choice.link.goods) is GroupGoods goal) {
+                goal.amountMin = choice.link.amountMin;
+            }
+
             SetAside(choice.link, choice.groupGoal - (choice.existingGroupGoal ?? 0));
         }
 

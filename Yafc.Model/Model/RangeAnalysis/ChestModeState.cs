@@ -27,6 +27,14 @@ internal sealed class ChestModeState(Func<IEnumerable<ProductionTable>> tables, 
         history.Clear();
     }
 
-    public void Recalculate() => recalculate();
+    /// <summary>
+    /// Solves the tables again. A group solves only while one of its pages is open, so this also makes the Summary page draw the group again,
+    /// which then solves it.
+    /// </summary>
+    public void Recalculate() {
+        recalculate();
+        reportChange();
+    }
+
     public void ReportChange() => reportChange();
 }

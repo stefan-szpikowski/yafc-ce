@@ -20,9 +20,15 @@ public class PageGroup : ModelObject<Project> {
     public PageGroup(Project project, Guid guid = default) : base(project) {
         this.guid = guid == default ? Guid.NewGuid() : guid;
         solveState = new SolveState(project, () => pages.Any(p => p.active), Solve, ReportSolved);
+        chestMode = new ChestModeState(() => rootTables, solveState.SetToRecalculate, ReportVisualChange);
     }
 
     internal SolveState solveState { get; }
+
+    /// <summary>
+    /// The state of the output chest mode of the group: its pages switch it together, and one analysis covers all their chests.
+    /// </summary>
+    internal ChestModeState chestMode { get; }
 
     public Guid guid { get; }
     public string name { get; set; } = "";
@@ -37,6 +43,8 @@ public class PageGroup : ModelObject<Project> {
     [SkipSerialization] public IReadOnlyCollection<GroupLink> links => linkMap.Values;
 
     [SkipSerialization] public IEnumerable<ProjectPage> pages => owner.pages.Where(p => p.groupGuid == guid);
+
+    [SkipSerialization] public IEnumerable<ProductionTable> rootTables => pages.Select(p => (ProductionTable)p.content);
 
     internal bool FindLink(IObjectWithQuality<Goods> goods, [MaybeNullWhen(false)] out IProductionLink link) {
         bool found = linkMap.TryGetValue(goods, out GroupLink? groupLink);
@@ -61,7 +69,7 @@ public class PageGroup : ModelObject<Project> {
 
     /// <summary>
     /// Sets the algorithm and the goal of <paramref name="goods"/> in this group. The default settings (<see cref="LinkAlgorithm.Match"/> and no
-    /// goal) are not stored.
+    /// goal) are not stored. Existing settings are changed in place, so that a chest scenario keeps the chest of the goal.
     /// </summary>
     public void SetSettings(IObjectWithQuality<Goods> goods, LinkAlgorithm algorithm, float amount) {
         if (!float.IsFinite(amount)) {
@@ -69,9 +77,19 @@ public class PageGroup : ModelObject<Project> {
         }
 
         _ = this.RecordUndo();
-        _ = this.goods.RemoveAll(g => g.goods == goods);
+        GroupGoods? settings = GetSettings(goods);
 
-        if (algorithm != LinkAlgorithm.Match || amount != 0) {
+        if (algorithm == LinkAlgorithm.Match && amount == 0) {
+            if (settings != null) {
+                _ = this.goods.Remove(settings);
+            }
+        }
+        else if (settings != null) {
+            _ = settings.RecordUndo();
+            settings.algorithm = algorithm;
+            settings.amount = amount;
+        }
+        else {
             this.goods.Add(new GroupGoods(this, goods) { algorithm = algorithm, amount = amount });
         }
     }
@@ -87,8 +105,10 @@ public class PageGroup : ModelObject<Project> {
     /// <summary>Solves the group and stores the error of each page in its <see cref="ProjectPage.modelError"/>.</summary>
     private async Task Solve() {
         List<ProjectPage> solvedPages = [.. pages];
-        List<ProductionTable> tables = [.. solvedPages.Select(p => (ProductionTable)p.content)];
+        List<ProductionTable> tables = [.. rootTables];
         SolverModel model = ProductionTable.BuildGroupSolverModel(this, tables);
+        tables[0].UpdateRangeAnalysis(model, solvedPages[0]);
+        ChestScenario? builtScenario = tables[0].AllowShownImbalances(model);
 
         await owner.modelThreadSwitcher.SwitchToBackground();
 
@@ -101,7 +121,7 @@ public class PageGroup : ModelObject<Project> {
             return;
         }
 
-        bool solved = ProductionTable.ApplySolution(model, solution, builtScenario: null, out string? error);
+        bool solved = ProductionTable.ApplySolution(model, solution, builtScenario, out string? error);
 
         for (int i = 0; i < solvedPages.Count; i++) {
             solvedPages[i].modelError = solved ? tables[i].FinishSolve(error) : error;
@@ -132,6 +152,12 @@ public class PageGroup : ModelObject<Project> {
     private void ReportSolved() {
         foreach (ProjectPage page in pages) {
             page.ReportSolved();
+        }
+    }
+
+    private void ReportVisualChange() {
+        foreach (ProjectPage page in pages) {
+            page.ContentChanged(visualOnly: true);
         }
     }
 }
