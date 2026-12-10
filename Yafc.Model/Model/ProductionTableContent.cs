@@ -890,14 +890,17 @@ public interface IProductionLink {
     /// </summary>
     internal HashSet<ISolverRow> capturedRecipes { get; }
     internal float notMatchedFlow { get; set; }
-    ProductionTable owner { get; }
+    /// <summary>
+    /// The table that owns this link, or <see langword="null"/> for a <see cref="GroupLink"/>, which links the pages of a <see cref="PageGroup"/>.
+    /// </summary>
+    ProductionTable? owner { get; }
     IEnumerable<string> LinkWarnings { get; }
     internal float linkFlow { set; }
 
     /// <summary>
-    /// The link that should be displayed when the user requests a link summary.
+    /// The link that should be displayed when the user requests a link summary, or <see langword="null"/> for a <see cref="GroupLink"/>.
     /// </summary>
-    ProductionLink DisplayLink { get; }
+    ProductionLink? DisplayLink { get; }
 }
 
 /// <summary>
@@ -961,7 +964,7 @@ public class ProductionLink(ProductionTable group, IObjectWithQuality<Goods> goo
     float IProductionLink.notMatchedFlow { get => notMatchedFlow; set => notMatchedFlow = value; }
     float IProductionLink.linkFlow { set => linkFlow = value; }
     int IProductionLink.solverIndex { get; set; }
-    ProductionLink IProductionLink.DisplayLink => this;
+    ProductionLink? IProductionLink.DisplayLink => this;
 
     public IEnumerable<string> LinkWarnings {
         get {

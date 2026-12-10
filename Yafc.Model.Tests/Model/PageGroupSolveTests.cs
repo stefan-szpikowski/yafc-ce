@@ -1,0 +1,146 @@
+﻿using System.Linq;
+using System.Threading.Tasks;
+using Xunit;
+
+namespace Yafc.Model.Tests.Model;
+
+/// <summary>
+/// Tests the solve of a <see cref="PageGroup"/>, with the recipes of ProductionTableTests.InfeasibleLink.lua: "recipe" makes 5 dummy_3 and 3 ash,
+/// and "recipe2" makes 5 dummy_3 from 5 dummy_3 and 10 ash. An assembling-machine-e1 makes 0.15 runs per second of each.
+/// </summary>
+/// <remarks>
+/// The producer page links its dummy_3 itself, so only the ash flows between the pages: 10 producer buildings make 4.5 ash per second, which
+/// 0.45 runs per second of "recipe2" use.
+/// </remarks>
+[Collection("LuaDependentTests")]
+public class PageGroupSolveTests {
+    private const string SheetLua = "Yafc.Model.Tests.Model.ProductionTableTests.InfeasibleLink.lua";
+
+    [Fact]
+    public void Solve_LinksTheFlowsThatThePagesDoNotLink() {
+        Sheet sheet = CreateGroup();
+
+        sheet.producerPage.SetActive();
+
+        Assert.Equal(0.45, sheet.consumer.recipesPerSecond, 6);
+        Assert.Null(sheet.producerPage.modelError);
+        Assert.Null(sheet.consumerPage.modelError);
+        Assert.False(sheet.producerPage.IsSolutionStale());
+        Assert.False(sheet.consumerPage.IsSolutionStale());
+        GroupLink ash = Assert.IsType<GroupLink>(Assert.Single(sheet.producerTable.flow, f => f.goods.target.name == "ash").link);
+        Assert.Equal(4.5f, Assert.Single(sheet.producerTable.flow, f => f.goods == ash.goods).amount, 4);
+        Assert.Equal(-4.5f, Assert.Single(sheet.consumerTable.flow, f => f.goods == ash.goods).amount, 4);
+        Assert.True(sheet.consumerTable.FindLink(ash.goods, out var found));
+        Assert.Same(ash, found);
+        Assert.Equal(ProductionLink.Flags.HasProductionAndConsumption, ash.flags);
+    }
+
+    [Fact]
+    public void Solve_GoodsLinkedOnAPage_StayOutOfTheGroup() {
+        Sheet sheet = CreateGroup();
+        ProductionLink localAsh = CreateLink(sheet.consumerTable, "ash");
+
+        sheet.producerPage.SetActive();
+
+        // The local link has no production, and the group's ash link has no consumption, so neither limits the solution.
+        Assert.Equal(0, sheet.consumer.recipesPerSecond, 6);
+        Assert.True(sheet.consumerTable.FindLink(localAsh.goods, out var found));
+        Assert.Same(localAsh, found);
+        Assert.IsType<GroupLink>(Assert.Single(sheet.producerTable.flow, f => f.goods == localAsh.goods).link);
+    }
+
+    [Fact]
+    public void Edit_OfOnePage_SolvesTheWholeGroup() {
+        Sheet sheet = CreateGroup();
+        sheet.producerPage.SetActive();
+        int consumerChanges = 0;
+        sheet.consumerPage.contentChanged += _ => consumerChanges++;
+
+        sheet.producer.RecordUndo().fixedBuildings = 20f;
+        sheet.project.undo.FlushPendingChanges();
+
+        Assert.Equal(0.9, sheet.consumer.recipesPerSecond, 6);
+        Assert.False(sheet.consumerPage.IsSolutionStale());
+        Assert.Equal(1, consumerChanges); // The other page shows the new solution.
+    }
+
+    [Fact]
+    public async Task SolvePage_OfEachPage_SolvesTheGroupOnce() {
+        Sheet sheet = CreateGroup();
+        CountingModelThreadSwitcher switcher = new();
+        sheet.project.modelThreadSwitcher = switcher;
+
+        await sheet.producerPage.SolvePage();
+        await sheet.consumerPage.SolvePage();
+
+        Assert.Equal(1, switcher.backgroundSwitches);
+        Assert.Equal(0.45, sheet.consumer.recipesPerSecond, 6);
+    }
+
+    // The consumer needs 15 ash per second, but the producer makes only 4.5.
+    [Fact]
+    public void Solve_GroupWithoutSolution_ReportsTheErrorOnEveryPage() {
+        Sheet sheet = CreateGroup();
+        sheet.consumer.fixedBuildings = 10f;
+
+        sheet.producerPage.SetActive();
+
+        Assert.NotNull(sheet.producerPage.modelError);
+        Assert.Equal(sheet.producerPage.modelError, sheet.consumerPage.modelError);
+    }
+
+    [Fact]
+    public void SetPageGroup_ToNull_SolvesThePageAlone() {
+        Sheet sheet = CreateGroup();
+        sheet.producerPage.SetActive();
+        sheet.consumerPage.SetActive();
+
+        sheet.project.SetPageGroup(sheet.consumerPage, null);
+        sheet.project.undo.FlushPendingChanges();
+
+        Assert.Equal(0, sheet.consumer.recipesPerSecond, 6);
+        Assert.False(sheet.consumerTable.FindLink(sheet.producer.Products.Single(p => p.Goods.target.name == "ash").Goods, out _));
+    }
+
+    private sealed record Sheet(Project project, ProjectPage producerPage, ProductionTable producerTable, RecipeRow producer,
+        ProjectPage consumerPage, ProductionTable consumerTable, RecipeRow consumer);
+
+    private static Sheet CreateGroup() {
+        Project project = LuaDependentTestHelper.GetProjectForLua(SheetLua);
+        CostAnalysis.Instance.recipeCost[(Recipe)Database.recipes.all.Single(r => r.name == "recipe2")] = 1f;
+        (ProjectPage producerPage, ProductionTable producerTable) = CreatePage(project);
+        RecipeRow producer = AddRecipe(producerTable, "recipe", 10f);
+        CreateLink(producerTable, "dummy_3").algorithm = LinkAlgorithm.AllowOverProduction;
+        (ProjectPage consumerPage, ProductionTable consumerTable) = CreatePage(project);
+        RecipeRow consumer = AddRecipe(consumerTable, "recipe2", 0f);
+        PageGroup group = new(project);
+        project.SetPageGroup(producerPage, group);
+        project.SetPageGroup(consumerPage, group);
+        project.undo.FlushPendingChanges();
+
+        return new Sheet(project, producerPage, producerTable, producer, consumerPage, consumerTable, consumer);
+    }
+
+    private static (ProjectPage page, ProductionTable table) CreatePage(Project project) {
+        ProjectPage page = new(project, typeof(ProductionTable));
+        project.pages.Add(page);
+
+        return (page, (ProductionTable)page.content);
+    }
+
+    private static RecipeRow AddRecipe(ProductionTable table, string recipeName, float fixedBuildings) {
+        table.AddRecipe(Database.recipes.all.Single(r => r.name == recipeName).With(Quality.Normal), DataUtils.DeterministicComparer);
+        RecipeRow row = table.recipes[^1];
+        row.entity = Database.allCrafters.Single(c => c.name == "assembling-machine-e1").With(Quality.Normal);
+        row.fixedBuildings = fixedBuildings; // This must be after the entity, because changing the entity clears the fixed buildings.
+
+        return row;
+    }
+
+    private static ProductionLink CreateLink(ProductionTable table, string goodsName) {
+        IObjectWithQuality<Goods> goods = Database.items.all.Single(g => g.name == goodsName).With(Quality.Normal);
+        Assert.True(table.CreateLink(goods));
+
+        return table.links.Single(l => l.goods == goods);
+    }
+}

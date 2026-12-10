@@ -60,6 +60,12 @@ public class ProjectPage : ModelObject<Project> {
     }
 
     public void SetToRecalculate() {
+        if (group is PageGroup pageGroup) {
+            pageGroup.SetToRecalculate();
+
+            return;
+        }
+
         lastSolvedVersion = 0;
         if (currentSolvingVersion > 0) {
             currentSolvingVersion = 1;
@@ -71,8 +77,13 @@ public class ProjectPage : ModelObject<Project> {
 
     public void ContentChanged(bool visualOnly) {
         if (!visualOnly) {
-            actualVersion = hierarchyVersion;
-            _ = CheckSolve();
+            if (group is PageGroup pageGroup) {
+                pageGroup.PageChanged(hierarchyVersion);
+            }
+            else {
+                actualVersion = hierarchyVersion;
+                _ = CheckSolve();
+            }
         }
         contentChanged?.Invoke(visualOnly);
     }
@@ -85,19 +96,33 @@ public class ProjectPage : ModelObject<Project> {
     }
 
     private Task CheckSolve() {
+        if (group is PageGroup pageGroup) {
+            return pageGroup.CheckSolve();
+        }
+
         if (active && IsSolutionStale()) {
             return RunSolveJob();
         }
         return Task.CompletedTask;
     }
 
-    public bool IsSolutionStale() => content != null && actualVersion > lastSolvedVersion && currentSolvingVersion == 0;
+    /// <summary>
+    /// Returns <see langword="true"/> if the page, or its <see cref="group"/>, changed since the last solve, and no solve is running.
+    /// </summary>
+    public bool IsSolutionStale() => group is PageGroup pageGroup ? pageGroup.IsSolutionStale()
+        : content != null && actualVersion > lastSolvedVersion && currentSolvingVersion == 0;
 
     protected internal override void ThisChanged(bool visualOnly) {
         // Don't propagate page changes to project
     }
 
     public async Task<string?> ExternalSolve() {
+        if (group is PageGroup pageGroup) {
+            await pageGroup.ExternalSolve();
+
+            return modelError;
+        }
+
         if (!IsSolutionStale()) {
             return modelError;
         }
@@ -116,10 +141,18 @@ public class ProjectPage : ModelObject<Project> {
     }
 
     public async Task RunSolveJob() {
+        if (group is PageGroup pageGroup) {
+            await pageGroup.RunSolveJob();
+
+            return;
+        }
+
         modelError = await ExternalSolve();
-        contentChanged?.Invoke(false);
+        ReportSolved();
         await CheckSolve();
     }
+
+    internal void ReportSolved() => contentChanged?.Invoke(false);
 }
 
 public abstract class ProjectPageContents(ModelObject page) : ModelObject<ModelObject>(page) {

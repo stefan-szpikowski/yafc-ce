@@ -607,7 +607,7 @@ match:
             }
             else {
                 _ = flowDict.TryGetValue(link.goods, out flowParams);
-                if (Math.Abs(flowParams.prod - flowParams.cons) > 1e-8f && link.owner.owner is RecipeRow recipe && recipe.owner.FindLink(link.goods, out var parent)) {
+                if (Math.Abs(flowParams.prod - flowParams.cons) > 1e-8f && link.owner?.owner is RecipeRow recipe && recipe.owner.FindLink(link.goods, out var parent)) {
                     parent.flags |= ProductionLink.Flags.ChildNotMatched | ProductionLink.Flags.LinkNotMatched;
                 }
             }
@@ -780,9 +780,12 @@ match:
             link.notMatchedFlow = 0f;
 
             if (!link.flags.HasFlags(ProductionLink.Flags.HasProductionAndConsumption)) {
-                if (!link.flags.HasFlagAny(ProductionLink.Flags.HasProductionAndConsumption) && !link.owner.HasDisabledRecipeReferencing(link.goods)) {
-                    _ = link.owner.RecordUndo(true).links.Remove((link as ProductionLink)!); // null-forgiving: removing null from a non-null collection is a no-op.
-                    link.owner.RebuildLinkMap();
+                // A link of a group is not saved, so there is nothing to remove.
+                if (link.owner is ProductionTable owner && !link.flags.HasFlagAny(ProductionLink.Flags.HasProductionAndConsumption)
+                    && !owner.HasDisabledRecipeReferencing(link.goods)) {
+
+                    _ = owner.RecordUndo(true).links.Remove((link as ProductionLink)!); // null-forgiving: removing null from a non-null collection is a no-op.
+                    owner.RebuildLinkMap();
                 }
 
                 link.flags |= ProductionLink.Flags.LinkNotMatched;
@@ -841,7 +844,7 @@ match:
     /// <param name="builtScenario">The scenario that the model was built for, if any.</param>
     /// <param name="error">The error to report for every page of the model, or <see langword="null"/>.</param>
     /// <returns><see langword="false"/> if there is no solution, so nothing was updated.</returns>
-    private static bool ApplySolution(SolverModel model, SolverModel.Solution solution, ChestScenario? builtScenario, out string? error) {
+    internal static bool ApplySolution(SolverModel model, SolverModel.Solution solution, ChestScenario? builtScenario, out string? error) {
         if (!solution.hasSolution) {
             if (solution.status == Solver.ResultStatus.INFEASIBLE) {
                 error = LSs.ProductionTableNoSolutionAndNoDeadlocks;
@@ -888,7 +891,7 @@ match:
     /// Updates this root table after <see cref="ApplySolution"/> updated its recipes and links, and returns the error to report for its page.
     /// </summary>
     /// <param name="modelError">The error that <see cref="ApplySolution"/> returned.</param>
-    private string? FinishSolve(string? modelError) {
+    internal string? FinishSolve(string? modelError) {
         bool builtCountExceeded = CheckBuiltCountExceeded();
 
         CalculateFlow(null);
@@ -948,7 +951,7 @@ match:
             }
 
             link.flags |= ProductionLink.Flags.LinkNotMatched | ProductionLink.Flags.LinkRecursiveNotMatched;
-            RecipeRow? ownerRecipe = link.owner.owner as RecipeRow;
+            RecipeRow? ownerRecipe = link.owner?.owner as RecipeRow;
 
             while (ownerRecipe != null) {
                 if (link.notMatchedFlow > 0f) {
@@ -1089,6 +1092,10 @@ match:
 
             if (searchFrom.owner is RecipeRow row) {
                 searchFrom = row.owner;
+            }
+            else if (searchFrom.owner is ProjectPage { group: PageGroup group }) {
+                // The goods that the page does not link itself are linked by its group.
+                return group.FindLink(goods, out link);
             }
             else {
                 return false;

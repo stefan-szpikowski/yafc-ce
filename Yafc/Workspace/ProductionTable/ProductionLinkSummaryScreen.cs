@@ -132,7 +132,7 @@ public class ProductionLinkSummaryScreen : PseudoScreen, INavigationTarget, ICom
     private bool IsLinkParent(RecipeRow row, List<ModelObject> parents) => row.Ingredients.Select(e => e.Link).Concat(row.Products.Select(e => e.Link)).Append(row.FuelInformation.Link)
         .WhereNotNull()
         .Where(e => e.goods == link.goods)
-        .Any(e => parents.Contains(e.owner));
+        .Any(e => e.owner != null && parents.Contains(e.owner));
 
     public override void Build(ImGui gui) {
         BuildHeader(gui, LSs.LinkSummary);

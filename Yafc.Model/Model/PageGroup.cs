@@ -1,14 +1,136 @@
 ﻿using System;
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.Linq;
+using System.Threading.Tasks;
 
 namespace Yafc.Model;
 
 /// <summary>
-/// A group of production pages that are solved together, as one model. A page is in at most one group (<see cref="ProjectPage.groupGuid"/>), and a
-/// group without pages is removed.
+/// A group of production pages that are solved together, as one model. Every flow that a page does not link itself goes to a
+/// <see cref="GroupLink"/> of the group. A page is in at most one group (<see cref="ProjectPage.groupGuid"/>), and a group without pages is
+/// removed.
 /// </summary>
+/// <remarks>
+/// The group keeps the solve state of its pages: an edit of any page makes the whole group stale, and one solve updates all its pages.
+/// </remarks>
 public class PageGroup : ModelObject<Project> {
-    public PageGroup(Project project, Guid guid = default) : base(project) => this.guid = guid == default ? Guid.NewGuid() : guid;
+    private readonly Dictionary<IObjectWithQuality<Goods>, GroupLink> linkMap = [];
+    private uint lastSolvedVersion;
+    private uint currentSolvingVersion;
+    private uint actualVersion;
+
+    public PageGroup(Project project, Guid guid = default) : base(project) {
+        this.guid = guid == default ? Guid.NewGuid() : guid;
+        actualVersion = project.projectVersion;
+    }
 
     public Guid guid { get; }
     public string name { get; set; } = "";
+
+    /// <summary>
+    /// Gets the links of the group, from its last solve.
+    /// </summary>
+    [SkipSerialization] public IReadOnlyCollection<GroupLink> links => linkMap.Values;
+
+    /// <summary>
+    /// Gets the pages of this group.
+    /// </summary>
+    [SkipSerialization] public IEnumerable<ProjectPage> pages => owner.GetGroupPages(this);
+
+    internal bool FindLink(IObjectWithQuality<Goods> goods, [MaybeNullWhen(false)] out IProductionLink link) {
+        bool found = linkMap.TryGetValue(goods, out var groupLink);
+        link = groupLink;
+
+        return found;
+    }
+
+    internal void ClearLinks() => linkMap.Clear();
+
+    internal GroupLink AddLink(IObjectWithQuality<Goods> goods) {
+        GroupLink link = new(this, goods);
+        linkMap.Add(goods, link);
+
+        return link;
+    }
+
+    protected internal override void ThisChanged(bool visualOnly) {
+        if (!visualOnly) {
+            SetToRecalculate();
+        }
+    }
+
+    internal bool IsSolutionStale() => actualVersion > lastSolvedVersion && currentSolvingVersion == 0;
+
+    internal void PageChanged(uint version) {
+        actualVersion = Math.Max(actualVersion, version);
+        _ = CheckSolve();
+    }
+
+    internal void SetToRecalculate() {
+        lastSolvedVersion = 0;
+
+        if (currentSolvingVersion > 0) {
+            currentSolvingVersion = 1;
+        }
+        else {
+            _ = CheckSolve();
+        }
+    }
+
+    /// <summary>
+    /// Solves the group if it is stale and one of its pages is active.
+    /// </summary>
+    internal Task CheckSolve() => IsSolutionStale() && pages.Any(p => p.active) ? RunSolveJob() : Task.CompletedTask;
+
+    /// <summary>
+    /// Solves the group if it is stale, and stores the error of each page in its <see cref="ProjectPage.modelError"/>.
+    /// </summary>
+    internal async Task ExternalSolve() {
+        if (!IsSolutionStale()) {
+            return;
+        }
+
+        currentSolvingVersion = actualVersion;
+
+        try {
+            await Solve();
+        }
+        finally {
+            await owner.modelThreadSwitcher.SwitchToForeground();
+            lastSolvedVersion = currentSolvingVersion;
+            currentSolvingVersion = 0;
+        }
+    }
+
+    /// <summary>
+    /// Solves the group if it is stale, reports the change to all its pages, and solves again if the group changed meanwhile.
+    /// </summary>
+    internal async Task RunSolveJob() {
+        await ExternalSolve();
+
+        foreach (var page in pages) {
+            page.ReportSolved();
+        }
+
+        await CheckSolve();
+    }
+
+    private async Task Solve() {
+        List<ProjectPage> solvedPages = [.. pages];
+        List<ProductionTable> tables = [.. solvedPages.Select(p => (ProductionTable)p.content)];
+        SolverModel model = ProductionTable.BuildGroupSolverModel(this, tables);
+
+        await owner.modelThreadSwitcher.SwitchToBackground();
+
+        SolverModel.Solution solution = model.Solve();
+
+        await owner.modelThreadSwitcher.SwitchToForeground();
+
+        bool solved = ProductionTable.ApplySolution(model, solution, null, out string? error);
+
+        for (int i = 0; i < solvedPages.Count; i++) {
+            solvedPages[i].modelError = solved ? tables[i].FinishSolve(error) : error;
+        }
+    }
 }
