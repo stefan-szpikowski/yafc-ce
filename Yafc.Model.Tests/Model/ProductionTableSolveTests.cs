@@ -218,6 +218,79 @@ public class ProductionTableSolveTests {
         Assert.Equal(expectedConsumerRate, consumer.recipesPerSecond, 6);
     }
 
+    // 1.5 runs per second of "recipe" use 7.5 dummy_1 and 15 dummy_2, and make 7.5 dummy_3 and 4.5 ash. 0.45 runs per second of "recipe2" use the
+    // 4.5 ash, and use and make 2.25 dummy_3. The 13 buildings use 155 kW each, with the drain.
+    [Fact]
+    public async Task Solve_SheetWithALink_ReportsTheUnlinkedFlowsAndTheRecipesOfTheLink() {
+        (ProductionTable table, ProjectPage page, RecipeRow producer, RecipeRow consumer, ProductionLink link) = CreateAshSheet(LinkAlgorithm.Match, 0f, 10f, 3f);
+
+        string error = await table.Solve(page);
+
+        Assert.Null(error);
+        Assert.Equal([("dummy_2", -15d), ("dummy_1", -7.5d), ("electricity", -2.015d), ("dummy_3", 7.5d)],
+            table.flow.Select(f => (f.goods.target.name, Math.Round(f.amount, 4))));
+        Assert.All(table.flow, f => Assert.Null(f.link));
+        Assert.Equal(4.5f, link.linkFlow, 4);
+        Assert.True(link.capturedRecipes.Select(r => r.RecipeRow).ToHashSet().SetEquals([producer, consumer]));
+        Assert.Same(link, producer.Products.Single(p => p.Goods.target.name == "ash").Link);
+        Assert.Same(link, consumer.Ingredients.Single(i => i.Goods.target.name == "ash").Link);
+        Assert.Null(consumer.Ingredients.Single(i => i.Goods.target.name == "dummy_3").Link);
+        Assert.False(table.containsDesiredProducts);
+    }
+
+    [Fact]
+    public async Task Solve_SheetWithADesiredProduct_ContainsDesiredProducts() {
+        (ProductionTable table, ProjectPage page, _, _, _) = CreateAshSheet(LinkAlgorithm.AllowOverProduction, 1f, 10f, 1f);
+
+        _ = await table.Solve(page);
+
+        Assert.True(table.containsDesiredProducts);
+    }
+
+    // Nothing makes the fuel, so its link only has consumption and does not constrain the solution.
+    [Fact]
+    public async Task Solve_LinkedFuel_IsTheFuelLinkOfTheRecipe() {
+        Project project = LuaDependentTestHelper.GetProjectForLua(SheetLua);
+        (ProductionTable table, ProjectPage page) = CreatePage(project);
+        RecipeRow row = AddRecipe(table, "recipe", 1f, "assembling-machine-f1");
+        row.fuel = Database.items.all.Single(g => g.name == "fuel").With(Quality.Normal);
+        ProductionLink fuelLink = CreateLink(table, "fuel", 0f, LinkAlgorithm.Match);
+
+        string error = await table.Solve(page);
+
+        Assert.Null(error);
+        Assert.Same(fuelLink, row.FuelInformation.Link);
+        Assert.Equal(ProductionLink.Flags.HasConsumption | ProductionLink.Flags.LinkNotMatched, fuelLink.flags);
+        Assert.True(fuelLink.capturedRecipes.Select(r => r.RecipeRow).ToHashSet().SetEquals([row]));
+        // A link that is not matched keeps its goods in the flows, with the link. One assembling-machine-f1 burns 75 kW of 15 MJ fuel.
+        ProductionTableFlow fuelFlow = Assert.Single(table.flow, f => f.goods == fuelLink.goods);
+        Assert.Same(fuelLink, fuelFlow.link);
+        Assert.Equal(-0.005f, fuelFlow.amount, 6);
+    }
+
+    // The ash link of the nested table captures the 4.5 ash per second that its "recipe" makes, but nothing in the nested table uses it, so the
+    // link is not matched, and its ash flows out of the nested table. The parent's ash link is marked, because it does not capture that ash.
+    [Fact]
+    public async Task Solve_NestedLinkThatIsNotMatched_MarksTheParentLinkAndFlowsOut() {
+        Project project = LuaDependentTestHelper.GetProjectForLua(SheetLua);
+        (ProductionTable table, ProjectPage page) = CreatePage(project);
+        (_, ProductionTable nested) = AddNestedTable(table);
+        _ = AddRecipe(nested, "recipe", 10f);
+        _ = AddRecipe(table, "recipe2", 3f);
+        ProductionLink nestedAsh = CreateLink(nested, "ash", 0f, LinkAlgorithm.Match);
+        ProductionLink parentAsh = CreateLink(table, "ash", 0f, LinkAlgorithm.Match);
+
+        _ = await table.Solve(page);
+
+        Assert.Equal(ProductionLink.Flags.HasProduction | ProductionLink.Flags.LinkNotMatched, nestedAsh.flags);
+        Assert.True(parentAsh.flags.HasFlag(ProductionLink.Flags.ChildNotMatched));
+        Assert.True(parentAsh.flags.HasFlag(ProductionLink.Flags.LinkNotMatched));
+        Assert.Equal(4.5d, Math.Round(Assert.Single(nested.flow, f => f.goods == nestedAsh.goods).amount, 4));
+        // The unlinked dummy_3 of the nested table flows to the parent.
+        Assert.Equal(7.5d, Math.Round(Assert.Single(nested.flow, f => f.goods.target.name == "dummy_3").amount, 4));
+        Assert.Equal(7.5d, Math.Round(Assert.Single(table.flow, f => f.goods.target.name == "dummy_3").amount, 4));
+    }
+
     // "recipe" makes 5 dummy_3 and 3 ash. To make the requested 10 dummy_3 per second it must run at 2 runs per second, which makes 6 ash per second.
     // The ash link must match, but "recipe2" can use only a little of it, so the solver reports the ash that must be overproduced.
     [Fact]
