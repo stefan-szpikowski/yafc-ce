@@ -335,7 +335,7 @@ public sealed class RangeAnalysis {
         stallingGoals = final.stallingGoals;
         table.ApplyScenarioEvaluation(final.shown);
         table.ApplyBaseEvaluation();
-        page.ContentChanged(true);
+        table.chestMode.ReportChange();
 
         async Task Publish(RangeAnalysisResult progress) {
             await switcher.SwitchToForeground();
@@ -348,7 +348,7 @@ public sealed class RangeAnalysis {
                     table.ApplyBaseEvaluation();
                 }
 
-                page.ContentChanged(true);
+                table.chestMode.ReportChange();
             }
         }
 

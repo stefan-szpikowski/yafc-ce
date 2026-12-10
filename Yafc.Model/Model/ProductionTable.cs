@@ -59,33 +59,44 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
     /// </summary>
     [SkipSerialization]
     public bool rangeAnalysisEnabled {
-        get;
+        get => chestMode.enabled;
         set {
-            if (field != value) {
-                field = value;
-                (owner as ProjectPage)?.SetToRecalculate();
+            if (chestMode.enabled != value) {
+                chestMode.enabled = value;
+                chestMode.Recalculate();
             }
         }
     }
 
     /// <summary>
-    /// Gets the range analysis of this sheet, or <see langword="null"/> if it has not run since the sheet was loaded. Only the root table has one.
+    /// Gets the range analysis of this sheet, or <see langword="null"/> if it has not run since the sheet was loaded.
     /// </summary>
-    [SkipSerialization] public RangeAnalysis? rangeAnalysis { get; private set; }
+    [SkipSerialization] public RangeAnalysis? rangeAnalysis => chestMode.rangeAnalysis;
 
     /// <summary>
-    /// Gets the chest scenario that the sheet shows instead of the nominal state (all chests requesting), or <see langword="null"/>. Only the root
-    /// table uses it. It is not saved and not recorded in the undo history.
+    /// Gets the chest scenario that the sheet shows instead of the nominal state (all chests requesting), or <see langword="null"/>. It is not
+    /// saved and not recorded in the undo history.
     /// </summary>
-    [SkipSerialization] public ChestScenario? scenario { get; private set; }
+    [SkipSerialization] public ChestScenario? scenario => chestMode.scenario;
 
     /// <summary>
     /// The scenarios that the player viewed, the most recent first. The analysis checks them first, so the player keeps working on scenarios
-    /// they know. Only the root table uses it; it is not saved.
+    /// they know. It is not saved.
     /// </summary>
     [SkipSerialization] public IReadOnlyList<ChestScenario> scenarioHistory => history;
 
-    private readonly List<ChestScenario> history = [];
+    private List<ChestScenario> history => chestMode.history;
+
+    /// <summary>
+    /// The state of the output chest mode of this root table, created when it is first used.
+    /// </summary>
+    private ChestModeState? ownChestMode;
+
+    /// <summary>
+    /// The state of the output chest mode that this table uses: the state of its root table.
+    /// </summary>
+    internal ChestModeState chestMode => owner is RecipeRow row ? row.owner.chestMode
+        : ownChestMode ??= new ChestModeState(() => [this], () => (owner as ProjectPage)?.SetToRecalculate(), () => (owner as ProjectPage)?.ContentChanged(true));
 
     /// <summary>
     /// The base scenario whose imbalances the last solve marked, if it showed the base scenario.
@@ -104,12 +115,17 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
     /// <summary>
     /// Returns <see langword="true"/> if <paramref name="link"/> goes to an output chest: a desired product of this table in the range analysis mode.
     /// </summary>
-    public bool IsChest(ProductionLink link) => rangeAnalysisEnabled && link.owner == this && link.amount > 0;
+    public bool IsChest(ProductionLink link) => rangeAnalysisEnabled && link.amount > 0 && chestMode.tables.Contains(link.owner);
 
     /// <summary>
-    /// Gets the desired products of this table whose chests can be full: their minimum is below their amount.
+    /// Gets the desired products that are output chests (<see cref="IsChest"/>).
     /// </summary>
-    public IEnumerable<ProductionLink> VariableChests() => links.Where(l => IsChest(l) && l.rangeMin < l.amount);
+    private IEnumerable<ProductionLink> ChestLinks() => chestMode.tables.SelectMany(t => t.links).Where(IsChest);
+
+    /// <summary>
+    /// Gets the chests that can be full: their minimum is below their amount.
+    /// </summary>
+    public IEnumerable<ProductionLink> VariableChests() => ChestLinks().Where(l => l.rangeMin < l.amount);
 
     /// <summary>
     /// Shows the nominal state (all chests requesting) instead of the <see cref="scenario"/>.
@@ -155,7 +171,7 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
         HashSet<ProductionLink> variable = [.. VariableChests()];
         List<ProductionLink> full = [.. fullChests.Where(variable.Contains)];
 
-        return full.Count == 0 ? null : new ChestScenario(full, links.Where(IsChest).Select(l => (l, l.rangeMin, l.amount)), []);
+        return full.Count == 0 ? null : new ChestScenario(full, ChestLinks().Select(l => (l, l.rangeMin, l.amount)), []);
     }
 
     /// <summary>
@@ -180,8 +196,8 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
 
     private void SetScenario(ChestScenario? newScenario) {
         if (newScenario != scenario) {
-            scenario = newScenario;
-            (owner as ProjectPage)?.SetToRecalculate();
+            chestMode.scenario = newScenario;
+            chestMode.Recalculate();
         }
     }
 
@@ -667,7 +683,7 @@ match:
         UpdateScenarios();
         SolverModel model = CreateSolverModel(allRecipes, allLinks, rangeAnalysisEnabled, ShownAmount);
 
-        foreach (var link in links.Where(IsChest)) {
+        foreach (var link in ChestLinks()) {
             model.chests.Add(new SolverModel.Chest(((IProductionLink)link).solverIndex, link.rangeMin, link.amount, link));
         }
 
@@ -679,7 +695,7 @@ match:
     /// </summary>
     private void UpdateScenarios() {
         if (!rangeAnalysisEnabled) {
-            scenario = null;
+            chestMode.scenario = null;
             history.Clear();
 
             return;
@@ -688,7 +704,7 @@ match:
         // An edit never switches the view: after an edit of the chests, the shown and the viewed scenarios keep their full chests,
         // with the new amounts.
         if (scenario != null) {
-            scenario = WithCurrentChests(scenario);
+            chestMode.scenario = WithCurrentChests(scenario);
         }
 
         List<ChestScenario> viewed = [];
@@ -802,8 +818,8 @@ match:
         SolverModel model = BuildSolverModel();
 
         if (rangeAnalysisEnabled) {
-            rangeAnalysis ??= new RangeAnalysis();
-            rangeAnalysis.Update(RangeModel.Create(model), this, page);
+            chestMode.rangeAnalysis ??= new RangeAnalysis();
+            chestMode.rangeAnalysis.Update(RangeModel.Create(model), this, page);
         }
         else {
             rangeAnalysis?.Stop();

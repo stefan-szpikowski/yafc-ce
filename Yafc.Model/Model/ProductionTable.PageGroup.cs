@@ -106,7 +106,7 @@ public partial class ProductionTable {
     /// </summary>
     private void LeaveRangeAnalysis() {
         rangeAnalysis?.Stop();
-        scenario = null;
+        chestMode.scenario = null;
         history.Clear();
     }
 }
