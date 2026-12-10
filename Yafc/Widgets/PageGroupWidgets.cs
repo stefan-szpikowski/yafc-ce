@@ -76,6 +76,12 @@ public static class PageGroupWidgets {
     }
 
     /// <summary>
+    /// Draws the line "Group <paramref name="group"/>" with the name of the group in the accent color, above texts about the group.
+    /// </summary>
+    public static void BuildGroupName(this ImGui gui, PageGroup group)
+        => gui.BuildTextWithNames(LSs.GroupLinkGroup.L(NamePlaceholder(0)), null, false, group.name);
+
+    /// <summary>
     /// Returns the name of <paramref name="algorithm"/>, as the choice of <see cref="BuildGroupAlgorithm"/> shows it.
     /// </summary>
     public static string AlgorithmName(LinkAlgorithm algorithm) => AlgorithmOptions[(int)algorithm].option;

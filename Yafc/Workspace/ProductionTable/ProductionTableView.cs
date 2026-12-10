@@ -1227,7 +1227,8 @@ goodsHaveNoProduction:;
 
             if (link != null && link.owner == context) {
                 if (link.owner.owner is ProjectPage { group: PageGroup linkGroup } && linkGroup.links.Any(l => l.goods == link.goods)) {
-                    gui.BuildText(LSs.GroupLinkKeepsOut.L(link.goods.target.locName, linkGroup.name), TextBlockDisplayStyle.WrappedText);
+                    gui.BuildGroupName(linkGroup);
+                    gui.BuildText(LSs.GroupLinkKeepsOut.L(link.goods.target.locName), TextBlockDisplayStyle.WrappedText);
                 }
 
                 if (link.amount != 0) {
@@ -1606,10 +1607,14 @@ goodsHaveNoProduction:;
         DisplayAmount displayAmount = new(amount, goods?.target.flowUnitOfMeasure ?? UnitOfMeasure.None);
 
         if (link is GroupLink groupLink) {
-            string groupText = groupLink.isConstraint ? LSs.GroupLinkLinked.L(groupLink.group.name)
-                : groupLink.flags.HasFlags(ProductionLink.Flags.HasProduction) ? LSs.GroupLinkExported.L(groupLink.group.name)
-                : LSs.GroupLinkImported.L(groupLink.group.name);
-            tooltipOptions.DrawBelowHeader += gui => gui.BuildText(groupText, TextBlockDisplayStyle.WrappedText);
+            bool used = dropdownType is ProductDropdownType.Ingredient or ProductDropdownType.Fuel or ProductDropdownType.DesiredIngredient;
+            string groupText = !groupLink.isConstraint ? (groupLink.flags.HasFlags(ProductionLink.Flags.HasProduction) ? LSs.GroupLinkExported : LSs.GroupLinkImported)
+                : used ? LSs.GroupLinkMadeBy : LSs.GroupLinkUsedBy;
+            tooltipOptions.DrawBelowHeader += gui => {
+                gui.BuildGroupName(groupLink.group);
+                gui.BuildText(groupText, TextBlockDisplayStyle.WrappedText);
+                gui.AllocateSpacing();
+            };
         }
 
         if (link?.LinkWarnings is IEnumerable<string> warnings) {
@@ -1668,7 +1673,8 @@ goodsHaveNoProduction:;
     /// keeps them on the page instead.
     /// </summary>
     private void BuildGroupLinkSettings(ImGui gui, PageGroup group, IObjectWithQuality<Goods> goods, ProductionTable context) {
-        gui.BuildText(LSs.GroupLinkDropdownLinked.L(goods.target.locName, group.name), TextBlockDisplayStyle.WrappedText);
+        gui.BuildGroupName(group);
+        gui.BuildText(LSs.GroupLinkDropdownLinked.L(goods.target.locName), TextBlockDisplayStyle.WrappedText);
         // The menu may stay open while the group solves again, so it shows the settings, not the link of the last solve.
         GroupGoods? settings = group.GetGoods(goods);
         LinkAlgorithm algorithm = settings?.algorithm ?? LinkAlgorithm.Match;
