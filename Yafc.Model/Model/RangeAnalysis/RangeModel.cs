@@ -36,12 +36,11 @@ internal enum RangeCopy {
 }
 
 /// <summary>
-/// A desired product of the root table whose amount depends on its output chest: <see cref="min"/> when the chest is full, <see cref="max"/>
-/// when it is requesting.
+/// A goal whose amount depends on its output chest: <see cref="min"/> when the chest is full, <see cref="max"/> when it is requesting.
 /// </summary>
-/// <param name="row">The row of the desired product's link.</param>
-/// <param name="link">The desired product, or <see langword="null"/> in models that are not built from a sheet (tests).</param>
-internal sealed record RangeChest(int row, double min, double max, ProductionLink? link) {
+/// <param name="row">The row of the goal's link.</param>
+/// <param name="link">The desired product or the group goal, or <see langword="null"/> in models that are not built from a sheet (tests).</param>
+internal sealed record RangeChest(int row, double min, double max, IOutputChest? link) {
     public double delta => max - min;
 
     public double Amount(bool requesting) => requesting ? max : min;

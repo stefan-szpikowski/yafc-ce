@@ -906,7 +906,7 @@ public interface IProductionLink {
 /// <summary>
 /// A Link is goods whose production and consumption is attempted to be balanced by YAFC across the sheet.
 /// </summary>
-public class ProductionLink(ProductionTable group, IObjectWithQuality<Goods> goods) : ModelObject<ProductionTable>(group), IProductionLink {
+public class ProductionLink(ProductionTable group, IObjectWithQuality<Goods> goods) : ModelObject<ProductionTable>(group), IProductionLink, IOutputChest {
     [Flags]
     public enum Flags {
         // This enum uses powers of two to represent its state.
@@ -965,6 +965,8 @@ public class ProductionLink(ProductionTable group, IObjectWithQuality<Goods> goo
     float IProductionLink.linkFlow { set => linkFlow = value; }
     int IProductionLink.solverIndex { get; set; }
     ProductionLink? IProductionLink.DisplayLink => this;
+    IProductionLink? IOutputChest.chestLink => this;
+    bool IOutputChest.exists => owner.links.Contains(this);
 
     public IEnumerable<string> LinkWarnings {
         get {

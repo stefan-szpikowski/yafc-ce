@@ -53,9 +53,10 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
 
     /// <summary>
     /// Gets or sets whether the range analysis mode is on for this sheet. Only the value of the root table is used. In this mode each desired
-    /// product of the root table is an output chest that may be full (its amount is <see cref="ProductionLink.rangeMin"/>) or requesting (its
-    /// <see cref="ProductionLink.amount"/>), fixed building counts are ignored, and <see cref="rangeAnalysis"/> looks for combinations of full
-    /// chests that the sheet cannot balance. It is not saved and not recorded in the undo history.
+    /// product of the root table (and each positive goal of its page group) is an output chest that may be full (its amount is
+    /// <see cref="IOutputChest.rangeMin"/>) or requesting (its <see cref="IOutputChest.amount"/>), fixed building counts are ignored, and
+    /// <see cref="rangeAnalysis"/> looks for combinations of full chests that the sheet cannot balance. It is not saved and not recorded in the
+    /// undo history.
     /// </summary>
     [SkipSerialization]
     public bool rangeAnalysisEnabled {
@@ -93,10 +94,11 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
     private ChestModeState? ownChestMode;
 
     /// <summary>
-    /// The state of the output chest mode that this table uses: the state of its root table.
+    /// The state of the output chest mode that this table uses: the state of its root table, or of the group of its page.
     /// </summary>
     internal ChestModeState chestMode => owner is RecipeRow row ? row.owner.chestMode
-        : ownChestMode ??= new ChestModeState(() => [this], () => (owner as ProjectPage)?.SetToRecalculate(), () => (owner as ProjectPage)?.ContentChanged(true));
+        : (owner as ProjectPage)?.group?.chestMode
+        ?? (ownChestMode ??= new ChestModeState(() => [this], () => (owner as ProjectPage)?.SetToRecalculate(), () => (owner as ProjectPage)?.ContentChanged(true)));
 
     /// <summary>
     /// The base scenario whose imbalances the last solve marked, if it showed the base scenario.
@@ -109,23 +111,46 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
     /// <summary>
     /// Returns the amount of a link in the state that the sheet shows: in a <see cref="scenario"/>, a full chest has its minimum.
     /// </summary>
-    public float ShownAmount(IProductionLink link)
-        => link is ProductionLink productionLink && rootTable.scenario?.IsFull(productionLink) == true ? productionLink.rangeMin : link.amount;
+    public float ShownAmount(IProductionLink link) {
+        IOutputChest? chest = link switch {
+            ProductionLink productionLink => productionLink,
+            GroupLink groupLink => groupLink.group.GetGoods(groupLink.goods),
+            _ => null,
+        };
+
+        return chest != null && rootTable.scenario?.IsFull(chest) == true ? chest.rangeMin : link.amount;
+    }
 
     /// <summary>
-    /// Returns <see langword="true"/> if <paramref name="link"/> goes to an output chest: a desired product of this table in the range analysis mode.
+    /// Returns <see langword="true"/> if <paramref name="chest"/> is an output chest in the range analysis mode: a desired product of this table
+    /// (or of another page of its group), or a goal of its group.
     /// </summary>
-    public bool IsChest(ProductionLink link) => rangeAnalysisEnabled && link.amount > 0 && chestMode.tables.Contains(link.owner);
+    public bool IsChest(IOutputChest chest) => rangeAnalysisEnabled && chest.amount > 0 && chest switch {
+        ProductionLink link => chestMode.tables.Contains(link.owner),
+        GroupGoods goal => goal.owner == (rootTable.owner as ProjectPage)?.group,
+        _ => false,
+    };
 
     /// <summary>
-    /// Gets the desired products that are output chests (<see cref="IsChest"/>).
+    /// Returns <see langword="true"/> if <paramref name="chest"/> gets nothing in the shown scenario, or, without one, in the base scenario of the
+    /// last finished analysis.
     /// </summary>
-    private IEnumerable<ProductionLink> ChestLinks() => chestMode.tables.SelectMany(t => t.links).Where(IsChest);
+    public bool IsStalled(IOutputChest chest) => (scenario ?? rangeAnalysis?.finishedResult?.baseScenario) is { stall: true } stalled
+        && stalled.slowestGoals.Any(goal => SameLink(goal, chest.chestLink));
+
+    /// <summary>
+    /// Gets the output chests (<see cref="IsChest"/>): the desired products of the tables, then the goals of the group.
+    /// </summary>
+    private IEnumerable<IOutputChest> Chests() {
+        IEnumerable<IOutputChest> goals = (rootTable.owner as ProjectPage)?.group?.goods ?? [];
+
+        return chestMode.tables.SelectMany(t => t.links).Concat(goals).Where(IsChest);
+    }
 
     /// <summary>
     /// Gets the chests that can be full: their minimum is below their amount.
     /// </summary>
-    public IEnumerable<ProductionLink> VariableChests() => ChestLinks().Where(l => l.rangeMin < l.amount);
+    public IEnumerable<IOutputChest> VariableChests() => Chests().Where(c => c.rangeMin < c.amount);
 
     /// <summary>
     /// Shows the nominal state (all chests requesting) instead of the <see cref="scenario"/>.
@@ -136,8 +161,8 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
     /// Shows the scenario in which the chest of <paramref name="chest"/> is full if it requests in the shown state, or requests if it is full.
     /// The other chests stay as they are.
     /// </summary>
-    public void ShowChestToggled(ProductionLink chest) {
-        HashSet<ProductionLink> full = [.. scenario?.fullChests ?? []];
+    public void ShowChestToggled(IOutputChest chest) {
+        HashSet<IOutputChest> full = [.. scenario?.fullChests ?? []];
 
         if (!full.Remove(chest)) {
             _ = full.Add(chest);
@@ -149,12 +174,12 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
     /// <summary>
     /// Shows the scenario in which only the chest of <paramref name="chest"/> requests: all other chests are full.
     /// </summary>
-    public void ShowChestAlone(ProductionLink chest) => ShowFullChests(VariableChests().Where(l => l != chest));
+    public void ShowChestAlone(IOutputChest chest) => ShowFullChests(VariableChests().Where(c => c != chest));
 
     /// <summary>
     /// Shows the scenario in which the chests of <paramref name="fullChests"/> are full, or the nominal state if there are none.
     /// </summary>
-    private void ShowFullChests(IEnumerable<ProductionLink> fullChests) {
+    private void ShowFullChests(IEnumerable<IOutputChest> fullChests) {
         if (ScenarioWithFullChests(fullChests) is ChestScenario newScenario) {
             ShowScenario(newScenario);
         }
@@ -167,11 +192,11 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
     /// Returns a new scenario with the current chest amounts, in which those of <paramref name="fullChests"/> that can be full are full, or
     /// <see langword="null"/> if none of them can.
     /// </summary>
-    private ChestScenario? ScenarioWithFullChests(IEnumerable<ProductionLink> fullChests) {
-        HashSet<ProductionLink> variable = [.. VariableChests()];
-        List<ProductionLink> full = [.. fullChests.Where(variable.Contains)];
+    private ChestScenario? ScenarioWithFullChests(IEnumerable<IOutputChest> fullChests) {
+        HashSet<IOutputChest> variable = [.. VariableChests()];
+        List<IOutputChest> full = [.. fullChests.Where(variable.Contains)];
 
-        return full.Count == 0 ? null : new ChestScenario(full, ChestLinks().Select(l => (l, l.rangeMin, l.amount)), []);
+        return full.Count == 0 ? null : new ChestScenario(full, Chests().Select(c => (c, c.rangeMin, c.amount)), []);
     }
 
     /// <summary>
@@ -682,12 +707,55 @@ match:
         Setup(allRecipes, allLinks, []);
         UpdateScenarios();
         SolverModel model = CreateSolverModel(allRecipes, allLinks, rangeAnalysisEnabled, ShownAmount);
-
-        foreach (var link in ChestLinks()) {
-            model.chests.Add(new SolverModel.Chest(((IProductionLink)link).solverIndex, link.rangeMin, link.amount, link));
-        }
+        AddChests(model);
 
         return model;
+    }
+
+    /// <summary>
+    /// Adds the chests of the output chest mode to <paramref name="model"/>.
+    /// </summary>
+    private void AddChests(SolverModel model) {
+        foreach (var chest in Chests()) {
+            if (chest.chestLink is IProductionLink link) {
+                model.chests.Add(new SolverModel.Chest(link.solverIndex, chest.rangeMin, chest.amount, chest));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Starts the range analysis of <paramref name="model"/> if the output chest mode is on, or stops it.
+    /// </summary>
+    internal void UpdateRangeAnalysis(SolverModel model, ProjectPage page) {
+        if (rangeAnalysisEnabled) {
+            chestMode.rangeAnalysis ??= new RangeAnalysis();
+            chestMode.rangeAnalysis.Update(RangeModel.Create(model), this, page);
+        }
+        else {
+            rangeAnalysis?.Stop();
+        }
+    }
+
+    /// <summary>
+    /// Allows the imbalances of the scenario that the banner describes, so that the sheet shows them instead of accepting a small one within its
+    /// tolerance, or describing it by other links in the diagnostics of an infeasible solve. Called after <see cref="UpdateRangeAnalysis"/>, which
+    /// forgets the imbalances of the base scenario after an edit.
+    /// </summary>
+    /// <returns>The scenario whose imbalances the solve marks, if any. The shown scenario may change on the model thread while the solve runs in
+    /// the background.</returns>
+    internal ChestScenario? AllowShownImbalances(SolverModel model) {
+        ChestScenario? builtScenario = scenario ?? AnalysedBaseScenario();
+        solvedBase = scenario == null ? builtScenario : null;
+
+        if (builtScenario != null) {
+            foreach (var imbalance in builtScenario.solveImbalances) {
+                if (FindSameLink(model.links, imbalance.link) is IProductionLink link) {
+                    model.rowAllowedImbalance[link.solverIndex] = imbalance.amount;
+                }
+            }
+        }
+
+        return builtScenario;
     }
 
     /// <summary>
@@ -816,29 +884,8 @@ match:
 
     public override async Task<string?> Solve(ProjectPage page) {
         SolverModel model = BuildSolverModel();
-
-        if (rangeAnalysisEnabled) {
-            chestMode.rangeAnalysis ??= new RangeAnalysis();
-            chestMode.rangeAnalysis.Update(RangeModel.Create(model), this, page);
-        }
-        else {
-            rangeAnalysis?.Stop();
-        }
-
-        // The scenario may change on the model thread while this solve runs in the background. The base scenario has the imbalances that the
-        // analysis describes; after an edit, Update has forgotten the old ones.
-        ChestScenario? builtScenario = scenario ?? AnalysedBaseScenario();
-        solvedBase = scenario == null ? builtScenario : null;
-
-        if (builtScenario != null) {
-            // Allow the imbalances of the banner, so that the sheet shows them instead of accepting a small one within its tolerance, or
-            // describing it by other links in the diagnostics of an infeasible solve.
-            foreach (var imbalance in builtScenario.solveImbalances) {
-                if (FindSameLink(model.links, imbalance.link) is IProductionLink link) {
-                    model.rowAllowedImbalance[link.solverIndex] = imbalance.amount;
-                }
-            }
-        }
+        UpdateRangeAnalysis(model, page);
+        ChestScenario? builtScenario = AllowShownImbalances(model);
 
         await page.owner.modelThreadSwitcher.SwitchToBackground();
 

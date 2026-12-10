@@ -166,15 +166,23 @@ public class SummaryView : ProjectPageView<Summary> {
 
             gui.allocator = RectAllocator.Stretch;
             gui.spacing = 0f;
-            DisplayAmount amount = new(goal, unit);
-            // Without the mouse wheel, scrolling the summary does not change the goals.
-            GoodsWithAmountEvent evt = gui.BuildFactorioObjectWithEditableAmount(link.goods, amount, ButtonDisplayStyle.ProductionTableScaled(iconColor),
-                allowScroll: false, tooltipOptions: tooltipOptions);
+            GoodsWithAmountEvent evt;
 
-            if (evt == GoodsWithAmountEvent.TextEditing) {
-                group.SetGoods(link.goods, algorithm, amount.Value);
+            if (settings != null && PageGroupWidgets.ChestModeTable(group) is ProductionTable table && table.IsChest(settings)) {
+                evt = gui.BuildChest(table, settings, iconColor, tooltipOptions);
             }
-            else if (evt == GoodsWithAmountEvent.LeftButtonClick) {
+            else {
+                DisplayAmount amount = new(goal, unit);
+                // Without the mouse wheel, scrolling the summary does not change the goals.
+                evt = gui.BuildFactorioObjectWithEditableAmount(link.goods, amount, ButtonDisplayStyle.ProductionTableScaled(iconColor),
+                    allowScroll: false, tooltipOptions: tooltipOptions);
+
+                if (evt == GoodsWithAmountEvent.TextEditing) {
+                    group.SetGoods(link.goods, algorithm, amount.Value);
+                }
+            }
+
+            if (evt == GoodsWithAmountEvent.LeftButtonClick) {
                 gui.ShowDropDown(dropDown => dropDown.BuildGroupGoodsSettings(group, link.goods));
             }
             else if (evt == GoodsWithAmountEvent.RightButtonClick && goal != 0) {
@@ -222,7 +230,6 @@ public class SummaryView : ProjectPageView<Summary> {
             gui.allocator = RectAllocator.Stretch;
             gui.spacing = 0f;
             UnitOfMeasure unit = element.goods.target.flowUnitOfMeasure;
-            DisplayAmount amount = new(element.amount, unit);
             ObjectTooltipOptions tooltipOptions = default;
 
             if (iconColor == SchemeColor.Error) {
@@ -234,13 +241,26 @@ public class SummaryView : ProjectPageView<Summary> {
                 };
             }
 
-            GoodsWithAmountEvent evt = gui.BuildFactorioObjectWithEditableAmount(element.goods, amount, ButtonDisplayStyle.ProductionTableScaled(iconColor),
-                tooltipOptions: tooltipOptions);
+            GoodsWithAmountEvent evt;
 
-            if (evt == GoodsWithAmountEvent.TextEditing && amount.Value != 0) {
-                _ = SetProviderAmount(element, page, amount.Value);
+            if (page.content is ProductionTable table && table.IsChest(element)) {
+                evt = gui.BuildChest(table, element, iconColor, tooltipOptions);
+
+                if (evt == GoodsWithAmountEvent.TextEditing) {
+                    _ = page.RunSolveJob();
+                }
             }
-            else if (evt == GoodsWithAmountEvent.LeftButtonClick) {
+            else {
+                DisplayAmount amount = new(element.amount, unit);
+                evt = gui.BuildFactorioObjectWithEditableAmount(element.goods, amount, ButtonDisplayStyle.ProductionTableScaled(iconColor),
+                    tooltipOptions: tooltipOptions);
+
+                if (evt == GoodsWithAmountEvent.TextEditing && amount.Value != 0) {
+                    _ = SetProviderAmount(element, page, amount.Value);
+                }
+            }
+
+            if (evt == GoodsWithAmountEvent.LeftButtonClick) {
                 _ = SetProviderAmount(element, page, YafcRounding(goodInfo.sum));
             }
         }
@@ -611,7 +631,8 @@ public class SummaryView : ProjectPageView<Summary> {
             foreach (IProductionLink link in content.allLinks) {
                 if (link.amount != 0f) {
                     GoodDetails value = newGoods.GetValueOrDefault(link.goods.QualityName());
-                    value.totalProvided += YafcRounding(link.amount); ;
+                    // In a chest scenario, a full chest gets its minimum, as on the sheet.
+                    value.totalProvided += YafcRounding(content.ShownAmount(link)); ;
                     newGoods[link.goods.QualityName()] = value;
                 }
             }

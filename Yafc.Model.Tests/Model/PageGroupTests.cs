@@ -92,14 +92,18 @@ public class PageGroupTests {
     }
 
     [Fact]
-    public void SetPageGroup_SwitchesTheOutputChestModeOff() {
-        (Project project, ProjectPage first, _) = CreateProject();
-        ProductionTable table = (ProductionTable)first.content;
-        table.rangeAnalysisEnabled = true;
+    public void RangeAnalysisEnabled_OfAPageInAGroup_IsTheModeOfTheWholeGroup() {
+        (Project project, ProjectPage first, ProjectPage second) = CreateProject();
+        ProjectPage outside = new(project, typeof(ProductionTable));
+        project.pages.Add(outside);
+        PageGroup group = new(project);
+        project.SetPageGroup(first, group);
+        project.SetPageGroup(second, group);
 
-        project.SetPageGroup(first, new PageGroup(project));
+        ((ProductionTable)first.content).rangeAnalysisEnabled = true;
 
-        Assert.False(table.rangeAnalysisEnabled);
+        Assert.True(((ProductionTable)second.content).rangeAnalysisEnabled);
+        Assert.False(((ProductionTable)outside.content).rangeAnalysisEnabled);
     }
 
     [Fact]

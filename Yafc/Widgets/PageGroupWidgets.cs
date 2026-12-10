@@ -108,7 +108,9 @@ public static class PageGroupWidgets {
 
         UnitOfMeasure unit = link.goods.target.flowUnitOfMeasure;
         gui.BuildText(LSs.GroupLinkFlows.L(DataUtils.FormatAmount(link.made, unit), DataUtils.FormatAmount(link.used, unit)), TextBlockDisplayStyle.WrappedText);
-        float rest = link.made - link.used - link.amount;
+        // In a chest scenario, a full chest of the goal gets its minimum.
+        float goal = ChestModeTable(link.group)?.ShownAmount(link) ?? link.amount;
+        float rest = link.made - link.used - goal;
         float threshold = 1e-4f * MathF.Max(1f, MathF.Max(link.made, link.used));
 
         if (rest > threshold) {
@@ -144,7 +146,17 @@ public static class PageGroupWidgets {
                 group.SetGoods(goods, algorithm, amount.Value);
             }
         }
+
+        if (settings != null && ChestModeTable(group) is ProductionTable table && table.IsChest(settings) && gui.BuildChestSettings(table, settings)) {
+            gui.Rebuild();
+        }
     }
+
+    /// <summary>
+    /// Returns the root table of a page of <paramref name="group"/>, for the output chest mode of the group: its pages share the mode, so any of
+    /// them shows the chests of the group's goals.
+    /// </summary>
+    public static ProductionTable? ChestModeTable(PageGroup group) => group.pages.Select(p => p.content).OfType<ProductionTable>().FirstOrDefault();
 
     /// <summary>
     /// Returns the name of <paramref name="algorithm"/>, as the choice of <see cref="BuildGroupAlgorithm"/> shows it.

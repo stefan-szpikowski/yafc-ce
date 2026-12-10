@@ -137,6 +137,7 @@ public class SerializationTreeChangeDetection {
             [nameof(GroupGoods.goods)] = typeof(IObjectWithQuality<Goods>),
             [nameof(GroupGoods.algorithm)] = typeof(LinkAlgorithm),
             [nameof(GroupGoods.amount)] = typeof(float),
+            [nameof(GroupGoods.amountMin)] = typeof(float?),
         },
         [typeof(Summary)] = new() {
             [nameof(Summary.showOnlyIssues)] = typeof(bool),

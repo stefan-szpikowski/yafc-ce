@@ -83,16 +83,16 @@ public sealed class RangeAnalysisResult {
 /// desired products have their minimum amount. It is never saved or recorded in the undo history.
 /// </summary>
 public sealed class ChestScenario {
-    private readonly HashSet<ProductionLink> full;
-    private readonly (ProductionLink link, float min, float max)[] chests;
+    private readonly HashSet<IOutputChest> full;
+    private readonly (IOutputChest link, float min, float max)[] chests;
 
-    /// <param name="fullChests">The desired products whose chests are full.</param>
-    /// <param name="chests">All chests of the analysed sheet, with the amounts at the time, to notice when the player edits them.</param>
+    /// <param name="fullChests">The desired products and group goals whose chests are full.</param>
+    /// <param name="chests">All chests of the analysed sheet or group, with the amounts at the time, to notice when the player edits them.</param>
     /// <param name="imbalances">For an unbalanced scenario: the links that the sheet cannot balance in this state.</param>
     /// <param name="solveImbalances">The imbalances that the normal solve of this scenario allows (see <see cref="solveImbalances"/>), or
     /// <see langword="null"/> for exactly the <paramref name="imbalances"/>.</param>
     /// <param name="analysed">See <see cref="analysed"/>.</param>
-    internal ChestScenario(IEnumerable<ProductionLink> fullChests, IEnumerable<(ProductionLink link, float min, float max)> chests,
+    internal ChestScenario(IEnumerable<IOutputChest> fullChests, IEnumerable<(IOutputChest link, float min, float max)> chests,
         IReadOnlyList<RangeImbalance> imbalances, IReadOnlyList<RangeImbalance>? solveImbalances = null, bool analysed = false) {
 
         this.chests = [.. chests];
@@ -104,11 +104,12 @@ public sealed class ChestScenario {
         this.analysed = analysed;
     }
 
-    /// <summary>The desired products whose chests are full, in the order of the sheet.</summary>
-    public IReadOnlyList<ProductionLink> fullChests { get; }
+    /// <summary>The desired products and group goals whose chests are full, in the order of the sheet.</summary>
+    public IReadOnlyList<IOutputChest> fullChests { get; }
 
-    /// <summary>The desired products whose chests can be full (their minimum is below their amount) but request, in the order of the sheet.</summary>
-    public IReadOnlyList<ProductionLink> requestingChests { get; }
+    /// <summary>The desired products and group goals whose chests can be full (their minimum is below their amount) but request, in the order of
+    /// the sheet.</summary>
+    public IReadOnlyList<IOutputChest> requestingChests { get; }
 
     /// <summary>
     /// <see langword="true"/> if the range analysis evaluated this scenario with these amounts: it is unbalanced exactly when it has
@@ -140,8 +141,8 @@ public sealed class ChestScenario {
     /// </summary>
     internal IReadOnlyList<RangeImbalance> solveImbalances { get; }
 
-    /// <summary>Returns <see langword="true"/> if the chest of this desired product is full in this scenario.</summary>
-    public bool IsFull(ProductionLink link) => full.Contains(link);
+    /// <summary>Returns <see langword="true"/> if the chest of this desired product or group goal is full in this scenario.</summary>
+    public bool IsFull(IOutputChest chest) => full.Contains(chest);
 
     /// <summary>Returns <see langword="true"/> if <paramref name="other"/> has the same full chests.</summary>
     public bool SameState(ChestScenario? other) => other != null && full.SetEquals(other.full);
@@ -155,7 +156,7 @@ public sealed class ChestScenario {
     /// <summary>
     /// Returns <see langword="true"/> if the player changed the amount of a chest or removed it since this scenario was created.
     /// </summary>
-    internal bool IsStale() => chests.Any(c => c.link.rangeMin != c.min || c.link.amount != c.max || !c.link.owner.links.Contains(c.link));
+    internal bool IsStale() => chests.Any(c => c.link.rangeMin != c.min || c.link.amount != c.max || !c.link.exists);
 
     /// <summary>
     /// Returns this scenario as a state of <paramref name="model"/>: for each chest, <see langword="true"/> if it requests.
@@ -440,12 +441,12 @@ public sealed class RangeAnalysis {
     /// and not <see cref="ChestScenario.analysed"/> if the solver failed.
     /// </summary>
     private static ChestScenario Scenario(RangeModel model, bool[] state, StateDescription description) {
-        List<ProductionLink> full = [];
-        List<(ProductionLink link, float min, float max)> chests = [];
+        List<IOutputChest> full = [];
+        List<(IOutputChest link, float min, float max)> chests = [];
 
         for (int i = 0; i < model.chests.Length; i++) {
             // The amounts come from the model, not from the links: this runs on a background thread.
-            if (model.chests[i].link is ProductionLink link) {
+            if (model.chests[i].link is IOutputChest link) {
                 chests.Add((link, (float)model.chests[i].min, (float)model.chests[i].max));
 
                 if (!state[i]) {

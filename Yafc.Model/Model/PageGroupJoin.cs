@@ -169,6 +169,12 @@ public sealed class PageGroupJoin {
         foreach (var choice in desiredProducts) {
             if (choice.action == DesiredProductAction.GroupGoal) {
                 group.SetGoods(choice.link.goods, group.GetGoods(choice.link.goods)?.algorithm ?? choice.link.algorithm, choice.groupGoal);
+
+                // A new goal keeps the minimum of the output chest of the desired product.
+                if (choice.existingGroupGoal == null && group.GetGoods(choice.link.goods) is GroupGoods goal) {
+                    goal.amountMin = choice.link.amountMin;
+                }
+
                 _ = choice.link.Destroy();
             }
             else if (choice.action == DesiredProductAction.LinkInGroup) {

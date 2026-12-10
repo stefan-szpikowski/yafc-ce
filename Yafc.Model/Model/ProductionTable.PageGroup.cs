@@ -15,9 +15,12 @@ public partial class ProductionTable {
         group.ClearLinks();
 
         foreach (var table in tables) {
-            table.LeaveRangeAnalysis();
             _ = table.Setup(allRecipes, allLinks, extraLinks);
         }
+
+        // The pages share the state of the output chest mode of the group, so any of them can handle it.
+        ProductionTable lead = tables[0];
+        lead.UpdateScenarios();
 
         foreach (var recipe in allRecipes) {
             foreach (var product in recipe.ProductsForSolver) {
@@ -48,7 +51,8 @@ public partial class ProductionTable {
             }
         }
 
-        SolverModel model = CreateSolverModel(allRecipes, allLinks, false, link => link.amount);
+        SolverModel model = CreateSolverModel(allRecipes, allLinks, lead.rangeAnalysisEnabled, lead.ShownAmount);
+        lead.AddChests(model);
         AddImportCosts(model);
 
         return model;
@@ -99,14 +103,5 @@ public partial class ProductionTable {
         // The cost of a recipe that pays the flat price for its energy already includes the energy, so its fuel would be counted twice.
         static bool PaysFlatEnergyPrice(ISolverRow recipe)
             => recipe.RecipeRow?.recipe?.target is Recipe r && CostAnalysis.Instance.recipeCostBreakdown[r].EnergyCost > 0;
-    }
-
-    /// <summary>
-    /// Stops the range analysis of this root table and forgets its scenarios: a group is solved without the output chest mode.
-    /// </summary>
-    private void LeaveRangeAnalysis() {
-        rangeAnalysis?.Stop();
-        chestMode.scenario = null;
-        history.Clear();
     }
 }
