@@ -1608,13 +1608,7 @@ goodsHaveNoProduction:;
 
         if (link is GroupLink groupLink) {
             bool used = dropdownType is ProductDropdownType.Ingredient or ProductDropdownType.Fuel or ProductDropdownType.DesiredIngredient;
-            string groupText = !groupLink.isConstraint ? (groupLink.flags.HasFlags(ProductionLink.Flags.HasProduction) ? LSs.GroupLinkExported : LSs.GroupLinkImported)
-                : used ? LSs.GroupLinkMadeBy : LSs.GroupLinkUsedBy;
-            tooltipOptions.DrawBelowHeader += gui => {
-                gui.BuildGroupName(groupLink.group);
-                gui.BuildText(groupText, TextBlockDisplayStyle.WrappedText);
-                gui.AllocateSpacing();
-            };
+            tooltipOptions.DrawBelowHeader += gui => gui.BuildGroupLinkInfo(groupLink, used);
         }
 
         if (link?.LinkWarnings is IEnumerable<string> warnings) {

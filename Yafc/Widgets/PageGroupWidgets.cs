@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using Yafc.I18n;
 using Yafc.Model;
@@ -81,6 +82,42 @@ public static class PageGroupWidgets {
     /// </summary>
     public static void BuildGroupName(this ImGui gui, PageGroup group)
         => gui.BuildTextWithNames(LSs.GroupLinkGroup.L(NamePlaceholder(0)), null, false, group.name);
+
+    /// <summary>
+    /// Draws what a page exchanges with its group through <paramref name="link"/>, for a tooltip: the name of the group, whether the group
+    /// balances the goods or imports or exports them, and how much the pages of the group give and take.
+    /// </summary>
+    /// <param name="usedHere"><see langword="true"/> if the tooltip is for goods that the page uses, <see langword="false"/> if it makes them.</param>
+    public static void BuildGroupLinkInfo(this ImGui gui, GroupLink link, bool usedHere) {
+        gui.BuildGroupName(link.group);
+        string text = !link.isConstraint ? (link.flags.HasFlags(ProductionLink.Flags.HasProduction) ? LSs.GroupLinkExported : LSs.GroupLinkImported)
+            : usedHere ? LSs.GroupLinkMadeBy : LSs.GroupLinkUsedBy;
+        gui.BuildText(text, TextBlockDisplayStyle.WrappedText);
+        gui.BuildGroupLinkFlows(link);
+        gui.AllocateSpacing();
+    }
+
+    /// <summary>
+    /// Draws how much the pages of the group give to <paramref name="link"/> and take from it, and, if the group does not balance them, how
+    /// much goes out of the group or comes from outside it, besides the goal.
+    /// </summary>
+    public static void BuildGroupLinkFlows(this ImGui gui, GroupLink link) {
+        if (!link.isConstraint) {
+            return;
+        }
+
+        UnitOfMeasure unit = link.goods.target.flowUnitOfMeasure;
+        gui.BuildText(LSs.GroupLinkFlows.L(DataUtils.FormatAmount(link.made, unit), DataUtils.FormatAmount(link.used, unit)), TextBlockDisplayStyle.WrappedText);
+        float rest = link.made - link.used - link.amount;
+        float threshold = 1e-4f * MathF.Max(1f, MathF.Max(link.made, link.used));
+
+        if (rest > threshold) {
+            gui.BuildText(LSs.GroupLinkSurplus.L(DataUtils.FormatAmount(rest, unit)), TextBlockDisplayStyle.WrappedText);
+        }
+        else if (rest < -threshold) {
+            gui.BuildText(LSs.GroupLinkShortage.L(DataUtils.FormatAmount(-rest, unit)), TextBlockDisplayStyle.WrappedText);
+        }
+    }
 
     /// <summary>
     /// Draws the settings of <paramref name="goods"/> in <paramref name="group"/>, for a menu: the name of the group, the algorithm and the goal.
