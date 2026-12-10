@@ -19,14 +19,34 @@ public class SummaryView : ProjectPageView<Summary> {
     private static float firstColumnWidth;
     private const float DefaultScrollHeight = 10f;
 
-    private class SummaryTabColumn : TextDataColumn<ProjectPage> {
+    /// <summary>
+    /// A row of the summary: a <paramref name="page"/>, a <paramref name="group"/> above its pages, or, if both are <see langword="null"/>, the
+    /// title of the pages outside groups.
+    /// </summary>
+    private sealed record SummaryRow(ProjectPage? page, PageGroup? group);
+
+    private class SummaryTabColumn : TextDataColumn<SummaryRow> {
         public SummaryTabColumn() : base(LSs.Page, firstColumnWidth) {
         }
 
-        public override void BuildElement(ImGui gui, ProjectPage page) {
+        public override void BuildElement(ImGui gui, SummaryRow row) {
             width = firstColumnWidth;
 
-            if (page?.contentType != typeof(ProductionTable)) {
+            if (row.group is PageGroup group) {
+                if (gui.BuildTextInput(group.name, out string newName, LSs.PageSettingsNewGroupHint, delayed: true) && newName != "") {
+                    group.RecordUndo(true).name = newName;
+                }
+
+                return;
+            }
+
+            if (row.page is not ProjectPage page) {
+                gui.BuildText(LSs.SummaryPagesOutsideGroups, Font.subheader);
+
+                return;
+            }
+
+            if (page.contentType != typeof(ProductionTable)) {
                 return;
             }
 
@@ -45,11 +65,19 @@ public class SummaryView : ProjectPageView<Summary> {
         }
     }
 
-    private sealed class SummaryDataColumn(SummaryView view) : TextDataColumn<ProjectPage>(LSs.SummaryColumnLinked, float.MaxValue) {
-        public override void BuildElement(ImGui gui, ProjectPage page) {
-            if (page?.contentType != typeof(ProductionTable)) {
+    private sealed class SummaryDataColumn(SummaryView view) : TextDataColumn<SummaryRow>(LSs.SummaryColumnLinked, float.MaxValue) {
+        public override void BuildElement(ImGui gui, SummaryRow row) {
+            if (row.group is PageGroup group) {
+                BuildGroup(gui, group);
+
                 return;
             }
+
+            if (row.page?.contentType != typeof(ProductionTable)) {
+                return;
+            }
+
+            ProjectPage page = row.page;
 
             ProductionTable table = (ProductionTable)page.content;
             using var grid = gui.EnterInlineGrid(ElementWidth, ElementSpacing);
@@ -69,8 +97,13 @@ public class SummaryView : ProjectPageView<Summary> {
                         ProductionTableFlow flow = Array.Find(table.flow, x => x.goods.QualityName() == name);
 
                         if (Math.Abs(flow.amount) > Epsilon) {
+                            if (flow.link is GroupLink { isConstraint: true }) {
+                                DrawGroupExchange(gui, flow);
+                            }
+                            else {
+                                DrawRequestProduct(gui, flow, enoughProduced);
+                            }
 
-                            DrawRequestProduct(gui, flow, enoughProduced);
                             isDrawn = true;
                         }
                     }
@@ -80,6 +113,70 @@ public class SummaryView : ProjectPageView<Summary> {
                     _ = gui.AllocateRect(0f, view.rowHeight);
                 }
             }
+        }
+
+        private void BuildGroup(ImGui gui, PageGroup group) {
+            using var grid = gui.EnterInlineGrid(ElementWidth, ElementSpacing);
+
+            foreach ((string name, _, _) in view.GoodsToDisplay()) {
+                grid.Next();
+                GroupLink? link = group.links.FirstOrDefault(l => l.goods.QualityName() == name);
+
+                if (link != null) {
+                    DrawGroupGoods(gui, group, link);
+                }
+                else {
+                    _ = gui.AllocateRect(0f, view.rowHeight);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Draws goods that a group links, with the goal of the group, which the player can edit. A click opens the choice of the algorithm.
+        /// </summary>
+        private static void DrawGroupGoods(ImGui gui, PageGroup group, GroupLink link) {
+            SchemeColor iconColor = link.lostProducerOrConsumer ? SchemeColor.Error : link.isConstraint ? SchemeColor.Secondary : SchemeColor.None;
+            GroupGoods? settings = group.GetGoods(link.goods);
+            LinkAlgorithm algorithm = settings?.algorithm ?? LinkAlgorithm.Match;
+            float goal = settings?.amount ?? 0;
+            ObjectTooltipOptions tooltipOptions = new() {
+                DrawBelowHeader = gui => {
+                    gui.BuildText(LSs.GroupLinkAlgorithm + " " + PageGroupWidgets.AlgorithmName(algorithm), TextBlockDisplayStyle.WrappedText);
+
+                    foreach (string warning in link.LinkWarnings) {
+                        gui.BuildText(warning, TextBlockDisplayStyle.ErrorText);
+                    }
+                }
+            };
+
+            gui.allocator = RectAllocator.Stretch;
+            gui.spacing = 0f;
+            DisplayAmount amount = new(goal, link.goods.target.flowUnitOfMeasure);
+            GoodsWithAmountEvent evt = gui.BuildFactorioObjectWithEditableAmount(link.goods, amount, ButtonDisplayStyle.ProductionTableScaled(iconColor),
+                tooltipOptions: tooltipOptions);
+
+            if (evt == GoodsWithAmountEvent.TextEditing) {
+                group.SetGoods(link.goods, algorithm, amount.Value);
+            }
+            else if (evt == GoodsWithAmountEvent.LeftButtonClick) {
+                gui.ShowDropDown(dropDown => {
+                    dropDown.BuildText(LSs.GroupLinkAlgorithm);
+
+                    if (dropDown.BuildGroupAlgorithm(algorithm, out var newAlgorithm) && dropDown.CloseDropdown()) {
+                        group.SetGoods(link.goods, newAlgorithm, goal);
+                    }
+                });
+            }
+        }
+
+        /// <summary>
+        /// Draws the flow that a page exchanges with its group, which the group balances.
+        /// </summary>
+        private static void DrawGroupExchange(ImGui gui, ProductionTableFlow flow) {
+            gui.allocator = RectAllocator.Stretch;
+            gui.spacing = 0f;
+            _ = gui.BuildFactorioObjectWithAmount(flow.goods, new(-flow.amount, flow.goods.target.flowUnitOfMeasure),
+                ButtonDisplayStyle.ProductionTableScaled(SchemeColor.Secondary));
         }
 
         private static void DrawProvideProduct(ImGui gui, ProductionLink element, ProjectPage page, GoodDetails goodInfo, bool enoughProduced) {
@@ -148,6 +245,8 @@ public class SummaryView : ProjectPageView<Summary> {
         public float totalNeeded;
         public float extraProduced;
         public float sum;
+        /// <summary><see langword="true"/> if a group has settings for these goods, but nothing in the group makes or uses them.</summary>
+        public bool groupIssue;
     }
 
     private Project project = null!;
@@ -157,8 +256,8 @@ public class SummaryView : ProjectPageView<Summary> {
     private readonly LinkedScrollArea rightScrollArea;
     private readonly SummaryTabColumn tabColumn;
     private readonly SummaryDataColumn goodsColumn;
-    private readonly DataGrid<ProjectPage> leftGrid;
-    private readonly DataGrid<ProjectPage> rightGrid;
+    private readonly DataGrid<SummaryRow> leftGrid;
+    private readonly DataGrid<SummaryRow> rightGrid;
     private readonly HashSet<ProjectPage> subscribedPages = [];
 
     private Dictionary<string, GoodDetails> allGoods = [];
@@ -172,7 +271,7 @@ public class SummaryView : ProjectPageView<Summary> {
             float amountAvailable = YafcRounding((goodInfo.Value.totalProvided > 0 ? goodInfo.Value.totalProvided : 0) + goodInfo.Value.extraProduced);
             float amountNeeded = YafcRounding((goodInfo.Value.totalProvided < 0 ? -goodInfo.Value.totalProvided : 0) + goodInfo.Value.totalNeeded);
 
-            if (model == null || (model.showOnlyIssues && (Math.Abs(amountAvailable - amountNeeded) < Epsilon || amountNeeded == 0))) {
+            if (model == null || (model.showOnlyIssues && !goodInfo.Value.groupIssue && (Math.Abs(amountAvailable - amountNeeded) < Epsilon || amountNeeded == 0))) {
                 continue;
             }
 
@@ -198,8 +297,8 @@ public class SummaryView : ProjectPageView<Summary> {
     public SummaryView() {
         tabColumn = new SummaryTabColumn();
         goodsColumn = new SummaryDataColumn(this);
-        leftGrid = new DataGrid<ProjectPage>(tabColumn);
-        rightGrid = new DataGrid<ProjectPage>(goodsColumn);
+        leftGrid = new DataGrid<SummaryRow>(tabColumn);
+        rightGrid = new DataGrid<SummaryRow>(goodsColumn);
         // Only the right side draws the visible vertical scrollbar; the left's vertical scrolling is mirrored from
         // the right via Link() so both sides stay aligned without a second visible scrollbar.
         leftScrollArea = new LinkedScrollArea(DefaultScrollHeight, BuildLeftScrollArea, horizontal: false, drawVerticalScrollbar: false);
@@ -279,6 +378,10 @@ public class SummaryView : ProjectPageView<Summary> {
             width = MathF.Max(width, textSize.X);
         }
 
+        foreach (var group in project.pageGroups) {
+            width = MathF.Max(width, gui.GetTextDimensions(out _, group.name).X + 1f); // The text input has a margin.
+        }
+
         // Include padding to perfectly match
         return width + FirstColumnPadding.left + FirstColumnPadding.right;
     }
@@ -315,7 +418,7 @@ public class SummaryView : ProjectPageView<Summary> {
             // gives the exact remaining height. Fall back to DefaultScrollHeight on the first build, before
             // ProjectPageView.Build has populated visibleSize.
             float availableHeight = MathF.Max(DefaultScrollHeight, visibleSize.Y - headerHeight - gui.statePosition.Y);
-            float leftWidth = firstColumnWidth + (2 * DataGrid<ProjectPage>.innerPadding.left) + DataGrid<ProjectPage>.innerPadding.right;
+            float leftWidth = firstColumnWidth + (2 * DataGrid<SummaryRow>.innerPadding.left) + DataGrid<SummaryRow>.innerPadding.right;
             using (gui.EnterFixedPositioning(leftWidth, 0, default)) {
                 leftScrollArea.Build(gui, availableHeight);
             }
@@ -345,7 +448,7 @@ public class SummaryView : ProjectPageView<Summary> {
                     // Look for a product that (a) has a mismatch, (b) has exactly one link in the displayed pages, and (c) hasn't been updated yet.
                     (details, excess, link) = GoodsToBalance()
                         // Find the link
-                        .Select(x => (x.details, x.excess, link: DisplayTables.Select(t => t.links.FirstOrDefault(l => l.goods.QualityName() == x.name && l.amount != 0)).WhereNotNull().SingleOrDefault(false)))
+                        .Select(x => (x.details, x.excess, link: DisplayTables.Where(t => ((ProjectPage)t.owner).group == null).Select(t => t.links.FirstOrDefault(l => l.goods.QualityName() == x.name && l.amount != 0)).WhereNotNull().SingleOrDefault(false)))
                         // Find an item with exactly one link that hasn't been updated yet. (Or has been removed to allow it to be updated again.)
                         .FirstOrDefault(x => x.link != null && !previousUpdates.ContainsKey(x.link));
 
@@ -394,9 +497,32 @@ public class SummaryView : ProjectPageView<Summary> {
     private IEnumerable<ProductionTable> DisplayTables => project.displayPages.Select(p => project.FindPage(p)?.content as ProductionTable).WhereNotNull();
     private IEnumerable<ProjectPage> DisplayPages => DisplayTables.Select(t => (ProjectPage)t.owner);
 
+    /// <summary>
+    /// Returns the rows of the displayed pages: each group above its pages, then the pages outside groups.
+    /// </summary>
+    private List<SummaryRow> GetRows() {
+        List<ProjectPage> pages = [.. DisplayPages];
+        List<SummaryRow> rows = [];
+
+        foreach (var group in pages.Select(p => p.group).WhereNotNull().Distinct()) {
+            rows.Add(new SummaryRow(null, group));
+            rows.AddRange(pages.Where(p => p.group == group).Select(p => new SummaryRow(p, null)));
+        }
+
+        List<ProjectPage> pagesOutsideGroups = [.. pages.Where(p => p.group == null)];
+
+        if (rows.Count > 0 && pagesOutsideGroups.Count > 0) {
+            rows.Add(new SummaryRow(null, null));
+        }
+
+        rows.AddRange(pagesOutsideGroups.Select(p => new SummaryRow(p, null)));
+
+        return rows;
+    }
+
     private void BuildLeftScrollArea(ImGui gui) {
-        foreach (ProjectPage page in DisplayPages) {
-            _ = leftGrid.BuildRow(gui, page, minRowHeight: rowHeight);
+        foreach (SummaryRow row in GetRows()) {
+            _ = leftGrid.BuildRow(gui, row, minRowHeight: rowHeight);
         }
         // Match the right side's reserved-for-H-scrollbar space so the synced vertical scroll positions align
         // perfectly between the two sides.
@@ -404,8 +530,8 @@ public class SummaryView : ProjectPageView<Summary> {
     }
 
     private void BuildRightScrollArea(ImGui gui) {
-        foreach (ProjectPage page in DisplayPages) {
-            _ = rightGrid.BuildRow(gui, page, minRowHeight: rowHeight);
+        foreach (SummaryRow row in GetRows()) {
+            _ = rightGrid.BuildRow(gui, row, minRowHeight: rowHeight);
         }
         // Reserve space below the last row so it can be scrolled clear of the horizontal scrollbar that sits at
         // the bottom of this scroll area.
@@ -433,7 +559,20 @@ public class SummaryView : ProjectPageView<Summary> {
                 }
             }
 
+            if (page!.group is PageGroup group) { // null-forgiving: content is not null.
+                foreach (GroupLink link in group.links) {
+                    GoodDetails value = newGoods.GetValueOrDefault(link.goods.QualityName());
+                    value.groupIssue |= link.lostProducerOrConsumer;
+                    newGoods[link.goods.QualityName()] = value;
+                }
+            }
+
             foreach (ProductionTableFlow flow in content.flow) {
+                if (flow.link is GroupLink { isConstraint: true }) {
+                    // The group balances these goods.
+                    continue;
+                }
+
                 if (flow.amount < -Epsilon) {
                     GoodDetails value = newGoods.GetValueOrDefault(flow.goods.QualityName());
                     value.totalNeeded -= YafcRounding(flow.amount); ;
@@ -457,7 +596,7 @@ public class SummaryView : ProjectPageView<Summary> {
             float amountAvailable = YafcRounding((entry.Value.totalProvided > 0 ? entry.Value.totalProvided : 0) + entry.Value.extraProduced);
             float amountNeeded = YafcRounding((entry.Value.totalProvided < 0 ? -entry.Value.totalProvided : 0) + entry.Value.totalNeeded);
 
-            if (model != null && model.showOnlyIssues && (Math.Abs(amountAvailable - amountNeeded) < Epsilon || amountNeeded == 0)) {
+            if (model != null && model.showOnlyIssues && !entry.Value.groupIssue && (Math.Abs(amountAvailable - amountNeeded) < Epsilon || amountNeeded == 0)) {
                 continue;
             }
             count++;
