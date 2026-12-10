@@ -40,12 +40,56 @@ public class PageGroupJoinTests {
 
         PageGroupJoin.DesiredProductChoice used = Assert.Single(join.desiredProducts, c => c.link == dummy3);
         Assert.Equal(PageGroupJoin.DesiredProductAction.LinkInGroup, used.action);
-        Assert.Equal(2.25f, used.otherPagesAmount, 4); // 0.45 runs per second of "recipe2" use 2.25 dummy_3.
+        Assert.Equal(2.25f, used.groupAmount, 4); // 0.45 runs per second of "recipe2" use 2.25 dummy_3.
+        Assert.Equal(0f, used.ungroupedAmount);
         Assert.Null(used.existingGroupGoal);
         PageGroupJoin.DesiredProductChoice notMade = Assert.Single(join.desiredProducts, c => c.link == dummy1);
         Assert.Equal(PageGroupJoin.DesiredProductAction.GroupGoal, notMade.action);
         Assert.Equal(-1f, notMade.existingGroupGoal);
         Assert.Equal(-8.5f, notMade.groupGoal); // The goal of the group and the amount of the page together.
+    }
+
+    // A page without a group may join the group later, so a goal that copies what it uses is linked in the group by default. A page of another
+    // group cannot join, so what it uses does not count.
+    [Theory]
+    [InlineData(false, PageGroupJoin.DesiredProductAction.LinkInGroup, 2.25f)] // 0.45 runs per second of "recipe" use 2.25 dummy_1.
+    [InlineData(true, PageGroupJoin.DesiredProductAction.GroupGoal, 0f)]
+    public void Create_DesiredProductThatAPageOutsideTheGroupUses_IsLinkedInTheGroupIfThePageMayJoin(bool otherGroup,
+        PageGroupJoin.DesiredProductAction expectedAction, float expectedUngroupedAmount) {
+
+        (Project project, PageGroup group, ProjectPage page, ProductionTable table) = CreateGroup();
+        ProductionLink dummy1 = CreateLink(table, "dummy_1", 1f);
+        (ProjectPage outsidePage, ProductionTable outsideTable) = CreatePage(project);
+        _ = AddRecipe(outsideTable, "recipe", 3f);
+
+        if (otherGroup) {
+            project.SetPageGroup(outsidePage, new PageGroup(project));
+        }
+
+        Solve(group, page);
+        _ = outsidePage.ExternalSolve().Result;
+
+        PageGroupJoin join = new(page, group);
+
+        PageGroupJoin.DesiredProductChoice choice = Assert.Single(join.desiredProducts, c => c.link == dummy1);
+        Assert.Equal(expectedAction, choice.action);
+        Assert.Equal(0f, choice.groupAmount); // The page of the group does not use dummy_1.
+        Assert.Equal(expectedUngroupedAmount, choice.ungroupedAmount, 4);
+    }
+
+    [Fact]
+    public void Apply_ChangesTheGoalThatTheGroupHasForGoodsThatBecomeLinked() {
+        (_, PageGroup group, ProjectPage page, _) = CreateGroup();
+        group.SetGoods(Goods("ash"), LinkAlgorithm.Match, 4.5f);
+        Solve(group, page);
+        PageGroupJoin join = new(page, group);
+        PageGroupJoin.GoodsChoice ash = Assert.Single(join.linkedGoods, g => g.goods == Goods("ash"));
+        Assert.Equal(4.5f, ash.existingGroupGoal);
+
+        ash.groupGoal = 0;
+        join.Apply();
+
+        Assert.Null(group.GetGoods(Goods("ash")));
     }
 
     [Fact]

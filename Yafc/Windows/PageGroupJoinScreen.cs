@@ -84,17 +84,30 @@ public class PageGroupJoinScreen : PseudoScreen {
                 if (gui.BuildGroupAlgorithm(choice.algorithm, out var newAlgorithm, inRow: true)) {
                     choice.algorithm = newAlgorithm;
                 }
+
+                if (choice.existingGroupGoal != null) {
+                    using (gui.EnterRowWithHelpIcon(LSs.GroupJoinExistingGoalHint, false)) {
+                        gui.BuildText(LSs.GroupLinkGoal, topOffset: 0.5f);
+                        DisplayAmount amount = new(choice.groupGoal, choice.goods.target.flowUnitOfMeasure);
+
+                        if (gui.BuildFloatInput(amount, TextBoxDisplayStyle.DefaultTextInput)) {
+                            choice.groupGoal = amount.Value;
+                        }
+                    }
+                }
             }
         }
     }
 
     private static void BuildDesiredProduct(ImGui gui, PageGroupJoin.DesiredProductChoice choice) {
         UnitOfMeasure unit = choice.link.flowUnitOfMeasure;
-        string info = DataUtils.FormatAmount(choice.link.amount, unit);
+        bool product = choice.link.amount > 0;
+        string groupAmount = DataUtils.FormatAmount(choice.groupAmount, unit);
+        string info = DataUtils.FormatAmount(choice.link.amount, unit) + ", " + (product ? LSs.GroupJoinGroupUses.L(groupAmount) : LSs.GroupJoinGroupMakes.L(groupAmount));
 
-        if (choice.otherPagesAmount > 0) {
-            string amount = DataUtils.FormatAmount(choice.otherPagesAmount, unit);
-            info += ", " + (choice.link.amount > 0 ? LSs.GroupJoinOtherPagesUse.L(amount) : LSs.GroupJoinOtherPagesMake.L(amount));
+        if (choice.ungroupedAmount > 0) {
+            string amount = DataUtils.FormatAmount(choice.ungroupedAmount, unit);
+            info += ", " + (product ? LSs.GroupJoinUngroupedUse.L(amount) : LSs.GroupJoinUngroupedMake.L(amount));
         }
 
         if (choice.existingGroupGoal is float goal) {

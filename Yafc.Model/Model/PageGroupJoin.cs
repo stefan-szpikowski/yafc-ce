@@ -33,7 +33,7 @@ public sealed class PageGroupJoin {
     /// A desired product (or desired ingredient) of the page.
     /// </summary>
     public sealed class DesiredProductChoice(ProductionLink link, DesiredProductAction action, float groupGoal, float? existingGroupGoal,
-        float otherPagesAmount) {
+        float groupAmount, float ungroupedAmount) {
 
         public ProductionLink link { get; } = link;
         public DesiredProductAction action { get; set; } = action;
@@ -42,15 +42,25 @@ public sealed class PageGroupJoin {
         /// <summary>The goal that the group already has for these goods, or <see langword="null"/>.</summary>
         public float? existingGroupGoal { get; } = existingGroupGoal;
         /// <summary>How much the other pages of the group use (for a desired product) or make (for a desired ingredient).</summary>
-        public float otherPagesAmount { get; } = otherPagesAmount;
+        public float groupAmount { get; } = groupAmount;
+        /// <summary>How much the pages without a group use (for a desired product) or make (for a desired ingredient). They may join the group
+        /// later.</summary>
+        public float ungroupedAmount { get; } = ungroupedAmount;
     }
 
     /// <summary>
     /// Goods that the page makes or uses without a link, and that become linked in the group.
     /// </summary>
-    public sealed class GoodsChoice(IObjectWithQuality<Goods> goods, LinkAlgorithm algorithm, bool onlyThisPage) {
+    public sealed class GoodsChoice(IObjectWithQuality<Goods> goods, LinkAlgorithm algorithm, float? existingGroupGoal, bool onlyThisPage) {
         public IObjectWithQuality<Goods> goods { get; } = goods;
         public LinkAlgorithm algorithm { get; set; } = algorithm;
+        /// <summary>
+        /// The goal that the group already has for these goods, or <see langword="null"/>. Once the page uses or makes them in the group, the goal
+        /// may no longer be needed.
+        /// </summary>
+        public float? existingGroupGoal { get; } = existingGroupGoal;
+        /// <summary>The goal of the group, which the player may change if the group has one.</summary>
+        public float groupGoal { get; set; } = existingGroupGoal ?? 0;
         /// <summary><see langword="true"/> if no other page of the group makes or uses these goods.</summary>
         public bool onlyThisPage { get; } = onlyThisPage;
     }
@@ -67,31 +77,48 @@ public sealed class PageGroupJoin {
         ProductionTable table = (ProductionTable)page.content;
         Dictionary<IObjectWithQuality<Goods>, (float made, float used)> ownFlows = [];
         Dictionary<IObjectWithQuality<Goods>, (float made, float used)> otherFlows = [];
+        Dictionary<IObjectWithQuality<Goods>, (float made, float used)> ungroupedFlows = [];
         AddUnlinkedFlows(table, ownFlows);
 
-        foreach (var other in group.pages) {
+        foreach (var other in page.owner.pages) {
             if (other != page && other.content is ProductionTable otherTable) {
-                AddUnlinkedFlows(otherTable, otherFlows);
+                if (other.group == group) {
+                    AddUnlinkedFlows(otherTable, otherFlows);
+                }
+                else if (other.group == null) {
+                    AddUnlinkedFlows(otherTable, ungroupedFlows);
+                }
             }
         }
 
         links = [.. table.links.Where(l => l.amount == 0 && otherFlows.ContainsKey(l.goods)).Select(l => new LinkChoice(l))];
 
+        // A goal that copies what other pages use would request it twice once these pages are in the group, so it is linked in the group by
+        // default. Pages without a group may join it later; the pages of other groups cannot.
         desiredProducts = [.. table.links.Where(l => l.amount != 0).Select(l => {
-            (float made, float used) = otherFlows.GetValueOrDefault(l.goods);
-            float otherPagesAmount = l.amount > 0 ? used : made;
-            float? existingGoal = group.GetGoods(l.goods)?.amount is float goal && goal != 0 ? goal : null;
-            DesiredProductAction action = otherPagesAmount > 0 ? DesiredProductAction.LinkInGroup : DesiredProductAction.GroupGoal;
+            float groupAmount = opposite(otherFlows, l);
+            float ungroupedAmount = opposite(ungroupedFlows, l);
+            float? existingGoal = ExistingGoal(l.goods);
+            DesiredProductAction action = groupAmount + ungroupedAmount > 0 ? DesiredProductAction.LinkInGroup : DesiredProductAction.GroupGoal;
 
-            return new DesiredProductChoice(l, action, (existingGoal ?? 0) + l.amount, existingGoal, otherPagesAmount);
+            return new DesiredProductChoice(l, action, (existingGoal ?? 0) + l.amount, existingGoal, groupAmount, ungroupedAmount);
         })];
 
         linkedGoods = [.. ownFlows.Where(f => {
             (float made, float used) = otherFlows.GetValueOrDefault(f.Key);
 
             return (f.Value.made > 0 || made > 0) && (f.Value.used > 0 || used > 0);
-        }).Select(f => new GoodsChoice(f.Key, group.GetGoods(f.Key)?.algorithm ?? LinkAlgorithm.Match, !otherFlows.ContainsKey(f.Key)))];
+        }).Select(f => new GoodsChoice(f.Key, group.GetGoods(f.Key)?.algorithm ?? LinkAlgorithm.Match, ExistingGoal(f.Key), !otherFlows.ContainsKey(f.Key)))];
+
+        // How much the pages use of a desired product, or make of a desired ingredient.
+        static float opposite(Dictionary<IObjectWithQuality<Goods>, (float made, float used)> flows, ProductionLink link) {
+            (float made, float used) = flows.GetValueOrDefault(link.goods);
+
+            return link.amount > 0 ? used : made;
+        }
     }
+
+    private float? ExistingGoal(IObjectWithQuality<Goods> goods) => group.GetGoods(goods)?.amount is float goal && goal != 0 ? goal : null;
 
     /// <summary>
     /// Adds the flows of the goods that the recipes of <paramref name="table"/> make or use without a link of the page.
@@ -152,8 +179,8 @@ public sealed class PageGroupJoin {
         foreach (var choice in linkedGoods) {
             GroupGoods? settings = group.GetGoods(choice.goods);
 
-            if (choice.algorithm != (settings?.algorithm ?? LinkAlgorithm.Match)) {
-                group.SetGoods(choice.goods, choice.algorithm, settings?.amount ?? 0);
+            if (choice.algorithm != (settings?.algorithm ?? LinkAlgorithm.Match) || choice.groupGoal != (settings?.amount ?? 0)) {
+                group.SetGoods(choice.goods, choice.algorithm, choice.groupGoal);
             }
         }
     }
