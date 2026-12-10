@@ -1,4 +1,5 @@
 ﻿using System.Collections.Generic;
+using System.Linq;
 using Yafc.I18n;
 using Yafc.Model;
 using Yafc.UI;
@@ -32,6 +33,46 @@ public static class PageGroupWidgets {
         newAlgorithm = (LinkAlgorithm)newIndex;
 
         return changed;
+    }
+
+    /// <summary>
+    /// Returns a placeholder for the name with the index <paramref name="index"/> in <see cref="BuildTextWithNames"/>. It is a character that
+    /// localized texts and names do not contain.
+    /// </summary>
+    public static string NamePlaceholder(int index) => ((char)(0xE000 + index)).ToString();
+
+    /// <summary>
+    /// Draws <paramref name="text"/> in one line, with the <see cref="NamePlaceholder"/>s replaced by <paramref name="names"/> in the accent color,
+    /// so that the names stand out without quotes.
+    /// </summary>
+    /// <param name="centered">If <see langword="true"/>, the line is centered in the available width.</param>
+    public static void BuildTextWithNames(this ImGui gui, string text, Font? font, bool centered, params string[] names) {
+        List<(string part, bool isName)> parts = [];
+        int start = 0;
+
+        for (int i = 0; i < text.Length; i++) {
+            int index = text[i] - 0xE000;
+
+            if (index >= 0 && index < names.Length) {
+                parts.Add((text[start..i], false));
+                parts.Add((names[index], true));
+                start = i + 1;
+            }
+        }
+
+        parts.Add((text[start..], false));
+        parts.RemoveAll(p => p.part.Length == 0);
+
+        using (gui.EnterRow(0f)) {
+            if (centered) {
+                float width = parts.Sum(p => gui.GetTextDimensions(out _, p.part, font).X);
+                _ = gui.AllocateRect((gui.width - width) / 2, 0f);
+            }
+
+            foreach (var (part, isName) in parts) {
+                gui.BuildText(part, new TextBlockDisplayStyle(font, Color: isName ? SchemeColor.Primary : SchemeColor.None));
+            }
+        }
     }
 
     /// <summary>

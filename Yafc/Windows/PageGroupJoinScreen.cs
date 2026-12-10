@@ -31,7 +31,9 @@ public class PageGroupJoinScreen : PseudoScreen {
     }
 
     public override void Build(ImGui gui) {
-        BuildHeader(gui, LSs.GroupJoinHeader.L(join.group.name, join.page.name));
+        BuildHeader(gui, null);
+        string header = LSs.GroupJoinHeader.L(PageGroupWidgets.NamePlaceholder(0), PageGroupWidgets.NamePlaceholder(1));
+        gui.BuildTextWithNames(header, Font.header, true, join.page.name, join.group.name);
         choices.Build(gui);
 
         using (gui.EnterRow(0.5f, RectAllocator.RightRow)) {
@@ -45,22 +47,26 @@ public class PageGroupJoinScreen : PseudoScreen {
         }
     }
 
+    /// <summary>The indent of the options below the goods that they are for.</summary>
+    private const float OptionsIndent = 2f;
+
     private void BuildChoices(ImGui gui) {
-        gui.spacing = 0.5f;
+        gui.spacing = 0.2f;
+        bool firstSection = true;
 
         if (join.links.Count > 0) {
-            gui.BuildText(LSs.GroupJoinLinks, Font.subheader);
+            BuildSectionTitle(gui, LSs.GroupJoinLinks, ref firstSection);
 
             foreach (var choice in join.links) {
                 string? algorithm = choice.link.algorithm == LinkAlgorithm.Match ? null : PageGroupWidgets.AlgorithmName(choice.link.algorithm);
-                _ = gui.BuildFactorioObjectButtonWithText(choice.link.goods, algorithm);
+                BuildGoods(gui, choice.link.goods, algorithm);
 
-                using (gui.EnterRow()) {
-                    if (gui.BuildRadioButton(LSs.GroupJoinLinkInGroup, choice.linkInGroup)) {
+                using (EnterOptions(gui)) {
+                    if (gui.BuildRadioButton(LSs.GroupJoinLinkInGroup, choice.linkInGroup).WithTooltip(gui, LSs.GroupJoinLinkInGroupHint)) {
                         choice.linkInGroup = true;
                     }
 
-                    if (gui.BuildRadioButton(LSs.GroupJoinKeepOnPage, !choice.linkInGroup)) {
+                    if (gui.BuildRadioButton(LSs.GroupJoinKeepOnPage, !choice.linkInGroup).WithTooltip(gui, LSs.GroupJoinKeepOnPageHint)) {
                         choice.linkInGroup = false;
                     }
                 }
@@ -68,7 +74,7 @@ public class PageGroupJoinScreen : PseudoScreen {
         }
 
         if (join.desiredProducts.Count > 0) {
-            gui.BuildText(LSs.GroupJoinDesiredProducts, Font.subheader);
+            BuildSectionTitle(gui, LSs.GroupJoinDesiredProducts, ref firstSection);
 
             foreach (var choice in join.desiredProducts) {
                 BuildDesiredProduct(gui, choice);
@@ -76,26 +82,63 @@ public class PageGroupJoinScreen : PseudoScreen {
         }
 
         if (join.linkedGoods.Count > 0) {
-            gui.BuildText(LSs.GroupJoinLinkedGoods, Font.subheader);
+            BuildSectionTitle(gui, LSs.GroupJoinLinkedGoods, ref firstSection);
 
             foreach (var choice in join.linkedGoods) {
-                _ = gui.BuildFactorioObjectButtonWithText(choice.goods, choice.onlyThisPage ? LSs.GroupJoinOnlyThisPage : null);
+                BuildGoods(gui, choice.goods, choice.onlyThisPage ? LSs.GroupJoinOnlyThisPage : null);
 
-                if (gui.BuildGroupAlgorithm(choice.algorithm, out var newAlgorithm, inRow: true)) {
-                    choice.algorithm = newAlgorithm;
-                }
+                using (EnterOptions(gui)) {
+                    if (gui.BuildGroupAlgorithm(choice.algorithm, out var newAlgorithm, inRow: true)) {
+                        choice.algorithm = newAlgorithm;
+                    }
 
-                if (choice.existingGroupGoal != null) {
-                    using (gui.EnterRowWithHelpIcon(LSs.GroupJoinExistingGoalHint, false)) {
-                        gui.BuildText(LSs.GroupLinkGoal, topOffset: 0.5f);
-                        DisplayAmount amount = new(choice.groupGoal, choice.goods.target.flowUnitOfMeasure);
-
-                        if (gui.BuildFloatInput(amount, TextBoxDisplayStyle.DefaultTextInput)) {
-                            choice.groupGoal = amount.Value;
+                    if (choice.existingGroupGoal != null) {
+                        using (gui.EnterRowWithHelpIcon(LSs.GroupJoinExistingGoalHint, false)) {
+                            gui.BuildText(LSs.GroupLinkGoal, topOffset: 0.5f);
+                            BuildGoalInput(gui, choice.groupGoal, choice.goods.target.flowUnitOfMeasure, value => choice.groupGoal = value);
                         }
                     }
                 }
             }
+        }
+    }
+
+    private static void BuildSectionTitle(ImGui gui, string title, ref bool firstSection) {
+        if (!firstSection) {
+            gui.AllocateSpacing(1.5f);
+        }
+
+        firstSection = false;
+        gui.BuildText(title, Font.subheader);
+    }
+
+    /// <summary>
+    /// Draws the goods of a choice, with <paramref name="info"/> below them, and some space above them, which separates them from the choice
+    /// above.
+    /// </summary>
+    private static void BuildGoods(ImGui gui, IObjectWithQuality<Goods> goods, string? info) {
+        gui.AllocateSpacing(0.8f);
+        _ = gui.BuildFactorioObjectButtonWithText(goods);
+
+        if (info != null) {
+            using (EnterOptions(gui)) {
+                gui.BuildText(info, TextBlockDisplayStyle.WrappedText with { Color = SchemeColor.BackgroundTextFaint });
+            }
+        }
+    }
+
+    /// <summary>
+    /// Starts the options of a choice, indented below its goods.
+    /// </summary>
+    private static ImGui.Context EnterOptions(ImGui gui) => gui.EnterGroup(new Padding(OptionsIndent, 0f, 0f, 0f));
+
+    private static void BuildGoalInput(ImGui gui, float goal, UnitOfMeasure unit, System.Action<float> setGoal) {
+        using var group = gui.EnterGroup(default, RectAllocator.Stretch, spacing: 0f);
+        group.SetWidth(5f);
+        DisplayAmount amount = new(goal, unit);
+
+        if (gui.BuildFloatInput(amount, TextBoxDisplayStyle.DefaultTextInput)) {
+            setGoal(amount.Value);
         }
     }
 
@@ -114,29 +157,31 @@ public class PageGroupJoinScreen : PseudoScreen {
             info += ", " + LSs.GroupJoinExistingGoal.L(DataUtils.FormatAmount(goal, unit));
         }
 
-        _ = gui.BuildFactorioObjectButtonWithText(choice.link.goods, info);
+        BuildGoods(gui, choice.link.goods, info);
 
-        using (gui.EnterRow()) {
-            if (gui.BuildRadioButton(LSs.GroupJoinDropLinkInGroup, choice.action == PageGroupJoin.DesiredProductAction.LinkInGroup)) {
-                choice.action = PageGroupJoin.DesiredProductAction.LinkInGroup;
-            }
+        using (EnterOptions(gui)) {
+            using (gui.EnterRow()) {
+                if (gui.BuildRadioButton(LSs.GroupJoinDropLinkInGroup, choice.action == PageGroupJoin.DesiredProductAction.LinkInGroup)
+                    .WithTooltip(gui, LSs.GroupJoinDropLinkInGroupHint)) {
 
-            string groupGoal = choice.existingGroupGoal == null ? LSs.GroupJoinDropAddGoal : LSs.GroupJoinDropUpdateGoal;
-
-            if (gui.BuildRadioButton(groupGoal, choice.action == PageGroupJoin.DesiredProductAction.GroupGoal)) {
-                choice.action = PageGroupJoin.DesiredProductAction.GroupGoal;
-            }
-
-            if (choice.action == PageGroupJoin.DesiredProductAction.GroupGoal) {
-                DisplayAmount amount = new(choice.groupGoal, unit);
-
-                if (gui.BuildFloatInput(amount, TextBoxDisplayStyle.DefaultTextInput)) {
-                    choice.groupGoal = amount.Value;
+                    choice.action = PageGroupJoin.DesiredProductAction.LinkInGroup;
                 }
-            }
 
-            if (gui.BuildRadioButton(LSs.GroupJoinKeepDesiredProduct, choice.action == PageGroupJoin.DesiredProductAction.Keep)) {
-                choice.action = PageGroupJoin.DesiredProductAction.Keep;
+                string groupGoal = choice.existingGroupGoal == null ? LSs.GroupJoinDropAddGoal : LSs.GroupJoinDropUpdateGoal;
+
+                if (gui.BuildRadioButton(groupGoal, choice.action == PageGroupJoin.DesiredProductAction.GroupGoal).WithTooltip(gui, LSs.GroupJoinDropGoalHint)) {
+                    choice.action = PageGroupJoin.DesiredProductAction.GroupGoal;
+                }
+
+                if (choice.action == PageGroupJoin.DesiredProductAction.GroupGoal) {
+                    BuildGoalInput(gui, choice.groupGoal, unit, value => choice.groupGoal = value);
+                }
+
+                if (gui.BuildRadioButton(LSs.GroupJoinKeepDesiredProduct, choice.action == PageGroupJoin.DesiredProductAction.Keep)
+                    .WithTooltip(gui, LSs.GroupJoinKeepDesiredProductHint)) {
+
+                    choice.action = PageGroupJoin.DesiredProductAction.Keep;
+                }
             }
         }
     }
