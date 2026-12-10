@@ -68,6 +68,10 @@ public class PageGroup : ModelObject<Project> {
     /// goal) are not stored.
     /// </summary>
     public void SetGoods(IObjectWithQuality<Goods> goods, LinkAlgorithm algorithm, float amount) {
+        if (!float.IsFinite(amount)) {
+            throw new ArgumentOutOfRangeException(nameof(amount), amount, "The goal of a group must be a finite number.");
+        }
+
         _ = this.RecordUndo();
         _ = this.goods.RemoveAll(g => g.goods == goods);
 

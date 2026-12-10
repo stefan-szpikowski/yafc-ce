@@ -1,4 +1,5 @@
-﻿using System.Linq;
+﻿using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Xunit;
 using Yafc.I18n;
@@ -158,6 +159,17 @@ public class PageGroupSolveTests {
         Assert.True(lost.lostProducerOrConsumer);
         Assert.Equal([LSs.LinkWarningNoProduction.L()], lost.LinkWarnings);
         Assert.False(Assert.Single(sheet.group.links, l => l.goods == Ash()).lostProducerOrConsumer);
+    }
+
+    // An infinite or NaN goal cannot be saved.
+    [Theory]
+    [InlineData(float.NaN)]
+    [InlineData(float.PositiveInfinity)]
+    public void SetGoods_WithAGoalThatIsNotFinite_Throws(float amount) {
+        Sheet sheet = CreateGroup();
+
+        _ = Assert.Throws<ArgumentOutOfRangeException>(() => sheet.group.SetGoods(Ash(), LinkAlgorithm.Match, amount));
+        Assert.Empty(sheet.group.goods);
     }
 
     [Fact]
