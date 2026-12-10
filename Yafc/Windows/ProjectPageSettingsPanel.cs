@@ -21,6 +21,9 @@ public class ProjectPageSettingsPanel : PseudoScreen {
     private SelectedSurface selectedSurface;
     private readonly bool includeSurface;
     private FactorioObject? icon;
+    private PageGroup? selectedGroup;
+    private bool newGroup;
+    private string newGroupName = "";
     private readonly Action<string, FactorioObject?, SelectedSurface>? callback;
 
     private ProjectPageSettingsPanel(ProjectPage? editingPage, bool includeSurface, Action<string, FactorioObject?, SelectedSurface>? callback) {
@@ -30,6 +33,7 @@ public class ProjectPageSettingsPanel : PseudoScreen {
         editingTable = editingPage?.content as ProductionTable;
         this.includeSurface = includeSurface;
         selectedSurface = editingTable?.selectedSurface ?? new();
+        selectedGroup = editingPage?.group;
 
         this.callback = callback;
     }
@@ -47,7 +51,51 @@ public class ProjectPageSettingsPanel : PseudoScreen {
         if (includeSurface && gui.BuildSurfaceButton(selectedSurface, LSs.ProductionPageCraftHeader)) {
             SelectSurfaceScreen.Show(selectedSurface, LSs.ClearRootSurfaceSelection, setSurface);
         }
+
+        if (editingTable != null) {
+            BuildGroupSelection(gui);
+        }
     }
+
+    private void BuildGroupSelection(ImGui gui) {
+        using (gui.EnterGroup(default)) {
+            gui.spacing = 0.2f;
+
+            using (gui.EnterRowWithHelpIcon(LSs.PageSettingsGroupHint)) {
+                gui.BuildText(LSs.PageSettingsGroup);
+            }
+
+            if (gui.BuildRadioButton(LSs.PageSettingsNoGroup, selectedGroup == null && !newGroup)) {
+                selectGroup(null);
+            }
+
+            foreach (var group in Project.current.pageGroups) {
+                if (gui.BuildRadioButton(group.name, selectedGroup == group && !newGroup)) {
+                    selectGroup(group);
+                }
+            }
+
+            using (gui.EnterRow()) {
+                if (gui.BuildRadioButton(LSs.PageSettingsNewGroup, newGroup)) {
+                    newGroup = true;
+                }
+
+                if (newGroup) {
+                    _ = gui.RemainingRow().BuildTextInput(newGroupName, out newGroupName, LSs.PageSettingsNewGroupHint);
+                }
+            }
+        }
+
+        void selectGroup(PageGroup? group) {
+            selectedGroup = group;
+            newGroup = false;
+        }
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> if the settings can be applied: the page has a name, and a new group has a name.
+    /// </summary>
+    private bool CanApply() => !string.IsNullOrEmpty(name) && (!newGroup || !string.IsNullOrEmpty(newGroupName));
 
     public static void ShowEdit(ProjectPage page)
         => MainScreen.Instance.ShowPseudoScreen(new ProjectPageSettingsPanel(page, page.content is ProductionTable, null));
@@ -68,7 +116,7 @@ public class ProjectPageSettingsPanel : PseudoScreen {
                 ReturnPressed();
             }
 
-            if (editingPage != null && gui.BuildButton(LSs.Ok, active: !string.IsNullOrEmpty(name))) {
+            if (editingPage != null && gui.BuildButton(LSs.Ok, active: CanApply())) {
                 ReturnPressed();
             }
 
@@ -95,7 +143,7 @@ public class ProjectPageSettingsPanel : PseudoScreen {
     }
 
     protected override void ReturnPressed() {
-        if (string.IsNullOrEmpty(name)) {
+        if (!CanApply()) {
             // Prevent closing with an empty name
             return;
         }
@@ -110,6 +158,12 @@ public class ProjectPageSettingsPanel : PseudoScreen {
 
             if (editingTable != null && selectedSurface != editingTable.selectedSurface) {
                 editingTable.RecordUndo().selectedSurface = selectedSurface;
+            }
+
+            PageGroup? group = newGroup ? new PageGroup(editingPage.owner) { name = newGroupName } : selectedGroup;
+
+            if (editingTable != null && group != editingPage.group) {
+                editingPage.owner.SetPageGroup(editingPage, group);
             }
         }
 
