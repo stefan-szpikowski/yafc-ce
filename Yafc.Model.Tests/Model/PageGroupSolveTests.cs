@@ -153,6 +153,64 @@ public class PageGroupSolveTests {
         Assert.Empty(sheet.group.goods);
     }
 
+    // Each run of "recipe" imports 5 dummy_1 and 10 dummy_2, which only the producer page uses. The ash and the dummy_3 of "recipe2" come from
+    // the group's links, which constrain them, so it imports nothing. The recipes cost 1 per run without their imports.
+    [Theory]
+    [InlineData(2f, -3f, 11d)] // A negative cost counts as 0.
+    [InlineData(float.PositiveInfinity, 1f, 11d)] // An infinite cost counts as 0.
+    public void BuildGroupSolverModel_AddsTheCostOfImportsToTheRecipes(float dummy1Cost, float dummy2Cost, double expectedProducerCost) {
+        Sheet sheet = CreateGroup();
+        SetImportCosts(dummy1Cost, dummy2Cost);
+
+        SolverModel model = ProductionTable.BuildGroupSolverModel(sheet.group, [sheet.producerTable, sheet.consumerTable]);
+
+        Assert.Equal(expectedProducerCost, ColumnCost(model, sheet.producer), 4);
+        Assert.Equal(1d, ColumnCost(model, sheet.consumer), 4);
+    }
+
+    // With overconsumption, the ash that the producer does not make is imported: each run of "recipe2" imports 10 ash, which costs 5 each, and
+    // each run of "recipe" saves 3 of them.
+    [Fact]
+    public void BuildGroupSolverModel_LinkThatAllowsOverconsumption_CostsTheImportedGoods() {
+        Sheet sheet = CreateGroup();
+        SetImportCosts(2f, 0f);
+        sheet.group.SetGoods(Ash(), LinkAlgorithm.AllowOverConsumption, 0f);
+
+        SolverModel model = ProductionTable.BuildGroupSolverModel(sheet.group, [sheet.producerTable, sheet.consumerTable]);
+
+        Assert.Equal(11d - 15d, ColumnCost(model, sheet.producer), 4);
+        Assert.Equal(1d + 50d, ColumnCost(model, sheet.consumer), 4);
+    }
+
+    // The cost of a recipe that pays the flat price for its energy already includes it, so the imported electricity costs nothing more.
+    [Theory]
+    [InlineData(0f, true)]
+    [InlineData(0.5f, false)]
+    public void BuildGroupSolverModel_ImportedFuel_CostsOnlyWhenTheRecipeCostDoesNotIncludeTheEnergy(float energyCost, bool fuelCosts) {
+        Sheet sheet = CreateGroup();
+        SetImportCosts(2f, 0f);
+        CostAnalysis.Instance.cost[Database.goods.all.Single(g => g.name == "electricity")] = 1f;
+        Recipe recipe = (Recipe)Database.recipes.all.Single(r => r.name == "recipe");
+        CostAnalysis.Instance.recipeCostBreakdown[recipe] = CostAnalysis.Instance.recipeCostBreakdown[recipe] with { EnergyCost = energyCost };
+
+        SolverModel model = ProductionTable.BuildGroupSolverModel(sheet.group, [sheet.producerTable, sheet.consumerTable]);
+
+        double fuel = fuelCosts ? sheet.producer.parameters.fuelUsagePerSecondPerRecipe : 0;
+        Assert.True(sheet.producer.parameters.fuelUsagePerSecondPerRecipe > 0);
+        Assert.Equal(11d + fuel, ColumnCost(model, sheet.producer), 4);
+    }
+
+    private static void SetImportCosts(float dummy1Cost, float dummy2Cost) {
+        CostAnalysis.Instance.recipeCost[(Recipe)Database.recipes.all.Single(r => r.name == "recipe")] = 1f;
+        CostAnalysis.Instance.cost[Database.items.all.Single(g => g.name == "dummy_1")] = dummy1Cost;
+        CostAnalysis.Instance.cost[Database.items.all.Single(g => g.name == "dummy_2")] = dummy2Cost;
+        CostAnalysis.Instance.cost[Database.items.all.Single(g => g.name == "dummy_3")] = 7f;
+        CostAnalysis.Instance.cost[Database.items.all.Single(g => g.name == "ash")] = 5f;
+        CostAnalysis.Instance.cost[Database.goods.all.Single(g => g.name == "electricity")] = 0f;
+    }
+
+    private static double ColumnCost(SolverModel model, RecipeRow row) => model.columnCosts[model.recipes.FindIndex(r => r.RecipeRow == row)];
+
     private static IObjectWithQuality<Goods> Ash() => Database.items.all.Single(g => g.name == "ash").With(Quality.Normal);
 
     private sealed record Sheet(Project project, PageGroup group, ProjectPage producerPage, ProductionTable producerTable, RecipeRow producer,
