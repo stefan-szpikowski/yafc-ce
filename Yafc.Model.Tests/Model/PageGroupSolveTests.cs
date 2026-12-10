@@ -32,6 +32,8 @@ public class PageGroupSolveTests {
         Assert.Equal(-4.5f, Assert.Single(sheet.consumerTable.flow, f => f.goods == ash.goods).amount, 4);
         Assert.True(sheet.consumerTable.FindLink(ash.goods, out var found));
         Assert.Same(ash, found);
+        Assert.Same(ash, sheet.consumer.Ingredients.Single(i => i.Goods == ash.goods).Link);
+        Assert.Same(ash, sheet.producer.Products.Single(p => p.Goods == ash.goods).Link);
         Assert.Equal(ProductionLink.Flags.HasProductionAndConsumption, ash.flags);
     }
 

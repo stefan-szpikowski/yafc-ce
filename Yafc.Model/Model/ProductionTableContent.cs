@@ -220,9 +220,9 @@ public class ModuleTemplateBuilder {
 
 // Stores collection on ProductionLink recipe was linked to the previous computation
 internal class RecipeLinks {
-    public required ProductionLink?[] ingredients;
+    public required IProductionLink?[] ingredients;
     public ProductionQualityLink products = new();
-    public ProductionLink? fuel;
+    public IProductionLink? fuel;
 }
 
 /// <summary>
@@ -628,7 +628,7 @@ public sealed class RecipeRow : ModelObject<ProductionTable>, IGroupedElement<Pr
         this.recipe = recipe;
 
         links = new RecipeLinks {
-            ingredients = recipe is null ? [] : new ProductionLink[recipe.target.ingredients.Length],
+            ingredients = recipe is null ? [] : new IProductionLink[recipe.target.ingredients.Length],
         };
     }
 
@@ -1018,13 +1018,13 @@ public sealed record SelectedSurface {
 /// <summary>
 /// An ingredient for a recipe row, as reported to the UI.
 /// </summary>
-public record RecipeRowIngredient(IObjectWithQuality<Goods>? Goods, float Amount, ProductionLink? Link, Goods[]? Variants) {
+public record RecipeRowIngredient(IObjectWithQuality<Goods>? Goods, float Amount, IProductionLink? Link, Goods[]? Variants) {
     /// <summary>
     /// Convert from a <see cref="SolverIngredient"/> (the form initially generated when reporting ingredients) to a
     /// <see cref="RecipeRowIngredient"/>.
     /// </summary>
     internal static RecipeRowIngredient FromSolver(SolverIngredient value)
-        => new(value.Goods, value.Amount, value.Link as ProductionLink, value.Variants);
+        => new(value.Goods, value.Amount, value.Link, value.Variants);
 }
 
 /// <summary>
