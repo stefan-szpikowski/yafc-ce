@@ -1673,27 +1673,7 @@ goodsHaveNoProduction:;
     /// keeps them on the page instead.
     /// </summary>
     private void BuildGroupLinkSettings(ImGui gui, PageGroup group, IObjectWithQuality<Goods> goods, ProductionTable context) {
-        gui.BuildGroupName(group);
-        gui.BuildText(LSs.GroupLinkDropdownLinked.L(goods.target.locName), TextBlockDisplayStyle.WrappedText);
-        // The menu may stay open while the group solves again, so it shows the settings, not the link of the last solve.
-        GroupGoods? settings = group.GetGoods(goods);
-        LinkAlgorithm algorithm = settings?.algorithm ?? LinkAlgorithm.Match;
-        float goal = settings?.amount ?? 0;
-
-        gui.BuildText(LSs.GroupLinkAlgorithm);
-
-        if (gui.BuildGroupAlgorithm(algorithm, out var newAlgorithm)) {
-            group.SetGoods(goods, newAlgorithm, goal);
-        }
-
-        using (gui.EnterRowWithHelpIcon(LSs.GroupLinkGoalHint)) {
-            gui.BuildText(LSs.GroupLinkGoal, topOffset: 0.5f);
-            DisplayAmount amount = new(goal, goods.target.flowUnitOfMeasure);
-
-            if (gui.BuildFloatInput(amount, TextBoxDisplayStyle.DefaultTextInput)) {
-                group.SetGoods(goods, algorithm, amount.Value);
-            }
-        }
+        gui.BuildGroupGoodsSettings(group, goods);
 
         if (goods.target.isLinkable && gui.BuildButton(LSs.GroupLinkCreateLocalLink).WithTooltip(gui, LSs.GroupLinkCreateLocalLinkHint) && gui.CloseDropdown()) {
             RebuildIf(context.CreateLink(goods));

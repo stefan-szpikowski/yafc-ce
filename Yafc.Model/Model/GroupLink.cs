@@ -44,6 +44,14 @@ public sealed class GroupLink : IProductionLink {
             if (lostProducerOrConsumer) {
                 yield return flags.HasFlags(ProductionLink.Flags.HasProduction) ? LSs.LinkWarningNoConsumption : LSs.LinkWarningNoProduction;
             }
+
+            if (flags.HasFlags(ProductionLink.Flags.ChildNotMatched)) {
+                yield return LSs.LinkWarningUnmatchedNestedLink;
+            }
+
+            if (flags.HasFlags(ProductionLink.Flags.LinkRecursiveNotMatched)) {
+                yield return notMatchedFlow <= 0f ? LSs.LinkWarningNegativeFeedback : LSs.LinkWarningNeedsOverproduction;
+            }
         }
     }
 

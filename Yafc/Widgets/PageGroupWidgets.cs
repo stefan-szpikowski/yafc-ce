@@ -70,7 +70,8 @@ public static class PageGroupWidgets {
             }
 
             foreach (var (part, isName) in parts) {
-                gui.BuildText(part, new TextBlockDisplayStyle(font, Color: isName ? SchemeColor.Primary : SchemeColor.None));
+                // PrimaryAlt is the accent color that stands out from the background in both the light and the dark theme.
+                gui.BuildText(part, new TextBlockDisplayStyle(font, Color: isName ? SchemeColor.PrimaryAlt : SchemeColor.None));
             }
         }
     }
@@ -80,6 +81,33 @@ public static class PageGroupWidgets {
     /// </summary>
     public static void BuildGroupName(this ImGui gui, PageGroup group)
         => gui.BuildTextWithNames(LSs.GroupLinkGroup.L(NamePlaceholder(0)), null, false, group.name);
+
+    /// <summary>
+    /// Draws the settings of <paramref name="goods"/> in <paramref name="group"/>, for a menu: the name of the group, the algorithm and the goal.
+    /// </summary>
+    public static void BuildGroupGoodsSettings(this ImGui gui, PageGroup group, IObjectWithQuality<Goods> goods) {
+        gui.BuildGroupName(group);
+        gui.BuildText(LSs.GroupLinkDropdownLinked.L(goods.target.locName), TextBlockDisplayStyle.WrappedText);
+        // The menu may stay open while the group solves again, so it shows the settings, not the link of the last solve.
+        GroupGoods? settings = group.GetGoods(goods);
+        LinkAlgorithm algorithm = settings?.algorithm ?? LinkAlgorithm.Match;
+        float goal = settings?.amount ?? 0;
+
+        gui.BuildText(LSs.GroupLinkAlgorithm);
+
+        if (gui.BuildGroupAlgorithm(algorithm, out var newAlgorithm)) {
+            group.SetGoods(goods, newAlgorithm, goal);
+        }
+
+        using (gui.EnterRowWithHelpIcon(LSs.GroupLinkGoalHint)) {
+            gui.BuildText(LSs.GroupLinkGoal, topOffset: 0.5f);
+            DisplayAmount amount = new(goal, goods.target.flowUnitOfMeasure);
+
+            if (gui.BuildFloatInput(amount, TextBoxDisplayStyle.DefaultTextInput)) {
+                group.SetGoods(goods, algorithm, amount.Value);
+            }
+        }
+    }
 
     /// <summary>
     /// Returns the name of <paramref name="algorithm"/>, as the choice of <see cref="BuildGroupAlgorithm"/> shows it.

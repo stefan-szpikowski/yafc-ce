@@ -161,6 +161,20 @@ public class PageGroupSolveTests {
         Assert.False(Assert.Single(sheet.group.links, l => l.goods == Ash()).lostProducerOrConsumer);
     }
 
+    // A group link explains why it is not matched, like a link of a page.
+    [Theory]
+    [InlineData(ProductionLink.Flags.ChildNotMatched, 0f, "link-warning-unmatched-nested-link")]
+    [InlineData(ProductionLink.Flags.LinkRecursiveNotMatched, -1f, "link-warning-negative-feedback")]
+    [InlineData(ProductionLink.Flags.LinkRecursiveNotMatched, 1f, "link-warning-needs-overproduction")]
+    public void LinkWarnings_OfALinkThatIsNotMatched_ExplainWhy(ProductionLink.Flags flag, float notMatchedFlow, string expectedKey) {
+        Sheet sheet = CreateGroup();
+        IProductionLink link = sheet.group.AddLink(Ash());
+        link.flags = ProductionLink.Flags.HasProductionAndConsumption | ProductionLink.Flags.LinkNotMatched | flag;
+        link.notMatchedFlow = notMatchedFlow;
+
+        Assert.Equal([new LocalizableString0("yafc." + expectedKey).L()], link.LinkWarnings);
+    }
+
     // An infinite or NaN goal cannot be saved.
     [Theory]
     [InlineData(float.NaN)]
