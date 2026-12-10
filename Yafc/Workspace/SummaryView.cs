@@ -117,13 +117,15 @@ public class SummaryView : ProjectPageView<Summary> {
 
         private void BuildGroup(ImGui gui, PageGroup group) {
             using var grid = gui.EnterInlineGrid(ElementWidth, ElementSpacing);
+            bool onlyIssues = view.model?.showOnlyIssues == true;
 
             foreach ((string name, _, _) in view.GoodsToDisplay()) {
                 grid.Next();
                 GroupLink? link = group.links.FirstOrDefault(l => l.goods.QualityName() == name);
 
-                if (link != null) {
-                    DrawGroupGoods(gui, group, link);
+                // With only the issues, goods without a goal are shown only if they lost their producer or consumer.
+                if (link != null && (!onlyIssues || link.lostProducerOrConsumer || group.GetGoods(link.goods)?.amount is not (null or 0))) {
+                    DrawGroupGoods(gui, group, link, view.groupFlows.GetValueOrDefault((group, name)));
                 }
                 else {
                     _ = gui.AllocateRect(0f, view.rowHeight);
@@ -134,26 +136,34 @@ public class SummaryView : ProjectPageView<Summary> {
         /// <summary>
         /// Draws goods that a group links, with the goal of the group, which the player can edit. A click opens the choice of the algorithm.
         /// </summary>
-        private static void DrawGroupGoods(ImGui gui, PageGroup group, GroupLink link) {
+        /// <param name="flows">How much the pages of the group make and use of the goods.</param>
+        private static void DrawGroupGoods(ImGui gui, PageGroup group, GroupLink link, (float made, float used) flows) {
             SchemeColor iconColor = link.lostProducerOrConsumer ? SchemeColor.Error : link.isConstraint ? SchemeColor.Secondary : SchemeColor.None;
             GroupGoods? settings = group.GetGoods(link.goods);
             LinkAlgorithm algorithm = settings?.algorithm ?? LinkAlgorithm.Match;
             float goal = settings?.amount ?? 0;
+            UnitOfMeasure unit = link.goods.target.flowUnitOfMeasure;
             ObjectTooltipOptions tooltipOptions = new() {
                 DrawBelowHeader = gui => {
-                    gui.BuildText(LSs.GroupLinkAlgorithm + " " + PageGroupWidgets.AlgorithmName(algorithm), TextBlockDisplayStyle.WrappedText);
+                    gui.BuildText(LSs.SummaryGroupLink.L(PageGroupWidgets.AlgorithmName(algorithm)), TextBlockDisplayStyle.WrappedText);
+                    gui.BuildText(LSs.SummaryGroupFlows.L(DataUtils.FormatAmount(flows.made, unit), DataUtils.FormatAmount(flows.used, unit)),
+                        TextBlockDisplayStyle.WrappedText);
 
-                    foreach (string warning in link.LinkWarnings) {
-                        gui.BuildText(warning, TextBlockDisplayStyle.ErrorText);
+                    if (link.lostProducerOrConsumer) {
+                        string lost = link.flags.HasFlags(ProductionLink.Flags.HasProduction) ? LSs.SummaryGroupLostConsumption : LSs.SummaryGroupLostProduction;
+                        gui.BuildText(lost, TextBlockDisplayStyle.ErrorText);
                     }
+
+                    gui.AllocateSpacing();
                 }
             };
 
             gui.allocator = RectAllocator.Stretch;
             gui.spacing = 0f;
-            DisplayAmount amount = new(goal, link.goods.target.flowUnitOfMeasure);
+            DisplayAmount amount = new(goal, unit);
+            // Without the mouse wheel, scrolling the summary does not change the goals.
             GoodsWithAmountEvent evt = gui.BuildFactorioObjectWithEditableAmount(link.goods, amount, ButtonDisplayStyle.ProductionTableScaled(iconColor),
-                tooltipOptions: tooltipOptions);
+                allowScroll: false, tooltipOptions: tooltipOptions);
 
             if (evt == GoodsWithAmountEvent.TextEditing) {
                 group.SetGoods(link.goods, algorithm, amount.Value);
@@ -197,8 +207,21 @@ public class SummaryView : ProjectPageView<Summary> {
 
             gui.allocator = RectAllocator.Stretch;
             gui.spacing = 0f;
-            DisplayAmount amount = new(element.amount, element.goods.target.flowUnitOfMeasure);
-            GoodsWithAmountEvent evt = gui.BuildFactorioObjectWithEditableAmount(element.goods, amount, ButtonDisplayStyle.ProductionTableScaled(iconColor));
+            UnitOfMeasure unit = element.goods.target.flowUnitOfMeasure;
+            DisplayAmount amount = new(element.amount, unit);
+            ObjectTooltipOptions tooltipOptions = default;
+
+            if (iconColor == SchemeColor.Error) {
+                string explanation = element.amount > 0 ? LSs.SummaryGoalNotMatched.L(DataUtils.FormatAmount(goodInfo.sum, unit))
+                    : LSs.SummaryInputGoalNotMatched.L(DataUtils.FormatAmount(goodInfo.extraProduced, unit));
+                tooltipOptions.DrawBelowHeader = gui => {
+                    gui.BuildText(explanation, TextBlockDisplayStyle.ErrorText);
+                    gui.AllocateSpacing();
+                };
+            }
+
+            GoodsWithAmountEvent evt = gui.BuildFactorioObjectWithEditableAmount(element.goods, amount, ButtonDisplayStyle.ProductionTableScaled(iconColor),
+                tooltipOptions: tooltipOptions);
 
             if (evt == GoodsWithAmountEvent.TextEditing && amount.Value != 0) {
                 _ = SetProviderAmount(element, page, amount.Value);
@@ -226,7 +249,19 @@ public class SummaryView : ProjectPageView<Summary> {
 
             gui.allocator = RectAllocator.Stretch;
             gui.spacing = 0f;
-            _ = gui.BuildFactorioObjectWithAmount(flow.goods, new(-flow.amount, flow.goods.target.flowUnitOfMeasure), ButtonDisplayStyle.ProductionTableScaled(iconColor));
+            ObjectTooltipOptions tooltipOptions = default;
+
+            if (iconColor != SchemeColor.None) {
+                string explanation = iconColor == SchemeColor.Green ? LSs.SummaryExtraEnough : LSs.SummaryExtraNotEnough;
+                TextBlockDisplayStyle style = iconColor == SchemeColor.Green ? TextBlockDisplayStyle.WrappedText : TextBlockDisplayStyle.ErrorText;
+                tooltipOptions.DrawBelowHeader = gui => {
+                    gui.BuildText(explanation, style);
+                    gui.AllocateSpacing();
+                };
+            }
+
+            _ = gui.BuildFactorioObjectWithAmount(flow.goods, new(-flow.amount, flow.goods.target.flowUnitOfMeasure), ButtonDisplayStyle.ProductionTableScaled(iconColor),
+                tooltipOptions: tooltipOptions);
         }
 
         internal static Task SetProviderAmount(ProductionLink element, ProjectPage page, float newAmount) {
@@ -261,6 +296,8 @@ public class SummaryView : ProjectPageView<Summary> {
     private readonly HashSet<ProjectPage> subscribedPages = [];
 
     private Dictionary<string, GoodDetails> allGoods = [];
+    /// <summary>How much the displayed pages of each group make and use of each goods that the group links.</summary>
+    private Dictionary<(PageGroup group, string goods), (float made, float used)> groupFlows = [];
 
     private IEnumerable<(string name, GoodDetails details, bool enoughProduced)> GoodsToDisplay() {
         foreach (KeyValuePair<string, GoodDetails> goodInfo in allGoods) {
@@ -380,6 +417,10 @@ public class SummaryView : ProjectPageView<Summary> {
 
         foreach (var group in project.pageGroups) {
             width = MathF.Max(width, gui.GetTextDimensions(out _, group.name).X + 1f); // The text input has a margin.
+        }
+
+        if (project.pageGroups.Count > 0) {
+            width = MathF.Max(width, gui.GetTextDimensions(out _, LSs.SummaryPagesOutsideGroups, Font.subheader).X);
         }
 
         // Include padding to perfectly match
@@ -542,6 +583,7 @@ public class SummaryView : ProjectPageView<Summary> {
 
     private void Recalculate(bool visualOnly) {
         Dictionary<string, GoodDetails> newGoods = [];
+        Dictionary<(PageGroup group, string goods), (float made, float used)> newGroupFlows = [];
 
         foreach (Guid displayPage in project.displayPages) {
             ProjectPage? page = project.FindPage(displayPage);
@@ -568,6 +610,12 @@ public class SummaryView : ProjectPageView<Summary> {
             }
 
             foreach (ProductionTableFlow flow in content.flow) {
+                if (flow.link is GroupLink groupLink) {
+                    var key = (groupLink.group, flow.goods.QualityName());
+                    (float made, float used) = newGroupFlows.GetValueOrDefault(key);
+                    newGroupFlows[key] = flow.amount > 0 ? (made + flow.amount, used) : (made, used - flow.amount);
+                }
+
                 if (flow.link is GroupLink { isConstraint: true }) {
                     // The group balances these goods.
                     continue;
@@ -607,6 +655,7 @@ public class SummaryView : ProjectPageView<Summary> {
         goodsColumn.width = (count * (ElementWidth + ElementSpacing)) - ElementSpacing;
 
         allGoods = newGoods;
+        groupFlows = newGroupFlows;
 
         Rebuild(visualOnly);
         leftScrollArea.RebuildContents();
