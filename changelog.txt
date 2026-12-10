@@ -22,7 +22,7 @@
 Version:
 Date:
     Features:
-        - Add page groups. The pages of a group are solved together, and the goods that a page does not link itself are linked across the group. The settings of a page choose its group.
+        - Add page groups. The pages of a group are solved together, and the goods that a page does not link itself are linked across the group. The settings of a page choose its group, and a window lets you choose what joining the group changes on the page.
     Fixes:
         - Fix pages that show an outdated error, or none, after the Legacy Summary solved them.
         - Fix the Legacy Summary keeping old amounts: an edit of it now updates the amounts of pages that changed earlier, and undoing a change of a multiplier restores the amounts.

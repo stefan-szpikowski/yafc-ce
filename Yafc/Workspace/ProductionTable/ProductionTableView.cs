@@ -2096,7 +2096,7 @@ goodsHaveNoProduction:;
                 using (gui.EnterRow(allocator: RectAllocator.RightRow)) {
                     if (i == 0 && help != null) {
                         gui.BuildIcon(Icon.Help, 1.25f, text);
-                        _ = gui.BuildButton(gui.lastRect, SchemeColor.None, SchemeColor.None).WithTooltip(gui, help);
+                        gui.AddTooltip(help);
                     }
 
                     foreach ((string label, Action action, string? tooltip) in buttons.Reverse()) {
@@ -2121,7 +2121,7 @@ goodsHaveNoProduction:;
                     gui.BuildText(rowText, TextBlockDisplayStyle.WrappedText, topOffset: buttons.Length > 0 ? BannerButtonPadding.top : 0f);
 
                     if (details != null) {
-                        _ = gui.BuildButton(gui.lastRect, SchemeColor.None, SchemeColor.None).WithTooltip(gui, details);
+                        gui.AddTooltip(details);
                     }
                 }
             }

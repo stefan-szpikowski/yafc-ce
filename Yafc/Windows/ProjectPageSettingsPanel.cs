@@ -184,7 +184,16 @@ public class ProjectPageSettingsPanel : PseudoScreen {
             }
 
             if (editingTable != null && group != editingPage.group) {
-                editingPage.owner.SetPageGroup(editingPage, group);
+                if (group == null) {
+                    editingPage.owner.SetPageGroup(editingPage, null);
+                }
+                else {
+                    // The settings panel closes first, so the choices of joining the group are shown on their own.
+                    Close();
+                    PageGroupJoinScreen.Show(editingPage, group);
+
+                    return;
+                }
             }
         }
 

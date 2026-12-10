@@ -184,6 +184,9 @@ public class SimpleDropDown : DropDownPanel {
 }
 
 public abstract class Tooltip : AttachedPanel {
+    /// <summary>Whether the tooltip is below its target, instead of beside it.</summary>
+    protected bool below;
+
     protected Tooltip(Padding padding, float width) : base(padding, width) => contents.mouseCapture = false;
     protected override bool ShouldBuild(ImGui source, Rect sourceRect, ImGui parent, Rect parentRect) {
         var window = source.window;
@@ -199,7 +202,7 @@ public abstract class Tooltip : AttachedPanel {
     protected override Vector2 CalculatePosition(ImGui gui, Rect targetRect, Vector2 contentSize) {
         float x, y;
 
-        if (targetRect.Bottom < 4) {
+        if (below || targetRect.Bottom < 4) {
             y = MathUtils.Clamp(targetRect.Bottom, 0f, gui.contentSize.Y - contentSize.Y);
             x = MathUtils.Clamp(targetRect.X, 0f, gui.contentSize.X - contentSize.X);
         }
@@ -215,8 +218,9 @@ public abstract class Tooltip : AttachedPanel {
 
 public class SimpleTooltip : Tooltip {
     private GuiBuilder? builder;
-    public void Show(GuiBuilder builder, ImGui gui, Rect rect, float width = 30f) {
+    public void Show(GuiBuilder builder, ImGui gui, Rect rect, float width = 30f, bool below = false) {
         this.width = width;
+        this.below = below;
         this.builder = builder;
         base.SetFocus(gui, rect);
     }

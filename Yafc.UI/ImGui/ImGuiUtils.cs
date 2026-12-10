@@ -259,6 +259,14 @@ public static class ImGuiUtils {
         return evt;
     }
 
+    /// <summary>Gives a tooltip to what was drawn last, if it is not a button.</summary>
+    /// <param name="below">Whether the tooltip is below what was drawn, instead of beside it.</param>
+    public static void AddTooltip(this ImGui gui, string tooltip, bool below = false) {
+        if (gui.BuildButton(gui.lastRect, SchemeColor.None, SchemeColor.None) == ButtonEvent.MouseOver) {
+            gui.ShowTooltip(gui.lastRect, tooltip, below: below);
+        }
+    }
+
     public static bool BuildCheckBox(this ImGui gui, string text, bool value, out bool newValue, SchemeColor color = SchemeColor.None,
         RectAllocator allocator = RectAllocator.LeftRow, string? tooltip = null, bool enabled = true) {
         if (color == SchemeColor.None) {
@@ -366,7 +374,8 @@ public static class ImGuiUtils {
 
     public static void ShowTooltip(this ImGui gui, Rect rect, GuiBuilder builder, float width = 20f) => gui.window?.ShowTooltip(gui, rect, builder, width);
 
-    public static void ShowTooltip(this ImGui gui, Rect rect, string text, float width = 20f) => gui.window?.ShowTooltip(gui, rect, x => x.BuildText(text, TextBlockDisplayStyle.WrappedText), width);
+    public static void ShowTooltip(this ImGui gui, Rect rect, string text, float width = 20f, bool below = false) =>
+        gui.window?.ShowTooltip(gui, rect, x => x.BuildText(text, TextBlockDisplayStyle.WrappedText), width, below);
 
     public static void ShowTooltip(this ImGui gui, GuiBuilder builder, float width = 20f) => gui.window?.ShowTooltip(gui, gui.lastRect, builder, width);
 

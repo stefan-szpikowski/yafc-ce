@@ -257,9 +257,9 @@ public abstract class Window : IDisposable {
     /// </summary>
     internal void ModifierKeysChanged() => tooltip?.Rebuild();
 
-    public void ShowTooltip(ImGui targetGui, Rect target, GuiBuilder builder, float width = 20f) {
+    public void ShowTooltip(ImGui targetGui, Rect target, GuiBuilder builder, float width = 20f, bool below = false) {
         simpleTooltip ??= new SimpleTooltip();
-        simpleTooltip.Show(builder, targetGui, target, width);
+        simpleTooltip.Show(builder, targetGui, target, width, below);
         ShowTooltip(simpleTooltip);
     }
 

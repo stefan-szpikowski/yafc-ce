@@ -75,6 +75,25 @@ public partial class ProductionTableFuelTests {
         AssertFlow(coalTable, "coal", 0.1875f);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PageGroupJoin_RowWithSeveralFuels_LinksAlsoAFuelThatItDoesNotBurnYet_UnlessItIsDisabled(bool enabled) {
+        Project project = LuaDependentTestHelper.GetProjectForLua();
+        (ProductionTable table, ProjectPage page) = ProductionTableTestHelper.CreatePage(project);
+        AddSmelter(table, "canister", "coal").enabled = enabled;
+        _ = CreateLink(table, "plate", 1f);
+        (ProductionTable coalTable, ProjectPage coalPage) = ProductionTableTestHelper.CreatePage(project);
+        AddRow(coalTable, "dig-coal", null, "assembling-machine-e1").fixedBuildings = 10f;
+        PageGroup group = CreatePageGroup(coalPage);
+        await page.RunSolveJob();
+        await coalPage.RunSolveJob();
+
+        PageGroupJoin join = new(page, group);
+
+        Assert.Equal(enabled ? ["coal"] : [], join.linkedGoods.Select(g => g.goods.target.name));
+    }
+
     [Fact]
     public async Task Solve_LinkedFuelWithoutSupply_CountsAsUnlinked() {
         (ProductionTable table, ProjectPage page) = CreatePage();
