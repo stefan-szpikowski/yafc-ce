@@ -74,6 +74,24 @@ public class PageGroupTests {
     }
 
     [Fact]
+    public void SetGoods_UndoRestoresTheOldSettings() {
+        (Project project, ProjectPage first, _) = CreateProject();
+        PageGroup group = new(project);
+        project.SetPageGroup(first, group);
+        IObjectWithQuality<Goods> goods = Database.items.all.First().With(Quality.Normal);
+        group.SetGoods(goods, LinkAlgorithm.AllowOverProduction, 1f);
+        project.undo.FlushPendingChanges();
+
+        group.SetGoods(goods, LinkAlgorithm.Match, 0f);
+        project.undo.FlushPendingChanges();
+        project.undo.PerformUndo();
+
+        GroupGoods settings = Assert.Single(group.goods);
+        Assert.Equal(LinkAlgorithm.AllowOverProduction, settings.algorithm);
+        Assert.Equal(1f, settings.amount);
+    }
+
+    [Fact]
     public void SetPageGroup_OfAPageThatIsNotAProductionPage_Throws() {
         (Project project, _, _) = CreateProject();
         ProjectPage summary = new(project, typeof(Summary));
@@ -87,6 +105,8 @@ public class PageGroupTests {
         (Project project, ProjectPage first, ProjectPage second) = CreateProject();
         PageGroup group = new(project) { name = "Nauvis" };
         project.SetPageGroup(first, group);
+        IObjectWithQuality<Goods> goods = Database.items.all.First().With(Quality.Normal);
+        group.SetGoods(goods, LinkAlgorithm.AllowOverConsumption, -2f);
 
         ErrorCollector collector = new();
         using MemoryStream stream = new();
@@ -97,6 +117,10 @@ public class PageGroupTests {
         PageGroup newGroup = Assert.Single(newProject.pageGroups);
         Assert.Equal(group.guid, newGroup.guid);
         Assert.Equal("Nauvis", newGroup.name);
+        GroupGoods newGoods = Assert.Single(newGroup.goods);
+        Assert.Equal(goods.QualityName(), newGoods.goods.QualityName());
+        Assert.Equal(LinkAlgorithm.AllowOverConsumption, newGoods.algorithm);
+        Assert.Equal(-2f, newGoods.amount);
         Assert.Same(newGroup, newProject.pages.Single(p => p.guid == first.guid).group);
         Assert.Null(newProject.pages.Single(p => p.guid == second.guid).group);
     }

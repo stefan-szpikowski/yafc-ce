@@ -102,7 +102,58 @@ public class PageGroupSolveTests {
         Assert.False(sheet.consumerTable.FindLink(sheet.producer.Products.Single(p => p.Goods.target.name == "ash").Goods, out _));
     }
 
-    private sealed record Sheet(Project project, ProjectPage producerPage, ProductionTable producerTable, RecipeRow producer,
+    [Fact]
+    public void Solve_GroupGoal_IsRequestedFromTheGroup() {
+        Sheet sheet = CreateGroup();
+        sheet.producer.fixedBuildings = 0f;
+        sheet.producerPage.SetActive();
+
+        sheet.group.SetGoods(Ash(), LinkAlgorithm.Match, 1.5f);
+        sheet.project.undo.FlushPendingChanges();
+
+        Assert.Equal(0.5, sheet.producer.recipesPerSecond, 6); // 3 ash per run.
+        Assert.Equal(0, sheet.consumer.recipesPerSecond, 6);
+        Assert.Equal(1.5f, Assert.Single(sheet.group.links, l => l.goods == Ash()).amount);
+    }
+
+    [Fact]
+    public void Solve_NegativeGroupGoal_IsImported() {
+        Sheet sheet = CreateGroup();
+        sheet.group.SetGoods(Ash(), LinkAlgorithm.Match, -2f);
+
+        sheet.producerPage.SetActive();
+
+        Assert.Equal(0.65, sheet.consumer.recipesPerSecond, 6); // 4.5 ash made and 2 imported.
+    }
+
+    // The producer makes 4.5 ash per second, but the consumer uses only 3.
+    [Theory]
+    [InlineData(LinkAlgorithm.Match, false)]
+    [InlineData(LinkAlgorithm.AllowOverProduction, true)]
+    public void Solve_GroupAlgorithm_DecidesWhetherTheGoodsMayBeOverproduced(LinkAlgorithm algorithm, bool solved) {
+        Sheet sheet = CreateGroup();
+        sheet.consumer.fixedBuildings = 2f;
+        sheet.group.SetGoods(Ash(), algorithm, 0f);
+
+        sheet.producerPage.SetActive();
+
+        Assert.Equal(solved, sheet.producerPage.modelError == null);
+        Assert.Equal(algorithm, Assert.Single(sheet.group.links, l => l.goods == Ash()).algorithm);
+    }
+
+    [Fact]
+    public void SetGoods_WithTheDefaultSettings_RemovesTheSettings() {
+        Sheet sheet = CreateGroup();
+        sheet.group.SetGoods(Ash(), LinkAlgorithm.AllowOverProduction, 1f);
+
+        sheet.group.SetGoods(Ash(), LinkAlgorithm.Match, 0f);
+
+        Assert.Empty(sheet.group.goods);
+    }
+
+    private static IObjectWithQuality<Goods> Ash() => Database.items.all.Single(g => g.name == "ash").With(Quality.Normal);
+
+    private sealed record Sheet(Project project, PageGroup group, ProjectPage producerPage, ProductionTable producerTable, RecipeRow producer,
         ProjectPage consumerPage, ProductionTable consumerTable, RecipeRow consumer);
 
     private static Sheet CreateGroup() {
@@ -118,7 +169,7 @@ public class PageGroupSolveTests {
         project.SetPageGroup(consumerPage, group);
         project.undo.FlushPendingChanges();
 
-        return new Sheet(project, producerPage, producerTable, producer, consumerPage, consumerTable, consumer);
+        return new Sheet(project, group, producerPage, producerTable, producer, consumerPage, consumerTable, consumer);
     }
 
     private static (ProjectPage page, ProductionTable table) CreatePage(Project project) {

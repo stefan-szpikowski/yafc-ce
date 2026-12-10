@@ -5,7 +5,7 @@ namespace Yafc.Model;
 public partial class ProductionTable {
     /// <summary>
     /// Prepares the root tables of the pages of <paramref name="group"/> for solving, and creates one <see cref="SolverModel"/> for all of them,
-    /// with a <see cref="GroupLink"/> for each goods that a page makes or uses without linking it itself.
+    /// with a <see cref="GroupLink"/> for each goods that a page makes or uses without linking it itself, and for each goods with group settings.
     /// </summary>
     internal static SolverModel BuildGroupSolverModel(PageGroup group, List<ProductionTable> tables) {
         List<ISolverRow> allRecipes = [];
@@ -38,6 +38,13 @@ public partial class ProductionTable {
                 if (goods.target.isLinkable && !recipe.FindLink(goods, out _)) {
                     allLinks.Add(group.AddLink(goods));
                 }
+            }
+        }
+
+        // A goal without producers or consumers still gets a link, so the group shows that nothing makes or uses its goods.
+        foreach (var goods in group.goods) {
+            if (!group.FindLink(goods.goods, out _)) {
+                allLinks.Add(group.AddLink(goods.goods));
             }
         }
 
