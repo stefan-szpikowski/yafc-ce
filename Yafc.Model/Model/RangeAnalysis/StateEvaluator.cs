@@ -259,32 +259,22 @@ internal sealed class LimitedLp : IDisposable {
             }
         }
 
-        constraints = new Constraint?[model.rowCount];
         budget = solver.MakeConstraint(0, 0, "imbalance");
         // "A requesting chest does not get its amount" describes every unbalanced state, so it is only named if no other link can carry the imbalance.
         double chestCost = 1000 * (1 + model.rowCosts.DefaultIfEmpty().Max());
-
-        for (int row = 0; row < constraints.Length; row++) {
-            if (model.rowKinds[row] == RangeRowKind.Free) {
-                continue;
-            }
-
-            var (min, max) = model.RowBounds(row, new double[model.chests.Length], RangeCopy.Real, -1);
-            Constraint constraint = solver.MakeConstraint(min * model.solverFactor, max * model.solverFactor, model.rowNames[row]);
-            Variable positive = solver.MakeNumVar(0, double.PositiveInfinity, "s+" + row);
-            Variable negative = solver.MakeNumVar(0, double.PositiveInfinity, "s-" + row);
-            constraint.SetCoefficient(positive, 1);
-            constraint.SetCoefficient(negative, -1);
-            budget.SetCoefficient(positive, 1);
-            budget.SetCoefficient(negative, 1);
+        constraints = Phase1Lp.AddSlackRows(solver, model, (row, slack) => {
+            budget.SetCoefficient(slack, 1);
 
             if (objective == LimitedObjective.ImbalanceCost) {
-                double cost = model.chestOfRow[row] >= 0 ? chestCost : model.rowCosts[row];
-                target.SetCoefficient(positive, cost);
-                target.SetCoefficient(negative, cost);
+                target.SetCoefficient(slack, model.chestOfRow[row] >= 0 ? chestCost : model.rowCosts[row]);
             }
+        });
 
-            constraints[row] = constraint;
+        for (int row = 0; row < constraints.Length; row++) {
+            if (constraints[row] is Constraint constraint) {
+                var (min, max) = model.RowBounds(row, new double[model.chests.Length], RangeCopy.Real, -1);
+                constraint.SetBounds(min * model.solverFactor, max * model.solverFactor);
+            }
         }
 
         for (int column = 0; column < vars.Length; column++) {

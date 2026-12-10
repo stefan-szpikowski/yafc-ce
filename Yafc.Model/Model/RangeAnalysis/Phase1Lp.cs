@@ -69,7 +69,7 @@ internal sealed class Phase1Lp : IDisposable {
             vars[column] = solver.MakeNumVar(0, double.PositiveInfinity, model.columnNames[column]);
         }
 
-        constraints = AddSlackRows(solver, model, slack => objective.SetCoefficient(slack, 1));
+        constraints = AddSlackRows(solver, model, (_, slack) => objective.SetCoefficient(slack, 1));
         double[] zeroChests = new double[model.chests.Length];
 
         for (int row = 0; row < constraints.Length; row++) {
@@ -89,8 +89,8 @@ internal sealed class Phase1Lp : IDisposable {
     /// Adds a constraint without bounds for each row of <paramref name="model"/> that is not free, with the slack variables s⁺ and s⁻
     /// (row + s⁺ - s⁻), and returns the constraints (<see langword="null"/> for the free rows).
     /// </summary>
-    /// <param name="slack">Receives each slack variable, to add it to the total imbalance.</param>
-    internal static Constraint?[] AddSlackRows(Solver solver, RangeModel model, Action<Variable> slack) {
+    /// <param name="slack">Receives the row and each of its slack variables, to add the variable to the total imbalance.</param>
+    internal static Constraint?[] AddSlackRows(Solver solver, RangeModel model, Action<int, Variable> slack) {
         Constraint?[] rows = new Constraint?[model.rowCount];
 
         for (int row = 0; row < rows.Length; row++) {
@@ -103,8 +103,8 @@ internal sealed class Phase1Lp : IDisposable {
             Variable negative = solver.MakeNumVar(0, double.PositiveInfinity, "s-" + row);
             constraint.SetCoefficient(positive, 1);
             constraint.SetCoefficient(negative, -1);
-            slack(positive);
-            slack(negative);
+            slack(row, positive);
+            slack(row, negative);
             rows[row] = constraint;
         }
 

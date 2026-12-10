@@ -49,7 +49,7 @@ internal sealed class ShareLp : IDisposable {
         solver.Objective().SetCoefficient(share, 1);
         solver.Objective().SetMaximization();
         Constraint budget = solver.MakeConstraint(0, model.threshold * model.solverFactor, "budget");
-        rows = Phase1Lp.AddSlackRows(solver, model, slack => budget.SetCoefficient(slack, 1));
+        rows = Phase1Lp.AddSlackRows(solver, model, (_, slack) => budget.SetCoefficient(slack, 1));
         deliveries = new Variable?[model.rowCount];
         minimums = new Constraint?[model.rowCount];
         gains = new Variable?[model.rowCount];
