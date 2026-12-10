@@ -1,4 +1,5 @@
 ﻿using System.Collections.Generic;
+using Yafc.I18n;
 
 namespace Yafc.Model;
 
@@ -12,6 +13,7 @@ public sealed class GroupLink : IProductionLink {
         this.goods = goods;
         algorithm = settings?.algorithm ?? LinkAlgorithm.Match;
         amount = settings?.amount ?? 0;
+        hasSettings = settings != null;
     }
 
     public PageGroup group { get; }
@@ -21,10 +23,29 @@ public sealed class GroupLink : IProductionLink {
     /// The goal of the group for these goods (see <see cref="GroupGoods.amount"/>).
     /// </summary>
     public float amount { get; }
+    /// <summary>
+    /// <see langword="true"/> if the group has settings (<see cref="GroupGoods"/>) for these goods.
+    /// </summary>
+    public bool hasSettings { get; }
+    /// <summary>
+    /// <see langword="true"/> if the group both makes and uses these goods (counting the goal), so this link constrains the solution.
+    /// Otherwise the group imports or exports the goods freely.
+    /// </summary>
+    public bool isConstraint => flags.HasFlags(ProductionLink.Flags.HasProductionAndConsumption);
+    /// <summary>
+    /// <see langword="true"/> if the goods have settings in the group, but nothing in the group makes or uses them, so the settings have no effect.
+    /// </summary>
+    public bool lostProducerOrConsumer => hasSettings && !isConstraint;
     public ProductionLink.Flags flags { get; internal set; }
     public float notMatchedFlow { get; internal set; }
     public HashSet<ISolverRow> capturedRecipes { get; } = [];
-    public IEnumerable<string> LinkWarnings => [];
+    public IEnumerable<string> LinkWarnings {
+        get {
+            if (lostProducerOrConsumer) {
+                yield return flags.HasFlags(ProductionLink.Flags.HasProduction) ? LSs.LinkWarningNoConsumption : LSs.LinkWarningNoProduction;
+            }
+        }
+    }
 
     ProductionLink.Flags IProductionLink.flags { get => flags; set => flags = value; }
     float IProductionLink.notMatchedFlow { get => notMatchedFlow; set => notMatchedFlow = value; }

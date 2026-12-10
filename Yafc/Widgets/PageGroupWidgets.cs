@@ -13,13 +13,19 @@ public static class PageGroupWidgets {
     ];
 
     /// <summary>
-    /// Draws the choice of the algorithm of a <see cref="GroupLink"/> in a row, and returns <see langword="true"/> if the player chose another one.
+    /// Draws the choice of the algorithm of a <see cref="GroupLink"/>, one option below another or all in a row, and returns
+    /// <see langword="true"/> if the player chose another one.
     /// </summary>
-    public static bool BuildGroupAlgorithm(this ImGui gui, LinkAlgorithm algorithm, out LinkAlgorithm newAlgorithm) {
+    public static bool BuildGroupAlgorithm(this ImGui gui, LinkAlgorithm algorithm, out LinkAlgorithm newAlgorithm, bool inRow = false) {
         bool changed;
         int newIndex;
 
-        using (gui.EnterRow()) {
+        if (inRow) {
+            using (gui.EnterRow()) {
+                changed = gui.BuildRadioGroup(AlgorithmOptions, (int)algorithm, out newIndex);
+            }
+        }
+        else {
             changed = gui.BuildRadioGroup(AlgorithmOptions, (int)algorithm, out newIndex);
         }
 

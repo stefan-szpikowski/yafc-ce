@@ -81,7 +81,7 @@ public class PageGroupJoinScreen : PseudoScreen {
             foreach (var choice in join.linkedGoods) {
                 _ = gui.BuildFactorioObjectButtonWithText(choice.goods, choice.onlyThisPage ? LSs.GroupJoinOnlyThisPage : null);
 
-                if (gui.BuildGroupAlgorithm(choice.algorithm, out var newAlgorithm)) {
+                if (gui.BuildGroupAlgorithm(choice.algorithm, out var newAlgorithm, inRow: true)) {
                     choice.algorithm = newAlgorithm;
                 }
             }

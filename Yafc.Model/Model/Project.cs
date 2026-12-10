@@ -275,6 +275,11 @@ public partial class Project : ModelObject {
         _ = this.RecordUndo();
         page.RecordUndo().groupGuid = group?.guid;
 
+        if (group != null) {
+            // The output chest mode does not work for pages in a group yet.
+            ((ProductionTable)page.content).rangeAnalysisEnabled = false;
+        }
+
         if (group != null && !pageGroups.Contains(group)) {
             pageGroups.Add(group);
         }

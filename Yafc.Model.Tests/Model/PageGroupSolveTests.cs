@@ -1,6 +1,7 @@
 ﻿using System.Linq;
 using System.Threading.Tasks;
 using Xunit;
+using Yafc.I18n;
 
 namespace Yafc.Model.Tests.Model;
 
@@ -141,6 +142,22 @@ public class PageGroupSolveTests {
 
         Assert.Equal(solved, sheet.producerPage.modelError == null);
         Assert.Equal(algorithm, Assert.Single(sheet.group.links, l => l.goods == Ash()).algorithm);
+    }
+
+    // Nothing in the group makes or uses dummy_1 with a goal, so its settings have no effect.
+    [Fact]
+    public void Solve_GoodsWithSettingsThatNothingMakes_ReportsTheLostProducer() {
+        Sheet sheet = CreateGroup();
+        IObjectWithQuality<Goods> dummy1 = Database.items.all.Single(g => g.name == "dummy_1").With(Quality.Normal);
+        sheet.group.SetGoods(dummy1, LinkAlgorithm.Match, 1f);
+        sheet.group.SetGoods(Ash(), LinkAlgorithm.AllowOverProduction, 0f);
+
+        sheet.producerPage.SetActive();
+
+        GroupLink lost = Assert.Single(sheet.group.links, l => l.goods == dummy1);
+        Assert.True(lost.lostProducerOrConsumer);
+        Assert.Equal([LSs.LinkWarningNoProduction.L()], lost.LinkWarnings);
+        Assert.False(Assert.Single(sheet.group.links, l => l.goods == Ash()).lostProducerOrConsumer);
     }
 
     [Fact]
