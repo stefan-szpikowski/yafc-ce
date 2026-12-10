@@ -69,9 +69,24 @@ public class ProjectPageSettingsPanel : PseudoScreen {
                 selectGroup(null);
             }
 
-            foreach (var group in Project.current.pageGroups) {
-                if (gui.BuildRadioButton(group.name, selectedGroup == group && !newGroup)) {
-                    selectGroup(group);
+            var groups = Project.current.pageGroups;
+
+            if (groups.Count > 0) {
+                using (gui.EnterRow()) {
+                    if (gui.BuildRadioButton(LSs.PageSettingsExistingGroup, selectedGroup != null && !newGroup)) {
+                        selectGroup(selectedGroup ?? groups[0]);
+                    }
+
+                    if (gui.BuildButton((selectedGroup ?? groups[0]).name, SchemeColor.Grey)) {
+                        gui.ShowDropDown(dropDown => {
+                            foreach (var group in groups) {
+                                if (dropDown.BuildContextMenuButton(group.name) && dropDown.CloseDropdown()) {
+                                    selectGroup(group);
+                                    Rebuild();
+                                }
+                            }
+                        });
+                    }
                 }
             }
 
