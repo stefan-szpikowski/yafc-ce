@@ -964,9 +964,14 @@ goodsHaveNoProduction:;
 
     public override float CalculateWidth() => flatHierarchyBuilder.width;
 
-    public static void CreateProductionSheet() => ProjectPageSettingsPanel.ShowCreate(true, (name, icon, surface) => {
+    public static void CreateProductionSheet() => ProjectPageSettingsPanel.ShowCreate(true, (name, icon, surface, group) => {
         var page = MainScreen.Instance.AddProjectPage(name, icon, typeof(ProductionTable), true, true);
         ((ProductionTable)(page.content)).selectedSurface = surface;
+
+        // A new page has no links or recipes, so joining the group has nothing to choose.
+        if (group != null) {
+            page.owner.SetPageGroup(page, group);
+        }
     });
 
     private static readonly IComparer<Goods> DefaultVariantOrdering =

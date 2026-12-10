@@ -19,17 +19,23 @@ public class ProjectPageSettingsPanel : PseudoScreen {
     private readonly ProductionTable? editingTable;
     private string name;
     private SelectedSurface selectedSurface;
-    private readonly bool includeSurface;
+    private readonly bool isProductionPage;
     private FactorioObject? icon;
-    private readonly Action<string, FactorioObject?, SelectedSurface>? callback;
+    private PageGroup? selectedGroup;
+    private bool newGroup;
+    private string newGroupName = "";
+    private readonly Action<string, FactorioObject?, SelectedSurface, PageGroup?>? callback;
 
-    private ProjectPageSettingsPanel(ProjectPage? editingPage, bool includeSurface, Action<string, FactorioObject?, SelectedSurface>? callback) {
+    private ProjectPageSettingsPanel(ProjectPage? editingPage, bool isProductionPage,
+        Action<string, FactorioObject?, SelectedSurface, PageGroup?>? callback) {
+
         this.editingPage = editingPage;
         name = editingPage?.name ?? "";
         icon = editingPage?.icon;
         editingTable = editingPage?.content as ProductionTable;
-        this.includeSurface = includeSurface;
+        this.isProductionPage = isProductionPage;
         selectedSurface = editingTable?.selectedSurface ?? new();
+        selectedGroup = editingPage?.group;
 
         this.callback = callback;
     }
@@ -44,16 +50,79 @@ public class ProjectPageSettingsPanel : PseudoScreen {
             gui.DrawText(gui.lastRect, LSs.PageSettingsIconHint, RectAlignment.Middle);
         }
 
-        if (includeSurface && gui.BuildSurfaceButton(selectedSurface, LSs.ProductionPageCraftHeader)) {
-            SelectSurfaceScreen.Show(selectedSurface, LSs.ClearRootSurfaceSelection, setSurface);
+        if (isProductionPage) {
+            if (gui.BuildSurfaceButton(selectedSurface, LSs.ProductionPageCraftHeader)) {
+                SelectSurfaceScreen.Show(selectedSurface, LSs.ClearRootSurfaceSelection, setSurface);
+            }
+
+            BuildGroupSelection(gui);
         }
     }
+
+    private void BuildGroupSelection(ImGui gui) {
+        using (gui.EnterGroup(default)) {
+            gui.spacing = 0.2f;
+
+            using (gui.EnterRowWithHelpIcon(LSs.PageSettingsGroupHint)) {
+                gui.BuildText(LSs.PageSettingsGroup);
+            }
+
+            if (gui.BuildRadioButton(LSs.PageSettingsNoGroup, selectedGroup == null && !newGroup)) {
+                selectGroup(null);
+            }
+
+            List<PageGroup> groups = Project.current.pageGroups;
+
+            if (groups.Count > 0) {
+                PageGroup existingGroup = selectedGroup ?? groups[0];
+
+                using (gui.EnterRow()) {
+                    if (gui.BuildRadioButton(LSs.PageSettingsExistingGroup, selectedGroup != null && !newGroup)) {
+                        selectGroup(existingGroup);
+                    }
+
+                    if (gui.BuildButton(existingGroup.name, SchemeColor.Grey)) {
+                        gui.ShowDropDown(dropDown => {
+                            foreach (PageGroup group in groups) {
+                                if (dropDown.BuildContextMenuButton(group.name) && dropDown.CloseDropdown()) {
+                                    selectGroup(group);
+                                    Rebuild();
+                                }
+                            }
+                        });
+                    }
+                }
+            }
+
+            using (gui.EnterRow()) {
+                if (gui.BuildRadioButton(LSs.PageSettingsNewGroup, newGroup)) {
+                    newGroup = true;
+                }
+
+                if (newGroup) {
+                    _ = gui.RemainingRow().BuildTextInput(newGroupName, out newGroupName, LSs.PageSettingsNewGroupHint);
+                }
+            }
+        }
+
+        void selectGroup(PageGroup? group) {
+            selectedGroup = group;
+            newGroup = false;
+        }
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> if the settings can be applied: the page has a name, and a new group has a name.
+    /// </summary>
+    private bool CanApply() => !string.IsNullOrEmpty(name) && (!newGroup || !string.IsNullOrEmpty(newGroupName));
 
     public static void ShowEdit(ProjectPage page)
         => MainScreen.Instance.ShowPseudoScreen(new ProjectPageSettingsPanel(page, page.content is ProductionTable, null));
 
-    public static void ShowCreate(bool includeSurface, Action<string, FactorioObject?, SelectedSurface>? callback = null)
-        => MainScreen.Instance.ShowPseudoScreen(new ProjectPageSettingsPanel(null, includeSurface, callback));
+    /// <param name="callback">Creates the page with the chosen name, icon, surface and group (a new group is not added to the project yet).
+    /// </param>
+    public static void ShowCreate(bool isProductionPage, Action<string, FactorioObject?, SelectedSurface, PageGroup?>? callback = null)
+        => MainScreen.Instance.ShowPseudoScreen(new ProjectPageSettingsPanel(null, isProductionPage, callback));
 
     public override void Build(ImGui gui) {
         gui.spacing = 2f;
@@ -64,11 +133,11 @@ public class ProjectPageSettingsPanel : PseudoScreen {
         }, result => selectedSurface = result);
 
         using (gui.EnterRow(0.5f, RectAllocator.RightRow)) {
-            if (editingPage == null && gui.BuildButton(LSs.Create, active: !string.IsNullOrEmpty(name))) {
+            if (editingPage == null && gui.BuildButton(LSs.Create, active: CanApply())) {
                 ReturnPressed();
             }
 
-            if (editingPage != null && gui.BuildButton(LSs.Ok, active: !string.IsNullOrEmpty(name))) {
+            if (editingPage != null && gui.BuildButton(LSs.Ok, active: CanApply())) {
                 ReturnPressed();
             }
 
@@ -95,12 +164,14 @@ public class ProjectPageSettingsPanel : PseudoScreen {
     }
 
     protected override void ReturnPressed() {
-        if (string.IsNullOrEmpty(name)) {
+        if (!CanApply()) {
             // Prevent closing with an empty name
             return;
         }
+        PageGroup? group = newGroup ? new PageGroup(Project.current) { name = newGroupName } : selectedGroup;
+
         if (editingPage is null) {
-            callback?.Invoke(name, icon, selectedSurface);
+            callback?.Invoke(name, icon, selectedSurface, group);
         }
         else {
             if (editingPage.name != name || editingPage.icon != icon) {
@@ -110,6 +181,10 @@ public class ProjectPageSettingsPanel : PseudoScreen {
 
             if (editingTable != null && selectedSurface != editingTable.selectedSurface) {
                 editingTable.RecordUndo().selectedSurface = selectedSurface;
+            }
+
+            if (editingTable != null && group != editingPage.group) {
+                editingPage.owner.SetPageGroup(editingPage, group);
             }
         }
 

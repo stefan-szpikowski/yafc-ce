@@ -418,7 +418,7 @@ public partial class MainScreen : WindowMain, IKeyboardFocus, IProgress<(string,
         }
 
         if (gui.BuildContextMenuButton(LSs.MenuLegacySummary) && gui.CloseDropdown()) {
-            ProjectPageSettingsPanel.ShowCreate(false, (name, icon, _) => Instance.AddProjectPage(name, icon, typeof(ProductionSummary), true, true));
+            ProjectPageSettingsPanel.ShowCreate(false, (name, icon, _, _) => Instance.AddProjectPage(name, icon, typeof(ProductionSummary), true, true));
         }
 
         if (gui.BuildContextMenuButton(LSs.Neie, LSs.ShortcutCtrlX.L(ImGuiUtils.ScanToString(SDL.SDL_Scancode.SDL_SCANCODE_N))) && gui.CloseDropdown()) {
