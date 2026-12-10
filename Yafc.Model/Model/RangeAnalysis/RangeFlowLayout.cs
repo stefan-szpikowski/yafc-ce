@@ -110,12 +110,13 @@ internal sealed class RangeFlowLayout {
     }
 
     /// <summary>
-    /// Creates the layout of a sheet that was just built for its solve (the links have their flags, and the rows their parameters).
+    /// Creates the layout of a sheet, or of the pages of a group, that was just built for its solve (the links have their flags, and the rows
+    /// their parameters).
     /// </summary>
-    /// <param name="root">The root table of the sheet.</param>
+    /// <param name="roots">The root tables of the sheet or of the pages of the group.</param>
     /// <param name="model">The linear program of the sheet.</param>
     /// <param name="chests">The chests of the range analysis (without the desired products whose minimum equals their amount).</param>
-    public static RangeFlowLayout Create(ProductionTable root, SolverModel model, RangeChest[] chests) {
+    public static RangeFlowLayout Create(IEnumerable<ProductionTable> roots, SolverModel model, RangeChest[] chests) {
         RecipeRow?[] columnRows = [.. model.recipes.Select(r => r.RecipeRow)];
         Dictionary<RecipeRow, int> columnOf = [];
 
@@ -125,11 +126,11 @@ internal sealed class RangeFlowLayout {
             }
         }
 
-        Dictionary<ProductionLink, int> chestOf = [];
+        Dictionary<IOutputChest, int> chestOf = [];
 
         for (int i = 0; i < chests.Length; i++) {
-            if (chests[i].link is ProductionLink link) {
-                chestOf[link] = i;
+            if (chests[i].link is IOutputChest chest) {
+                chestOf[chest] = i;
             }
         }
 
@@ -143,9 +144,10 @@ internal sealed class RangeFlowLayout {
                 index = entries.Count;
                 entryIndex[(table, goods)] = index;
                 entries.Add((table, goods));
-                // Like the summary of the table (ProductionTableView.BuildTableProducts), which subtracts the amount of the link it finds.
-                (int, double) linkAmount = !table.FindLink(goods, out IProductionLink? link) ? (-1, 0)
-                    : link is ProductionLink productionLink && chestOf.TryGetValue(productionLink, out int chest) ? (chest, 0) : (-1, link.amount);
+                // Like the summary of the table (ProductionTableView.BuildTableProducts), which subtracts the amount of the link it finds, but not
+                // a goal of a page group.
+                (int, double) linkAmount = !table.FindLink(goods, out IProductionLink? link) || link is GroupLink ? (-1, 0)
+                    : ProductionTable.ChestOf(link) is IOutputChest goal && chestOf.TryGetValue(goal, out int chest) ? (chest, 0) : (-1, link.amount);
                 linkAmounts.Add(linkAmount);
             }
 
@@ -185,7 +187,9 @@ internal sealed class RangeFlowLayout {
             }
         }
 
-        AddTable(root, null);
+        foreach (var root in roots) {
+            AddTable(root, null);
+        }
 
         return new RangeFlowLayout(columnRows, [.. entries], [.. linkAmounts],
             [.. flows.Select(f => f.Where(x => x.Value != 0).OrderBy(x => x.Key).Select(x => (x.Key, x.Value)).ToArray())]);

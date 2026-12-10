@@ -111,15 +111,18 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
     /// <summary>
     /// Returns the amount of a link in the state that the sheet shows: in a <see cref="scenario"/>, a full chest has its minimum.
     /// </summary>
-    public float ShownAmount(IProductionLink link) {
-        IOutputChest? chest = link switch {
-            ProductionLink productionLink => productionLink,
-            GroupLink groupLink => groupLink.group.GetGoods(groupLink.goods),
-            _ => null,
-        };
+    public float ShownAmount(IProductionLink link)
+        => ChestOf(link) is IOutputChest chest && rootTable.scenario?.IsFull(chest) == true ? chest.rangeMin : link.amount;
 
-        return chest != null && rootTable.scenario?.IsFull(chest) == true ? chest.rangeMin : link.amount;
-    }
+    /// <summary>
+    /// Returns the goal of <paramref name="link"/> that may be an output chest: a <see cref="ProductionLink"/> itself, or the
+    /// <see cref="GroupGoods"/> of a <see cref="GroupLink"/>; <see langword="null"/> for other links.
+    /// </summary>
+    internal static IOutputChest? ChestOf(IProductionLink link) => link switch {
+        ProductionLink productionLink => productionLink,
+        GroupLink groupLink => groupLink.group.GetGoods(groupLink.goods),
+        _ => null,
+    };
 
     /// <summary>
     /// Returns <see langword="true"/> if <paramref name="chest"/> is an output chest in the range analysis mode: a desired product of this table
@@ -751,7 +754,7 @@ match:
     internal void UpdateRangeAnalysis(SolverModel model, ProjectPage page) {
         if (rangeAnalysisEnabled) {
             chestMode.rangeAnalysis ??= new RangeAnalysis();
-            chestMode.rangeAnalysis.Update(RangeModel.Create(model, this), this, page);
+            chestMode.rangeAnalysis.Update(RangeModel.Create(model, chestMode.tables), this, page);
         }
         else {
             rangeAnalysis?.Stop();
@@ -1078,10 +1081,21 @@ match:
         || (row.recipe?.target.products.Any(p => p.goods == goods.target) ?? false)));
 
     /// <summary>
-    /// Applies the final sizing of the <see cref="rangeAnalysis"/>: the built building counts are compared with the peaks, and
-    /// <paramref name="page"/> shows whether the sheet requires more buildings.
+    /// Applies the final sizing of the <see cref="rangeAnalysis"/> to every page that shares the output chest mode of this table.
     /// </summary>
-    internal void ApplyRangeSizing(ProjectPage page) {
+    internal void ApplyRangeSizing() {
+        foreach (var root in chestMode.tables) {
+            if (root.owner is ProjectPage page) {
+                root.ApplyRangeSizing(page);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Applies the final sizing of the <see cref="rangeAnalysis"/> to this root table: the built building counts are compared with the peaks,
+    /// and <paramref name="page"/> shows whether the sheet requires more buildings.
+    /// </summary>
+    private void ApplyRangeSizing(ProjectPage page) {
         // The warnings of an earlier sizing may be out of date.
         foreach (RecipeRow recipe in GetAllRecipes()) {
             if (recipe.parameters.warningFlags.HasFlags(WarningFlags.ExceedsBuiltCount)) {

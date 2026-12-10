@@ -368,7 +368,7 @@ internal sealed class RangeModel {
     /// </summary>
     /// <param name="model">The linear program, built in the range analysis mode (with its <see cref="SolverModel.chests"/>).</param>
     /// <param name="root">The root table of the sheet, for the flows that the sizing reports; <see langword="null"/> to skip them.</param>
-    public static RangeModel Create(SolverModel model, ProductionTable? root = null) {
+    public static RangeModel Create(SolverModel model, IEnumerable<ProductionTable>? roots = null) {
         int columns = model.recipes.Count;
         int rows = model.links.Count;
         RangeRowKind[] kinds = new RangeRowKind[rows];
@@ -425,7 +425,7 @@ internal sealed class RangeModel {
             columnCosts = [.. model.columnCosts],
             rowCosts = rowCosts,
             solverCoefficients = [.. model.coefficients],
-            flowLayout = root == null ? null : RangeFlowLayout.Create(root, model, chestArray),
+            flowLayout = roots == null ? null : RangeFlowLayout.Create(roots, model, chestArray),
         };
     }
 }

@@ -87,6 +87,65 @@ public static class OutputChestWidgets {
     }
 
     /// <summary>
+    /// Builds the line "^max" under an amount in the range analysis mode: the worst case found over the analysed chest states. The
+    /// nominal view shows at least the shown amount, because the nominal state is one of the analysed states. A worst case above the shown
+    /// amount is darker than one that equals it. The tooltip describes the value, and a click shows the state that needs it.
+    /// </summary>
+    /// <remarks>The marker is "^", because the default font (Roboto) has no arrows.</remarks>
+    /// <param name="table">The root table of the page that shows the amount.</param>
+    /// <param name="sizing">The sizing that gives the value.</param>
+    /// <param name="shown">The amount that the sheet shows.</param>
+    /// <param name="maximum">The worst case.</param>
+    /// <param name="source">The maximum of the analysis, with the state that produced it.</param>
+    /// <param name="unit">The unit of the amounts.</param>
+    /// <param name="isTotal"><see langword="true"/> if the amount is a total over rows, such as the flow of a table.</param>
+    /// <param name="hint">If not <see langword="null"/>, a line of the tooltip that says how the worst case is computed.</param>
+    /// <param name="negated">If <see langword="true"/>, the amounts are shown with the opposite sign, like the summary shows what a page makes.</param>
+    /// <returns><see langword="true"/> if the player clicked the worst case, and the table shows its state.</returns>
+    public static bool BuildRangeMaximum(this ImGui gui, ProductionTable table, RangeSizing sizing, float shown, float maximum, RangeMaximum source,
+        UnitOfMeasure unit, bool isTotal, string? hint = null, bool negated = false) {
+
+        float value = table.scenario == null ? MathF.Max(maximum, shown) : maximum;
+        bool running = !sizing.isFinished || table.rangeAnalysis?.result.sizing != sizing;
+        float sign = negated ? -1 : 1;
+        string amount = DataUtils.FormatAmount(sign * value, unit);
+        // A worst case that equals the shown amount is faint (light grey); a larger one is dark grey, so it stands out.
+        SchemeColor color = amount == DataUtils.FormatAmount(sign * shown, unit) ? SchemeColor.GreyAlt : SchemeColor.BackgroundIconAlt;
+        gui.BuildText("^" + amount + (running ? "…" : ""), TextBlockDisplayStyle.Centered with { Color = color });
+        ButtonEvent evt = gui.BuildButton(gui.lastRect, SchemeColor.None, SchemeColor.Grey);
+
+        if (evt == ButtonEvent.MouseOver) {
+            string tooltip = LSs.RangeAnalysisMaximumHint.L(amount, sizing.stateCount);
+
+            if (running) {
+                tooltip += "\n" + LSs.RangeAnalysisMaximumRunning;
+            }
+
+            if (table.rangeAnalysis?.finishedResult?.witness != null) {
+                // The sizing leaves unbalanced scenarios out (it has no plan for them).
+                tooltip += "\n" + LSs.RangeAnalysisMaximumUnbalancedHint;
+            }
+
+            if (isTotal) {
+                tooltip += "\n" + LSs.RangeAnalysisMaximumTotalHint;
+            }
+
+            if (hint != null) {
+                tooltip += "\n" + hint;
+            }
+
+            gui.ShowTooltip(gui.lastRect, tooltip + "\n" + LSs.RangeAnalysisMaximumClick, 20f);
+        }
+        else if (evt == ButtonEvent.Click) {
+            table.ShowScenario(sizing.CreateScenario(source));
+
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Sets the range of <paramref name="chest"/>. A single amount (<paramref name="min"/> is <see langword="null"/>) changes the maximum and
     /// keeps the minimum, limited to the new maximum.
     /// </summary>

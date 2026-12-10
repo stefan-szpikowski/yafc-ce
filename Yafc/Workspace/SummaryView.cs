@@ -98,9 +98,10 @@ public class SummaryView : ProjectPageView<Summary> {
 
                         // With only the issues, the flows that the group balances are shown only if their group link has a problem.
                         bool balanced = flow.link is GroupLink { isConstraint: true } balancedLink && !balancedLink.LinkWarnings.Any();
+                        var peak = FlowMaximum(table, flow);
                         // The goods of a group link are shown also without a flow, so that each goods in the row of the group is also in the rows
                         // of the pages that make or use it.
-                        bool visible = Math.Abs(flow.amount) > Epsilon || flow.link is GroupLink;
+                        bool visible = Math.Abs(flow.amount) > Epsilon || peak != null || flow.link is GroupLink;
 
                         if (visible && !(balanced && view.model?.filter == SummaryFilter.Issues)) {
                             if (Math.Abs(flow.amount) <= Epsilon) {
@@ -114,6 +115,12 @@ public class SummaryView : ProjectPageView<Summary> {
                                 gui.ShowDropDown(dropDown => dropDown.BuildGroupGoodsSettings(groupLink.group, groupLink.goods));
                             }
 
+                            if (peak is var (sizing, maximum, produced)) {
+                                float shown = MathF.Max(produced ? flow.amount : -flow.amount, 0);
+                                _ = gui.BuildRangeMaximum(table, sizing, shown, (float)maximum.value, maximum, flow.goods.target.flowUnitOfMeasure, true,
+                                    negated: produced);
+                            }
+
                             isDrawn = true;
                         }
                     }
@@ -123,6 +130,28 @@ public class SummaryView : ProjectPageView<Summary> {
                     _ = gui.AllocateRect(0f, view.rowHeight);
                 }
             }
+        }
+
+        /// <summary>
+        /// Returns the peak of a flow of a page in the output chest mode, as the sheet lists it: the largest production for goods that the page
+        /// makes, the largest consumption for goods that it uses, or for goods that it uses only in other scenarios, the one that is above 0.
+        /// <see langword="null"/> without a peak.
+        /// </summary>
+        /// <returns>The sizing with the peak, and <see langword="true"/> for the production (which the summary shows negated).</returns>
+        internal static (RangeSizing sizing, RangeMaximum maximum, bool produced)? FlowMaximum(ProductionTable table, ProductionTableFlow flow) {
+            if (!table.rangeAnalysisEnabled || table.rangeAnalysis?.latestSizing is not RangeSizing sizing) {
+                return null;
+            }
+
+            RangeMaximum? consumption = sizing.TableConsumption(table, flow.goods);
+            bool produced = flow.amount > Epsilon || (flow.amount >= -Epsilon && !(consumption?.value > ProductionTableView.MinimumShownMaximum));
+            RangeMaximum? maximum = produced ? sizing.TableProduction(table, flow.goods, false) : consumption;
+
+            if (maximum is not RangeMaximum peak || (Math.Abs(flow.amount) <= Epsilon && peak.value <= ProductionTableView.MinimumShownMaximum)) {
+                return null;
+            }
+
+            return (sizing, peak, produced);
         }
 
         private void BuildGroup(ImGui gui, PageGroup group) {
@@ -677,6 +706,11 @@ public class SummaryView : ProjectPageView<Summary> {
             }
 
             foreach (ProductionTableFlow flow in content.flow) {
+                // In the output chest mode, the goods that the page uses only in other scenarios have a column too, for their peak.
+                if (Math.Abs(flow.amount) <= Epsilon && SummaryDataColumn.FlowMaximum(content, flow) != null) {
+                    _ = newGoods.TryAdd(flow.goods.QualityName(), default);
+                }
+
                 if (flow.link is GroupLink { isConstraint: true }) {
                     // The group balances these goods.
                     continue;

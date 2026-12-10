@@ -78,6 +78,37 @@ public class PageGroupRangeTests {
 
     private static IObjectWithQuality<Goods> Goods(string name) => Database.items.all.Single(i => i.name == name).With(Quality.Normal);
 
+    // With overproduction of the waste allowed, the group balances in every scenario, and Stage B sizes the flows of both pages.
+    [Fact]
+    public async Task Sizing_CoversTheFlowsOfEveryPage() {
+        (PageGroup group, ProjectPage pageA, ProjectPage pageB) = CreateGroup();
+        IObjectWithQuality<Goods> waste = Database.items.all.Single(i => i.name == "waste").With(Quality.Normal);
+        group.SetGoods(waste, LinkAlgorithm.AllowOverProduction, 0);
+        ProductionTable tableA = (ProductionTable)pageA.content;
+
+        RangeAnalysisResult result = await SolveAndAnalyse(group, pageA);
+
+        RangeSizing sizing = Assert.IsType<RangeSizing>(result.sizing);
+        Assert.True(sizing.isFinished);
+
+        Assert.NotNull(sizing.TableProduction(tableA, waste, true));
+        Assert.NotNull(sizing.TableConsumption((ProductionTable)pageB.content, waste));
+    }
+
+    // The summary of a page does not subtract a goal of the group from the production, like the sheet: the page gives the group all that it makes.
+    [Fact]
+    public async Task FlowLayout_DoesNotSubtractAGroupGoal() {
+        (PageGroup group, ProjectPage pageA, ProjectPage pageB) = CreateGroup(bAsGroupGoal: true);
+        group.SetGoods(Goods("waste"), LinkAlgorithm.AllowOverProduction, 0);
+
+        _ = await SolveAndAnalyse(group, pageA);
+
+        RangeModel model = ((ProductionTable)pageA.content).rangeAnalysis!.model!;
+        int entry = model.flowLayout!.Entry((ProductionTable)pageB.content, Goods("b"));
+        Assert.Contains(model.chests, c => c.link == group.GetGoods(Goods("b")));
+        Assert.Equal((-1, 0.0), model.flowLayout.entryLinkAmounts[entry]);
+    }
+
     private static async Task<RangeAnalysisResult> SolveAndAnalyse(PageGroup group, ProjectPage page) {
         _ = await page.ExternalSolve();
         ProductionTable table = (ProductionTable)page.content;

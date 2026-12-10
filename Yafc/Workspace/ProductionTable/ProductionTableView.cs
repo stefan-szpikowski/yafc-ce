@@ -1472,29 +1472,14 @@ goodsHaveNoProduction:;
     }
 
     /// <summary>
-    /// Builds the line "^max" under an amount in the range analysis mode: the worst case found over the analysed chest states. The
-    /// nominal view shows at least the shown amount, because the nominal state is one of the analysed states. A worst case above the shown
-    /// amount is darker than one that equals it. The tooltip describes the value, and a click shows the state that needs it.
+    /// Builds the line "^max" under an amount in the range analysis mode (<see cref="OutputChestWidgets.BuildRangeMaximum"/>).
     /// </summary>
-    /// <remarks>The marker is "^", because the default font (Roboto) has no arrows.</remarks>
     /// <param name="owner">The recipe row or the table that shows the amount. When the player clicks the worst case, it stays at the same place
     /// on the screen while the sheet switches to the state (<see cref="MaximumAnchor"/>).</param>
-    /// <param name="sizing">The sizing that gives the value.</param>
-    /// <param name="shown">The amount that the sheet shows.</param>
-    /// <param name="maximum">The worst case.</param>
-    /// <param name="source">The maximum of the analysis, with the state that produced it.</param>
-    /// <param name="unit">The unit of the amounts.</param>
-    /// <param name="isTotal"><see langword="true"/> if the amount is a total over rows, such as the flow of a table.</param>
-    /// <param name="hint">If not <see langword="null"/>, a line of the tooltip that says how the worst case is computed.</param>
     private void BuildRangeMaximum(ImGui gui, object owner, RangeSizing sizing, float shown, float maximum, RangeMaximum source, UnitOfMeasure unit,
         bool isTotal, string? hint = null) {
 
-        float value = model.scenario == null ? MathF.Max(maximum, shown) : maximum;
-        bool running = !sizing.isFinished || model.rangeAnalysis?.result.sizing != sizing;
-        string amount = DataUtils.FormatAmount(value, unit);
-        // A worst case that equals the shown amount is faint (light grey); a larger one is dark grey, so it stands out.
-        SchemeColor color = amount == DataUtils.FormatAmount(shown, unit) ? SchemeColor.GreyAlt : SchemeColor.BackgroundIconAlt;
-        gui.BuildText("^" + amount + (running ? "…" : ""), TextBlockDisplayStyle.Centered with { Color = color });
+        bool clicked = gui.BuildRangeMaximum(model, sizing, shown, maximum, source, unit, isTotal, hint);
         int occurrence = maximumOccurrences.GetValueOrDefault(owner);
         maximumOccurrences[owner] = occurrence + 1;
 
@@ -1502,33 +1487,8 @@ goodsHaveNoProduction:;
             maximumAnchor.contentY = gui.lastRect.Y;
         }
 
-        ButtonEvent evt = gui.BuildButton(gui.lastRect, SchemeColor.None, SchemeColor.Grey);
-
-        if (evt == ButtonEvent.MouseOver) {
-            string tooltip = LSs.RangeAnalysisMaximumHint.L(amount, sizing.stateCount);
-
-            if (running) {
-                tooltip += "\n" + LSs.RangeAnalysisMaximumRunning;
-            }
-
-            if (model.rangeAnalysis?.finishedResult?.witness != null) {
-                // The sizing leaves unbalanced scenarios out (it has no plan for them).
-                tooltip += "\n" + LSs.RangeAnalysisMaximumUnbalancedHint;
-            }
-
-            if (isTotal) {
-                tooltip += "\n" + LSs.RangeAnalysisMaximumTotalHint;
-            }
-
-            if (hint != null) {
-                tooltip += "\n" + hint;
-            }
-
-            gui.ShowTooltip(gui.lastRect, tooltip + "\n" + LSs.RangeAnalysisMaximumClick, 20f);
-        }
-        else if (evt == ButtonEvent.Click) {
+        if (clicked) {
             maximumAnchor = new MaximumAnchor(owner, occurrence, headerHeight + gui.lastRect.Y - scrollY);
-            model.ShowScenario(sizing.CreateScenario(source));
         }
     }
 
@@ -1875,7 +1835,7 @@ goodsHaveNoProduction:;
     /// The smallest worst case, per second, for which a goods that the shown state does not use is listed in the flows of a table (below it, the
     /// worst case is numerical noise).
     /// </summary>
-    private const double MinimumShownMaximum = 1e-6;
+    internal const double MinimumShownMaximum = 1e-6;
 
     private static void FillRecipeList(ProductionTable table, List<RecipeRow> list) {
         foreach (var recipe in table.recipes) {

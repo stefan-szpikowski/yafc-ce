@@ -455,7 +455,7 @@ public sealed class RangeAnalysis {
             result = updated;
 
             if (newSizing.isFinished) {
-                table.ApplyRangeSizing(page);
+                table.ApplyRangeSizing();
             }
 
             table.chestMode.ReportChange();
