@@ -18,8 +18,7 @@ public partial class ProductionTable {
 
         foreach (ProductionTable table in tables) {
             // The range analysis mode is off in a group, so this forgets the analysis and the scenarios.
-            table.rangeAnalysis?.Stop();
-            table.UpdateScenarios();
+            table.ownChestMode?.Reset();
             _ = table.Setup(allRecipes, allLinks, extraLinks);
         }
 
