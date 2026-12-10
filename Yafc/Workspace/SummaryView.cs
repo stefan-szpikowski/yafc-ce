@@ -97,11 +97,10 @@ public class SummaryView : ProjectPageView<Summary> {
                         ProductionTableFlow flow = Array.Find(table.flow, x => x.goods.QualityName() == name);
 
                         if (Math.Abs(flow.amount) > Epsilon) {
-                            if (flow.link is GroupLink { isConstraint: true }) {
-                                DrawGroupExchange(gui, flow);
-                            }
-                            else {
-                                DrawRequestProduct(gui, flow, enoughProduced);
+                            Click click = flow.link is GroupLink { isConstraint: true } ? DrawGroupExchange(gui, flow) : DrawRequestProduct(gui, flow, enoughProduced);
+
+                            if (click == Click.Left && flow.link is GroupLink groupLink) {
+                                gui.ShowDropDown(dropDown => dropDown.BuildGroupGoodsSettings(groupLink.group, groupLink.goods));
                             }
 
                             isDrawn = true;
@@ -169,23 +168,22 @@ public class SummaryView : ProjectPageView<Summary> {
                 group.SetGoods(link.goods, algorithm, amount.Value);
             }
             else if (evt == GoodsWithAmountEvent.LeftButtonClick) {
-                gui.ShowDropDown(dropDown => {
-                    dropDown.BuildText(LSs.GroupLinkAlgorithm);
-
-                    if (dropDown.BuildGroupAlgorithm(algorithm, out var newAlgorithm) && dropDown.CloseDropdown()) {
-                        group.SetGoods(link.goods, newAlgorithm, goal);
-                    }
-                });
+                gui.ShowDropDown(dropDown => dropDown.BuildGroupGoodsSettings(group, link.goods));
+            }
+            else if (evt == GoodsWithAmountEvent.RightButtonClick && goal != 0) {
+                // Like a right click on a desired product, but the goods stay linked in the group, with their algorithm.
+                group.SetGoods(link.goods, algorithm, 0);
             }
         }
 
         /// <summary>
         /// Draws the flow that a page exchanges with its group, which the group balances.
         /// </summary>
-        private static void DrawGroupExchange(ImGui gui, ProductionTableFlow flow) {
+        private static Click DrawGroupExchange(ImGui gui, ProductionTableFlow flow) {
             gui.allocator = RectAllocator.Stretch;
             gui.spacing = 0f;
-            _ = gui.BuildFactorioObjectWithAmount(flow.goods, new(-flow.amount, flow.goods.target.flowUnitOfMeasure),
+
+            return gui.BuildFactorioObjectWithAmount(flow.goods, new(-flow.amount, flow.goods.target.flowUnitOfMeasure),
                 ButtonDisplayStyle.ProductionTableScaled(SchemeColor.Secondary));
         }
 
@@ -230,7 +228,7 @@ public class SummaryView : ProjectPageView<Summary> {
                 _ = SetProviderAmount(element, page, YafcRounding(goodInfo.sum));
             }
         }
-        private static void DrawRequestProduct(ImGui gui, ProductionTableFlow flow, bool enoughExtraProduced) {
+        private static Click DrawRequestProduct(ImGui gui, ProductionTableFlow flow, bool enoughExtraProduced) {
             SchemeColor iconColor;
             if (flow.amount > Epsilon) {
                 if (!enoughExtraProduced) {
@@ -260,7 +258,7 @@ public class SummaryView : ProjectPageView<Summary> {
                 };
             }
 
-            _ = gui.BuildFactorioObjectWithAmount(flow.goods, new(-flow.amount, flow.goods.target.flowUnitOfMeasure), ButtonDisplayStyle.ProductionTableScaled(iconColor),
+            return gui.BuildFactorioObjectWithAmount(flow.goods, new(-flow.amount, flow.goods.target.flowUnitOfMeasure), ButtonDisplayStyle.ProductionTableScaled(iconColor),
                 tooltipOptions: tooltipOptions);
         }
 
