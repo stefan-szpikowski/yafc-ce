@@ -507,7 +507,7 @@ public sealed class RangeAnalysis {
             }
 
             result = updated;
-            page.ContentChanged(true);
+            table.chestMode.ReportChange();
         }
 
         // Runs on a background thread. Each witness is published without waiting, so that the ranking does not continue on the model thread. The
