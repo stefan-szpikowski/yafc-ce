@@ -120,6 +120,33 @@ public class SizingSearchTests {
     }
 
     [Fact]
+    public void Evaluate_SolvesTheNormalLpWithoutThePresolve_WhenThePresolveReportsABalancedStateAsInfeasible() {
+        // The model of SolverModelTests.Solve_FindsTheSolution_WhenThePresolveReportsAFeasibleModelAsInfeasible, with its goal as a chest: GLOP's
+        // presolve reports it as infeasible, without failing (ABNORMAL). The link with only production allows overproduction.
+        RangeModelBuilder builder = new();
+        int[] rows = [builder.Chest(0, 1), builder.Row(RangeRowKind.AtLeast), .. Enumerable.Range(0, 6).Select(_ => builder.Row())];
+        (int row, int column, double amount)[] entries = [
+            (0, 0, 1), (2, 0, -1), (2, 1, 5), (3, 1, -150), (1, 2, 1), (5, 2, -3), (1, 3, 2), (4, 4, 600), (4, 5, 200), (3, 6, 100),
+            (7, 6, 30), (6, 6, -30), (6, 7, 500), (5, 7, 66.666664f), (7, 7, -500), (4, 8, -800), (2, 8, -1), (4, 9, -350),
+        ];
+
+        for (int column = 0; column < 10; column++) {
+            builder.Column([.. entries.Where(e => e.column == column).Select(e => (rows[e.row], e.amount))]);
+        }
+
+        RangeModel model = RangeModelBuilder.WithCosts(builder.Build(Threshold),
+            [0.27625f, 6.4049997f, 0.8825f, 6.2400007f, 6.4975f, 6.0724998f, 7.245f, 54.300003f, 5.1349998f, 3.7150002f]);
+        using StateEvaluator evaluator = new(model);
+
+        StateResult result = evaluator.Evaluate([1]);
+
+        Assert.Equal(StateClass.Balanced, result.status);
+        // Sized by the cheapest plan, not by the fallbacks.
+        Assert.Equal((1, 0, 0), (evaluator.statistics.normal, evaluator.statistics.limited, evaluator.statistics.phase1Fallback));
+        Assert.Equal([1, 0.2, 0.4, 0, 0, 0, 0.3, 0.018, 0, 0], result.recipesPerSecond!, (x, y) => Math.Abs(x - y) < 1e-6);
+    }
+
+    [Fact]
     public void Nominal_IsSolvedFirst_LikeTheNormalSolve() {
         RangeModel model = WasteConsumer();
         using CostLp normal = new(model);

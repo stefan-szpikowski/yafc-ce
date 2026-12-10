@@ -17,8 +17,9 @@ internal sealed record StateResult(StateClass status, double[]? recipesPerSecond
 /// </summary>
 /// <remarks>
 /// <list type="number">
-/// <item>The normal linear program (minimum cost, the relaxed tolerance of the normal solve), without the presolve once GLOP failed with it. If
-/// the imbalance of its solution, computed directly, is within the threshold of the model, the state is balanced and that solution sizes it.</item>
+/// <item>The normal linear program (minimum cost, the relaxed tolerance of the normal solve), without the presolve once GLOP failed with it or
+/// gave a solution that is not balanced. If the imbalance of its solution, computed directly, is within the threshold of the model, the state is
+/// balanced and that solution sizes it.</item>
 /// <item>Otherwise the phase-1 LP gives the smallest imbalance Φ. Above the threshold, the state is unbalanced; it is not sized.</item>
 /// <item>Otherwise the normal LP failed only numerically (on the sample sheets this did not happen at their own scale). The state is sized by
 /// the cheapest solution whose imbalance is at most Φ, or, if that LP fails too, by the phase-1 solution.</item>
@@ -45,7 +46,7 @@ internal sealed class StateEvaluator : IDisposable {
     /// Classifies the state with the given chest amounts and returns the solution that sizes it.
     /// </summary>
     public StateResult Evaluate(double[] chestAmounts) {
-        if (cost.Solve(chestAmounts) is double[] normal && model.Imbalance(normal, chestAmounts, RangeCopy.Real) <= model.threshold) {
+        if (SolveNormal(chestAmounts) is double[] normal) {
             statistics.normal++;
 
             return new StateResult(StateClass.Balanced, normal, null);
@@ -77,6 +78,24 @@ internal sealed class StateEvaluator : IDisposable {
         return new StateResult(StateClass.Balanced, phase1Solution.recipesPerSecond, phase1Solution);
     }
 
+    /// <summary>
+    /// Returns the solution of the normal LP if its imbalance is within the threshold, otherwise <see langword="null"/>. With the presolve, GLOP
+    /// can return a solution that is less exact than the threshold, or none, for a balanced state; then the state is solved again without the
+    /// presolve, and so are the next states. Otherwise such a state would be sized by a solution that is not the cheapest one.
+    /// </summary>
+    private double[]? SolveNormal(double[] chestAmounts) {
+        double[]? solution = cost.Solve(chestAmounts);
+
+        if (!IsBalanced(solution) && cost.presolve) {
+            cost.DisablePresolve();
+            solution = cost.Solve(chestAmounts);
+        }
+
+        return IsBalanced(solution) ? solution : null;
+
+        bool IsBalanced(double[]? s) => s != null && model.Imbalance(s, chestAmounts, RangeCopy.Real) <= model.threshold;
+    }
+
     /// <summary>How many evaluations ended in each step, for the log and the tests.</summary>
     public (int normal, int limited, int phase1Fallback, int unbalanced, int unknown) statistics;
 
@@ -96,7 +115,6 @@ internal sealed class CostLp : IDisposable {
     private readonly Solver solver;
     private readonly Variable[] vars;
     private readonly Constraint[] constraints;
-    private bool presolve = true;
 
     public CostLp(RangeModel model) {
         this.model = model;
@@ -129,6 +147,19 @@ internal sealed class CostLp : IDisposable {
 
     public int solveCount { get; private set; }
 
+    /// <summary><see langword="true"/> while the solver uses the presolve.</summary>
+    public bool presolve { get; private set; } = true;
+
+    /// <summary>
+    /// Solves the next states without the presolve. They would fail with it again on most sheets where it failed once, and the warm start is fast
+    /// without it (on a sample sheet, 27 s instead of 242 s with the presolve tried for each state).
+    /// </summary>
+    public void DisablePresolve() {
+        presolve = false;
+        _ = solver.SetSolverSpecificParametersAsString(
+            Phase1Lp.GlopParameters(dualSimplex: false, Phase1Lp.IterationLimit(model), relaxedTolerance: true, presolve: false));
+    }
+
     /// <summary>
     /// Solves the state with the given chest amounts. Returns the solution, or <see langword="null"/> if the solver did not find one.
     /// </summary>
@@ -143,11 +174,8 @@ internal sealed class CostLp : IDisposable {
 
         if (status == Solver.ResultStatus.ABNORMAL && presolve) {
             // GLOP's presolve can fail on a model that GLOP solves without it: the dual values that its postsolve computes can violate the
-            // tolerance. The next states are solved without the presolve too: it would fail on most of them again, and the warm start is
-            // fast without it (on a sample sheet, 27 s instead of 242 s with the presolve tried for each state).
-            presolve = false;
-            _ = solver.SetSolverSpecificParametersAsString(
-                Phase1Lp.GlopParameters(dualSimplex: false, Phase1Lp.IterationLimit(model), relaxedTolerance: true, presolve: false));
+            // tolerance.
+            DisablePresolve();
             status = solver.Solve();
         }
 
