@@ -96,8 +96,12 @@ public class SummaryView : ProjectPageView<Summary> {
                     if (Array.Exists(table.flow, x => x.goods.QualityName() == name)) {
                         ProductionTableFlow flow = Array.Find(table.flow, x => x.goods.QualityName() == name);
 
-                        if (Math.Abs(flow.amount) > Epsilon) {
-                            Click click = flow.link is GroupLink { isConstraint: true } ? DrawGroupExchange(gui, flow) : DrawRequestProduct(gui, flow, enoughProduced);
+                        // With only the issues, the flows that the group balances are shown only if their group link has a problem.
+                        bool balanced = flow.link is GroupLink { isConstraint: true } balancedLink && !balancedLink.LinkWarnings.Any();
+
+                        if (Math.Abs(flow.amount) > Epsilon && !(balanced && view.model?.showOnlyIssues == true)) {
+                            Click click = flow.link is GroupLink { isConstraint: true } exchange ? DrawGroupExchange(gui, flow, exchange)
+                                : DrawRequestProduct(gui, flow, enoughProduced);
 
                             if (click == Click.Left && flow.link is GroupLink groupLink) {
                                 gui.ShowDropDown(dropDown => dropDown.BuildGroupGoodsSettings(groupLink.group, groupLink.goods));
@@ -124,7 +128,7 @@ public class SummaryView : ProjectPageView<Summary> {
 
                 // With only the issues, goods without a goal are shown only if they lost their producer or consumer.
                 if (link != null && (!onlyIssues || link.lostProducerOrConsumer || group.GetGoods(link.goods)?.amount is not (null or 0))) {
-                    DrawGroupGoods(gui, group, link, view.groupFlows.GetValueOrDefault((group, name)));
+                    DrawGroupGoods(gui, group, link);
                 }
                 else {
                     _ = gui.AllocateRect(0f, view.rowHeight);
@@ -135,8 +139,7 @@ public class SummaryView : ProjectPageView<Summary> {
         /// <summary>
         /// Draws goods that a group links, with the goal of the group, which the player can edit. A click opens the choice of the algorithm.
         /// </summary>
-        /// <param name="flows">How much the pages of the group make and use of the goods.</param>
-        private static void DrawGroupGoods(ImGui gui, PageGroup group, GroupLink link, (float made, float used) flows) {
+        private static void DrawGroupGoods(ImGui gui, PageGroup group, GroupLink link) {
             SchemeColor iconColor = link.lostProducerOrConsumer ? SchemeColor.Error : link.isConstraint ? SchemeColor.Secondary : SchemeColor.None;
             GroupGoods? settings = group.GetGoods(link.goods);
             LinkAlgorithm algorithm = settings?.algorithm ?? LinkAlgorithm.Match;
@@ -145,12 +148,16 @@ public class SummaryView : ProjectPageView<Summary> {
             ObjectTooltipOptions tooltipOptions = new() {
                 DrawBelowHeader = gui => {
                     gui.BuildText(LSs.SummaryGroupLink.L(PageGroupWidgets.AlgorithmName(algorithm)), TextBlockDisplayStyle.WrappedText);
-                    gui.BuildText(LSs.SummaryGroupFlows.L(DataUtils.FormatAmount(flows.made, unit), DataUtils.FormatAmount(flows.used, unit)),
-                        TextBlockDisplayStyle.WrappedText);
+                    gui.BuildGroupLinkFlows(link);
+                    gui.BuildText(LSs.SummaryGroupGoal, TextBlockDisplayStyle.WrappedText);
 
                     if (link.lostProducerOrConsumer) {
                         string lost = link.flags.HasFlags(ProductionLink.Flags.HasProduction) ? LSs.SummaryGroupLostConsumption : LSs.SummaryGroupLostProduction;
                         gui.BuildText(lost, TextBlockDisplayStyle.ErrorText);
+                    }
+
+                    foreach (string warning in link.LinkWarnings.Where(_ => !link.lostProducerOrConsumer)) {
+                        gui.BuildText(warning, TextBlockDisplayStyle.ErrorText);
                     }
 
                     gui.AllocateSpacing();
@@ -179,12 +186,21 @@ public class SummaryView : ProjectPageView<Summary> {
         /// <summary>
         /// Draws the flow that a page exchanges with its group, which the group balances.
         /// </summary>
-        private static Click DrawGroupExchange(ImGui gui, ProductionTableFlow flow) {
+        private static Click DrawGroupExchange(ImGui gui, ProductionTableFlow flow, GroupLink link) {
             gui.allocator = RectAllocator.Stretch;
             gui.spacing = 0f;
+            ObjectTooltipOptions tooltipOptions = new() {
+                DrawBelowHeader = gui => {
+                    gui.BuildGroupLinkInfo(link, flow.amount < 0);
+
+                    foreach (string warning in link.LinkWarnings) {
+                        gui.BuildText(warning, TextBlockDisplayStyle.ErrorText);
+                    }
+                }
+            };
 
             return gui.BuildFactorioObjectWithAmount(flow.goods, new(-flow.amount, flow.goods.target.flowUnitOfMeasure),
-                ButtonDisplayStyle.ProductionTableScaled(SchemeColor.Secondary));
+                ButtonDisplayStyle.ProductionTableScaled(SchemeColor.Secondary), tooltipOptions: tooltipOptions);
         }
 
         private static void DrawProvideProduct(ImGui gui, ProductionLink element, ProjectPage page, GoodDetails goodInfo, bool enoughProduced) {
@@ -249,10 +265,14 @@ public class SummaryView : ProjectPageView<Summary> {
             gui.spacing = 0f;
             ObjectTooltipOptions tooltipOptions = default;
 
+            if (flow.link is GroupLink groupLink) {
+                tooltipOptions.DrawBelowHeader += gui => gui.BuildGroupLinkInfo(groupLink, flow.amount < 0);
+            }
+
             if (iconColor != SchemeColor.None) {
                 string explanation = iconColor == SchemeColor.Green ? LSs.SummaryExtraEnough : LSs.SummaryExtraNotEnough;
                 TextBlockDisplayStyle style = iconColor == SchemeColor.Green ? TextBlockDisplayStyle.WrappedText : TextBlockDisplayStyle.ErrorText;
-                tooltipOptions.DrawBelowHeader = gui => {
+                tooltipOptions.DrawBelowHeader += gui => {
                     gui.BuildText(explanation, style);
                     gui.AllocateSpacing();
                 };
@@ -294,8 +314,6 @@ public class SummaryView : ProjectPageView<Summary> {
     private readonly HashSet<ProjectPage> subscribedPages = [];
 
     private Dictionary<string, GoodDetails> allGoods = [];
-    /// <summary>How much the displayed pages of each group make and use of each goods that the group links.</summary>
-    private Dictionary<(PageGroup group, string goods), (float made, float used)> groupFlows = [];
 
     private IEnumerable<(string name, GoodDetails details, bool enoughProduced)> GoodsToDisplay() {
         foreach (KeyValuePair<string, GoodDetails> goodInfo in allGoods) {
@@ -581,7 +599,6 @@ public class SummaryView : ProjectPageView<Summary> {
 
     private void Recalculate(bool visualOnly) {
         Dictionary<string, GoodDetails> newGoods = [];
-        Dictionary<(PageGroup group, string goods), (float made, float used)> newGroupFlows = [];
 
         foreach (Guid displayPage in project.displayPages) {
             ProjectPage? page = project.FindPage(displayPage);
@@ -608,12 +625,6 @@ public class SummaryView : ProjectPageView<Summary> {
             }
 
             foreach (ProductionTableFlow flow in content.flow) {
-                if (flow.link is GroupLink groupLink) {
-                    var key = (groupLink.group, flow.goods.QualityName());
-                    (float made, float used) = newGroupFlows.GetValueOrDefault(key);
-                    newGroupFlows[key] = flow.amount > 0 ? (made + flow.amount, used) : (made, used - flow.amount);
-                }
-
                 if (flow.link is GroupLink { isConstraint: true }) {
                     // The group balances these goods.
                     continue;
@@ -653,7 +664,6 @@ public class SummaryView : ProjectPageView<Summary> {
         goodsColumn.width = (count * (ElementWidth + ElementSpacing)) - ElementSpacing;
 
         allGoods = newGoods;
-        groupFlows = newGroupFlows;
 
         Rebuild(visualOnly);
         leftScrollArea.RebuildContents();
