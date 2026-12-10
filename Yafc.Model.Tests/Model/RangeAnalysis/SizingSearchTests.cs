@@ -147,6 +147,35 @@ public class SizingSearchTests {
     }
 
     [Fact]
+    public void Evaluate_SizesABalancedStateByTheNormalLp_WhenItsSolutionIsLessExactThanTheThreshold() {
+        // The model of Evaluate_SolvesTheNormalLpWithoutThePresolve_WhenThePresolveReportsABalancedStateAsInfeasible at a large amount, with a small
+        // threshold: the solution of the normal LP is off by about 1e-5 (the noise of the solver), but the phase-1 LP balances the state.
+        RangeModelBuilder builder = new();
+        int[] rows = [builder.Chest(0, 1e9), builder.Row(RangeRowKind.AtLeast), .. Enumerable.Range(0, 6).Select(_ => builder.Row())];
+        (int row, int column, double amount)[] entries = [
+            (0, 0, 1), (2, 0, -1), (2, 1, 5), (3, 1, -150), (1, 2, 1), (5, 2, -3), (1, 3, 2), (4, 4, 600), (4, 5, 200), (3, 6, 100),
+            (7, 6, 30), (6, 6, -30), (6, 7, 500), (5, 7, 66.666664f), (7, 7, -500), (4, 8, -800), (2, 8, -1), (4, 9, -350),
+        ];
+
+        for (int column = 0; column < 10; column++) {
+            builder.Column([.. entries.Where(e => e.column == column).Select(e => (rows[e.row], e.amount))]);
+        }
+
+        RangeModel model = RangeModelBuilder.WithCosts(builder.Build(1e-6),
+            [0.27625f, 6.4049997f, 0.8825f, 6.2400007f, 6.4975f, 6.0724998f, 7.245f, 54.300003f, 5.1349998f, 3.7150002f]);
+        using StateEvaluator evaluator = new(model);
+
+        StateResult result = evaluator.Evaluate([1e9]);
+
+        Assert.Equal(StateClass.Balanced, result.status);
+        Assert.True(model.Imbalance(result.recipesPerSecond!, [1e9], RangeCopy.Real) > model.threshold);
+        // Sized by the cheapest solution, like the normal solve, not by the fallbacks.
+        Assert.Equal((0, 1, 0, 0), (evaluator.statistics.normal, evaluator.statistics.inexact, evaluator.statistics.limited,
+            evaluator.statistics.phase1Fallback));
+        Assert.Equal([1e9, 2e8, 4e8, 0, 0, 0, 3e8, 1.8e7, 0, 0], result.recipesPerSecond!, (x, y) => Math.Abs(x - y) <= (1e-7 * x) + 1e-6);
+    }
+
+    [Fact]
     public void Nominal_IsSolvedFirst_LikeTheNormalSolve() {
         RangeModel model = WasteConsumer();
         using CostLp normal = new(model);

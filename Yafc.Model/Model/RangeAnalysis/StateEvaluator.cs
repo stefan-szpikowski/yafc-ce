@@ -21,8 +21,9 @@ internal sealed record StateResult(StateClass status, double[]? recipesPerSecond
 /// gave a solution that is not balanced. If the imbalance of its solution, computed directly, is within the threshold of the model, the state is
 /// balanced and that solution sizes it.</item>
 /// <item>Otherwise the phase-1 LP gives the smallest imbalance Φ. Above the threshold, the state is unbalanced; it is not sized.</item>
-/// <item>Otherwise the normal LP failed only numerically (on the sample sheets this did not happen at their own scale). The state is sized by
-/// the cheapest solution whose imbalance is at most Φ, or, if that LP fails too, by the phase-1 solution.</item>
+/// <item>Otherwise the normal LP failed only numerically. If it gave a solution, only less exact than the threshold, that solution sizes the
+/// state: it is the cheapest one, which the normal solve of the scenario shows too. Without a solution, the state is sized by the cheapest
+/// solution whose imbalance is at most Φ, or, if that LP fails too, by the phase-1 solution.</item>
 /// </list>
 /// Each LP is one instance that is reused for all states (warm start); a state only changes the bounds of the chest rows. The first state that
 /// the normal LP solves is solved cold, exactly like the normal solve, so the nominal state gets the same solution as the sheet.
@@ -46,7 +47,9 @@ internal sealed class StateEvaluator : IDisposable {
     /// Classifies the state with the given chest amounts and returns the solution that sizes it.
     /// </summary>
     public StateResult Evaluate(double[] chestAmounts) {
-        if (SolveNormal(chestAmounts) is double[] normal) {
+        double[]? normal = SolveNormal(chestAmounts, out bool balanced);
+
+        if (balanced) {
             statistics.normal++;
 
             return new StateResult(StateClass.Balanced, normal, null);
@@ -59,6 +62,14 @@ internal sealed class StateEvaluator : IDisposable {
             statistics.unknown += phase1Solution.status == StateClass.Unknown ? 1 : 0;
 
             return new StateResult(phase1Solution.status, null, phase1Solution);
+        }
+
+        if (normal != null) {
+            // The imbalance of the cheapest solution is only the noise of the solver; sizing by another solution would make the worst cases
+            // differ from the normal solve of their scenarios.
+            statistics.inexact++;
+
+            return new StateResult(StateClass.Balanced, normal, phase1Solution);
         }
 
         // The state is balanced, but the normal LP failed: size it with the cheapest solution with the smallest imbalance, with a margin for the
@@ -79,11 +90,12 @@ internal sealed class StateEvaluator : IDisposable {
     }
 
     /// <summary>
-    /// Returns the solution of the normal LP if its imbalance is within the threshold, otherwise <see langword="null"/>. With the presolve, GLOP
-    /// can return a solution that is less exact than the threshold, or none, for a balanced state; then the state is solved again without the
-    /// presolve, and so are the next states. Otherwise such a state would be sized by a solution that is not the cheapest one.
+    /// Returns the solution of the normal LP, or <see langword="null"/> if the solver did not find one. With the presolve, GLOP can return a
+    /// solution that is less exact than the threshold, or none, for a balanced state; then the state is solved again without the presolve, and so
+    /// are the next states.
     /// </summary>
-    private double[]? SolveNormal(double[] chestAmounts) {
+    /// <param name="balanced">Receives <see langword="true"/> if the imbalance of the solution is within the threshold.</param>
+    private double[]? SolveNormal(double[] chestAmounts, out bool balanced) {
         double[]? solution = cost.Solve(chestAmounts);
 
         if (!IsBalanced(solution) && cost.presolve) {
@@ -91,13 +103,18 @@ internal sealed class StateEvaluator : IDisposable {
             solution = cost.Solve(chestAmounts);
         }
 
-        return IsBalanced(solution) ? solution : null;
+        balanced = IsBalanced(solution);
+
+        return solution;
 
         bool IsBalanced(double[]? s) => s != null && model.Imbalance(s, chestAmounts, RangeCopy.Real) <= model.threshold;
     }
 
-    /// <summary>How many evaluations ended in each step, for the log and the tests.</summary>
-    public (int normal, int limited, int phase1Fallback, int unbalanced, int unknown) statistics;
+    /// <summary>
+    /// How many evaluations ended in each step, for the log and the tests; <c>inexact</c> counts the balanced states that the normal LP solved only
+    /// less exactly than the threshold.
+    /// </summary>
+    public (int normal, int inexact, int limited, int phase1Fallback, int unbalanced, int unknown) statistics;
 
     public void Dispose() {
         cost.Dispose();
