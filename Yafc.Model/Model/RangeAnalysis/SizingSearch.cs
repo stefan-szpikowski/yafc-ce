@@ -9,9 +9,9 @@ namespace Yafc.Model;
 
 /// <summary>
 /// Stage B of the range analysis: an anytime search for the largest recipes per second of every row and the largest flows over the
-/// chest states. It reports lower bounds with the states that produced them ("worst case found"). Unbalanced states are not sized; they are
+/// chest states. It reports lower bounds with the states that produced them ("peak found"). Unbalanced states are not sized; they are
 /// passed on, so that Stage A can rank them.
-/// See "Worst-case search (Stage B)" in Docs/OutputChestModeRFC.md.
+/// See "Peak search (Stage B)" in Docs/OutputChestModeRFC.md.
 /// </summary>
 /// <remarks>
 /// <list type="number">

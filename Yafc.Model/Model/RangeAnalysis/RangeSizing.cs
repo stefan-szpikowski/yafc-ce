@@ -20,7 +20,7 @@ public readonly struct RangeMaximum {
 
 /// <summary>
 /// An immutable snapshot of the sizing of the range analysis (Stage B): the largest recipes per second of every row, and the largest
-/// flows of the tables and links, over the states analysed so far. The values are lower bounds of the true maxima ("worst case found").
+/// flows of the tables and links, over the states analysed so far. The values are lower bounds of the true maxima ("peak found").
 /// </summary>
 public sealed class RangeSizing {
     private readonly RangeModel model;

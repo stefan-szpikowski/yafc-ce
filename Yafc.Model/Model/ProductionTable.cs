@@ -1078,7 +1078,7 @@ match:
         || (row.recipe?.target.products.Any(p => p.goods == goods.target) ?? false)));
 
     /// <summary>
-    /// Applies the final sizing of the <see cref="rangeAnalysis"/>: the built building counts are compared with the worst cases, and
+    /// Applies the final sizing of the <see cref="rangeAnalysis"/>: the built building counts are compared with the peaks, and
     /// <paramref name="page"/> shows whether the sheet requires more buildings.
     /// </summary>
     internal void ApplyRangeSizing(ProjectPage page) {
