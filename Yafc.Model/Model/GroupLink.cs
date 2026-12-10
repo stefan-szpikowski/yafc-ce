@@ -23,6 +23,10 @@ public sealed class GroupLink : IProductionLink {
     /// The goal of the group for these goods (see <see cref="GroupGoods.amount"/>).
     /// </summary>
     public float amount { get; }
+    /// <summary>How much the pages of the group make of these goods, from the last solve.</summary>
+    public float made { get; internal set; }
+    /// <summary>How much the pages of the group use of these goods, from the last solve.</summary>
+    public float used { get; internal set; }
     /// <summary>
     /// <see langword="true"/> if the group has settings (<see cref="GroupGoods"/>) for these goods.
     /// </summary>

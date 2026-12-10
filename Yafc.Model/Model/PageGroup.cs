@@ -158,5 +158,19 @@ public class PageGroup : ModelObject<Project> {
         for (int i = 0; i < solvedPages.Count; i++) {
             solvedPages[i].modelError = solved ? tables[i].FinishSolve(error) : error;
         }
+
+        if (solved) {
+            // The flows of a page are what it exchanges with the group.
+            foreach (var flow in tables.SelectMany(t => t.flow)) {
+                if (flow.link is GroupLink link) {
+                    if (flow.amount > 0) {
+                        link.made += flow.amount;
+                    }
+                    else {
+                        link.used -= flow.amount;
+                    }
+                }
+            }
+        }
     }
 }

@@ -37,6 +37,8 @@ public class PageGroupSolveTests {
         Assert.Same(ash, sheet.consumer.Ingredients.Single(i => i.Goods == ash.goods).Link);
         Assert.Same(ash, sheet.producer.Products.Single(p => p.Goods == ash.goods).Link);
         Assert.Equal(ProductionLink.Flags.HasProductionAndConsumption, ash.flags);
+        Assert.Equal(4.5f, ash.made, 4);
+        Assert.Equal(4.5f, ash.used, 4);
     }
 
     [Fact]
