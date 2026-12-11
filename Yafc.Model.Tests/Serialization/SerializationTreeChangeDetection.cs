@@ -140,7 +140,7 @@ public class SerializationTreeChangeDetection {
             [nameof(GroupGoods.amountMin)] = typeof(float?),
         },
         [typeof(Summary)] = new() {
-            [nameof(Summary.showOnlyIssues)] = typeof(bool),
+            [nameof(Summary.filter)] = typeof(SummaryFilter),
         },
         [typeof(BeaconOverrideConfiguration)] = new() {
             [nameof(BeaconOverrideConfiguration.beacon)] = typeof(IObjectWithQuality<EntityBeacon>),

@@ -99,7 +99,7 @@ public class SummaryView : ProjectPageView<Summary> {
                         // With only the issues, the flows that the group balances are shown only if their group link has a problem.
                         bool balanced = flow.link is GroupLink { isConstraint: true } balancedLink && !balancedLink.LinkWarnings.Any();
 
-                        if (Math.Abs(flow.amount) > Epsilon && !(balanced && view.model?.showOnlyIssues == true)) {
+                        if (Math.Abs(flow.amount) > Epsilon && !(balanced && view.model?.filter == SummaryFilter.Issues)) {
                             Click click = flow.link is GroupLink { isConstraint: true } exchange ? DrawGroupExchange(gui, flow, exchange)
                                 : DrawRequestProduct(gui, flow, enoughProduced);
 
@@ -125,14 +125,13 @@ public class SummaryView : ProjectPageView<Summary> {
             }
 
             using var grid = gui.EnterInlineGrid(ElementWidth, ElementSpacing);
-            bool onlyIssues = view.model?.showOnlyIssues == true;
+            bool onlyIssues = view.model?.filter == SummaryFilter.Issues;
 
             foreach ((string name, _, _) in view.GoodsToDisplay()) {
                 grid.Next();
                 GroupLink? link = group.links.FirstOrDefault(l => l.goods.QualityName() == name);
 
-                // With only the issues, goods without a goal are shown only if they lost their producer or consumer.
-                if (link != null && (!onlyIssues || link.lostProducerOrConsumer || group.GetGoods(link.goods)?.amount is not (null or 0))) {
+                if (link != null && (!onlyIssues || link.LinkWarnings.Any())) {
                     DrawGroupGoods(gui, group, link);
                 }
                 else {
@@ -145,10 +144,12 @@ public class SummaryView : ProjectPageView<Summary> {
         /// Draws goods that a group links, with the goal of the group, which the player can edit. A click opens the choice of the algorithm.
         /// </summary>
         private static void DrawGroupGoods(ImGui gui, PageGroup group, GroupLink link) {
-            SchemeColor iconColor = link.lostProducerOrConsumer ? SchemeColor.Error : link.isConstraint ? SchemeColor.Secondary : SchemeColor.None;
             GroupGoods? settings = group.GetGoods(link.goods);
             LinkAlgorithm algorithm = settings?.algorithm ?? LinkAlgorithm.Match;
             float goal = settings?.amount ?? 0;
+            // A goal is blue like a desired product of a page, and the goods that the group makes and uses are orange like on the sheets.
+            SchemeColor iconColor = link.LinkWarnings.Any() ? SchemeColor.Error : goal != 0 ? SchemeColor.Primary
+                : link.isConstraint ? SchemeColor.Secondary : SchemeColor.None;
             UnitOfMeasure unit = link.goods.target.flowUnitOfMeasure;
             ObjectTooltipOptions tooltipOptions = new() {
                 DrawBelowHeader = gui => {
@@ -323,8 +324,10 @@ public class SummaryView : ProjectPageView<Summary> {
         public float totalNeeded;
         public float extraProduced;
         public float sum;
-        /// <summary><see langword="true"/> if a group has settings for these goods, but nothing in the group makes or uses them.</summary>
+        /// <summary><see langword="true"/> if the link of a group for these goods has a problem, such as a goal that the group cannot meet.</summary>
         public bool groupIssue;
+        /// <summary><see langword="true"/> if these goods are a goal of a page (a desired product) or of a group.</summary>
+        public bool goal;
     }
 
     private Project project = null!;
@@ -346,17 +349,29 @@ public class SummaryView : ProjectPageView<Summary> {
                 continue;
             }
 
-            float amountAvailable = YafcRounding((goodInfo.Value.totalProvided > 0 ? goodInfo.Value.totalProvided : 0) + goodInfo.Value.extraProduced);
-            float amountNeeded = YafcRounding((goodInfo.Value.totalProvided < 0 ? -goodInfo.Value.totalProvided : 0) + goodInfo.Value.totalNeeded);
-
-            if (model == null || (model.showOnlyIssues && !goodInfo.Value.groupIssue && (Math.Abs(amountAvailable - amountNeeded) < Epsilon || amountNeeded == 0))) {
+            if (!IsShown(goodInfo.Value)) {
                 continue;
             }
 
+            float amountAvailable = YafcRounding((goodInfo.Value.totalProvided > 0 ? goodInfo.Value.totalProvided : 0) + goodInfo.Value.extraProduced);
+            float amountNeeded = YafcRounding((goodInfo.Value.totalProvided < 0 ? -goodInfo.Value.totalProvided : 0) + goodInfo.Value.totalNeeded);
             bool enoughProduced = amountAvailable >= amountNeeded;
 
             yield return (goodInfo.Key, goodInfo.Value, enoughProduced);
         }
+    }
+
+    /// <summary>Returns <see langword="true"/> if the goods have a column with the <see cref="Summary.filter"/> of the page.</summary>
+    private bool IsShown(GoodDetails details) {
+        float amountAvailable = YafcRounding((details.totalProvided > 0 ? details.totalProvided : 0) + details.extraProduced);
+        float amountNeeded = YafcRounding((details.totalProvided < 0 ? -details.totalProvided : 0) + details.totalNeeded);
+
+        return model?.filter switch {
+            null => false,
+            SummaryFilter.Issues => details.groupIssue || (Math.Abs(amountAvailable - amountNeeded) >= Epsilon && amountNeeded != 0),
+            SummaryFilter.Goals => details.goal,
+            _ => true,
+        };
     }
 
     private IEnumerable<(string name, GoodDetails details, float excess)> GoodsToBalance() {
@@ -472,15 +487,17 @@ public class SummaryView : ProjectPageView<Summary> {
         using (gui.EnterRow()) {
             _ = gui.AllocateRect(0, 2); // Increase row height to 2, for vertical centering.
 
-            if (gui.BuildCheckBox(LSs.SummaryOnlyShowIssues, model?.showOnlyIssues ?? false, out bool newValue)) {
-                model!.showOnlyIssues = newValue; // null-forgiving: when model is null, the page is no longer being displayed, so no clicks can happen.
-                Recalculate();
-            }
-
             using (gui.EnterRowWithHelpIcon(LSs.SummaryAutoBalanceHint, false)) {
                 if (gui.BuildButton(LSs.SummaryAutoBalance)) {
                     await AutoBalance();
                 }
+            }
+
+            if (gui.BuildRadioGroup([(LSs.SummaryShowAll, null), (LSs.SummaryOnlyShowIssues, null), (LSs.SummaryOnlyShowGoals, LSs.SummaryOnlyShowGoalsHint)],
+                (int)(model?.filter ?? SummaryFilter.All), out int newFilter)) {
+
+                model!.filter = (SummaryFilter)newFilter; // null-forgiving: when model is null, the page is no longer being displayed, so no clicks can happen.
+                Recalculate();
             }
         }
         gui.AllocateSpacing();
@@ -510,7 +527,7 @@ public class SummaryView : ProjectPageView<Summary> {
         }
     }
 
-    // SetProject can recalculate before SetModel attaches the persisted showOnlyIssues value, which affects column width.
+    // SetProject can recalculate before SetModel attaches the persisted filter, which affects column width.
     protected override void ModelContentsChanged(bool visualOnly) => Recalculate(visualOnly);
 
     private async Task AutoBalance() {
@@ -564,7 +581,7 @@ public class SummaryView : ProjectPageView<Summary> {
 
                 await SummaryDataColumn.SetProviderAmount(link, (ProjectPage)link.owner.owner, details.sum);
             }
-            _ = model.showOnlyIssues;
+            _ = model.filter;
         }
         finally {
             // HACK: Nothing left to change, but force a recalculate anyway, so the user doesn't have to view all the tabs before clicking Auto balance again.
@@ -638,6 +655,7 @@ public class SummaryView : ProjectPageView<Summary> {
                     GoodDetails value = newGoods.GetValueOrDefault(link.goods.QualityName());
                     // In a chest scenario, a full chest gets its minimum, as on the sheet.
                     value.totalProvided += YafcRounding(content.ShownAmount(link)); ;
+                    value.goal = true;
                     newGoods[link.goods.QualityName()] = value;
                 }
             }
@@ -645,7 +663,8 @@ public class SummaryView : ProjectPageView<Summary> {
             if (page!.group is PageGroup group) { // null-forgiving: content is not null.
                 foreach (GroupLink link in group.links) {
                     GoodDetails value = newGoods.GetValueOrDefault(link.goods.QualityName());
-                    value.groupIssue |= link.lostProducerOrConsumer;
+                    value.groupIssue |= link.LinkWarnings.Any();
+                    value.goal |= group.GetGoods(link.goods)?.amount is not (null or 0);
                     newGoods[link.goods.QualityName()] = value;
                 }
             }
@@ -674,16 +693,7 @@ public class SummaryView : ProjectPageView<Summary> {
             }
         }
 
-        int count = 0;
-        foreach (KeyValuePair<string, GoodDetails> entry in newGoods) {
-            float amountAvailable = YafcRounding((entry.Value.totalProvided > 0 ? entry.Value.totalProvided : 0) + entry.Value.extraProduced);
-            float amountNeeded = YafcRounding((entry.Value.totalProvided < 0 ? -entry.Value.totalProvided : 0) + entry.Value.totalNeeded);
-
-            if (model != null && model.showOnlyIssues && !entry.Value.groupIssue && (Math.Abs(amountAvailable - amountNeeded) < Epsilon || amountNeeded == 0)) {
-                continue;
-            }
-            count++;
-        }
+        int count = newGoods.Values.Count(IsShown);
 
         // Width of the goods column: N cells of (ElementWidth + ElementSpacing), minus the trailing inter-cell
         // spacing after the last cell, which doesn't visually exist.
