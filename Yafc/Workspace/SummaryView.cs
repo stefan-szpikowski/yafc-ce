@@ -119,6 +119,11 @@ public class SummaryView : ProjectPageView<Summary> {
         }
 
         private void BuildGroup(ImGui gui, PageGroup group) {
+            // A group solves itself only while one of its pages is open, so the summary solves it after an edit of its goals here.
+            if (group.pages.FirstOrDefault() is ProjectPage page && page.IsSolutionStale()) {
+                _ = page.RunSolveJob();
+            }
+
             using var grid = gui.EnterInlineGrid(ElementWidth, ElementSpacing);
             bool onlyIssues = view.model?.showOnlyIssues == true;
 
