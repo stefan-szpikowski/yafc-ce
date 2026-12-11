@@ -378,6 +378,8 @@ public class SummaryView : ProjectPageView<Summary> {
     private readonly HashSet<ProjectPage> subscribedPages = [];
 
     private Dictionary<string, GoodDetails> allGoods = [];
+    /// <summary>The height of each row of goods from their last build, which the row of its page takes too.</summary>
+    private Dictionary<SummaryRow, float> goodsRowHeights = [];
 
     private IEnumerable<(string name, GoodDetails details, bool enoughProduced)> GoodsToDisplay() {
         foreach (KeyValuePair<string, GoodDetails> goodInfo in allGoods) {
@@ -657,7 +659,8 @@ public class SummaryView : ProjectPageView<Summary> {
 
     private void BuildLeftScrollArea(ImGui gui) {
         foreach (SummaryRow row in GetRows()) {
-            _ = leftGrid.BuildRow(gui, row, minRowHeight: rowHeight);
+            // The goods can be higher than a row (for example with their peaks), so each row is as high as its goods.
+            _ = leftGrid.BuildRow(gui, row, minRowHeight: goodsRowHeights.GetValueOrDefault(row, rowHeight));
         }
         // Match the right side's reserved-for-H-scrollbar space so the synced vertical scroll positions align
         // perfectly between the two sides.
@@ -665,8 +668,18 @@ public class SummaryView : ProjectPageView<Summary> {
     }
 
     private void BuildRightScrollArea(ImGui gui) {
+        Dictionary<SummaryRow, float> heights = [];
+
         foreach (SummaryRow row in GetRows()) {
-            _ = rightGrid.BuildRow(gui, row, minRowHeight: rowHeight);
+            Rect rect = rightGrid.BuildRow(gui, row, minRowHeight: rowHeight);
+            heights[row] = rect.Height - DataGrid<SummaryRow>.innerPadding.top - DataGrid<SummaryRow>.innerPadding.bottom;
+        }
+
+        if (gui.isBuilding && (heights.Count != goodsRowHeights.Count
+            || heights.Any(h => !goodsRowHeights.TryGetValue(h.Key, out float old) || old != h.Value))) {
+
+            goodsRowHeights = heights;
+            leftScrollArea.RebuildContents();
         }
         // Reserve space below the last row so it can be scrolled clear of the horizontal scrollbar that sits at
         // the bottom of this scroll area.
