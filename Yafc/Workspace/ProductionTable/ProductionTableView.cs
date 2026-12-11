@@ -1117,9 +1117,7 @@ goodsHaveNoProduction:;
             }
 
             if (iLink != null) {
-                foreach (string warning in iLink.LinkWarnings) {
-                    gui.BuildText(warning, TextBlockDisplayStyle.ErrorText);
-                }
+                gui.BuildLinkWarnings(iLink);
             }
 
             #region Recipe selection
@@ -1395,13 +1393,7 @@ goodsHaveNoProduction:;
         }
 
         ObjectTooltipOptions tooltipOptions = element.amount < 0 ? HintLocations.OnConsumingRecipes : HintLocations.OnProducingRecipes;
-        if (element.LinkWarnings is IEnumerable<string> warnings) {
-            tooltipOptions.DrawBelowHeader = gui => {
-                foreach (string warning in warnings) {
-                    gui.BuildText(warning, TextBlockDisplayStyle.ErrorText);
-                }
-            };
-        }
+        tooltipOptions.DrawBelowHeader = gui => gui.BuildLinkWarnings(element);
 
         if (model.IsChest(element)) {
             DrawChest(gui, element, iconColor, tooltipOptions);
@@ -1632,12 +1624,8 @@ goodsHaveNoProduction:;
             tooltipOptions.DrawBelowHeader += gui => gui.BuildGroupLinkInfo(groupLink, used);
         }
 
-        if (link?.LinkWarnings is IEnumerable<string> warnings) {
-            tooltipOptions.DrawBelowHeader += gui => {
-                foreach (string warning in warnings) {
-                    gui.BuildText(warning, TextBlockDisplayStyle.ErrorText);
-                }
-            };
+        if (link != null) {
+            tooltipOptions.DrawBelowHeader += gui => gui.BuildLinkWarnings(link);
         }
 
         if (recipe != null && recipe.fixedBuildings > 0 && recipe.hierarchyEnabled
@@ -2290,6 +2278,51 @@ goodsHaveNoProduction:;
             }
         });
 
+    private static void AddGroupDesiredProduct(PageGroup group) => SelectMultiObjectPanel.SelectWithQuality(
+        Database.goods.all.Except(group.goods.Where(g => g.amount != 0).Select(g => g.goods.target)).Where(g => g.isLinkable),
+        new(LSs.ProductionTableAddDesiredProduct, Multiple: true, SelectedQuality: Quality.Normal),
+        product => {
+            IObjectWithQuality<Goods> goods = product.target.With(product.quality);
+            GroupGoods? settings = group.GetSettings(goods);
+
+            if ((settings?.amount ?? 0) == 0) {
+                group.SetSettings(goods, settings?.algorithm ?? LinkAlgorithm.Match, 1f);
+            }
+        });
+
+    /// <summary>
+    /// Draws a desired product of the group of the page. Its menu adds recipes to the page, like the menu of a desired product of the page.
+    /// </summary>
+    private void DrawGroupDesiredProduct(ImGui gui, PageGroup group, GroupGoods goal) {
+        gui.allocator = RectAllocator.Stretch;
+        gui.spacing = 0f;
+        // The group creates the link of a new goal in its next solve.
+        GroupLink? link = group.links.FirstOrDefault(l => l.goods == goal.goods);
+        SchemeColor iconColor = link?.LinkWarnings.Any() == true ? SchemeColor.Error : SchemeColor.Primary;
+
+        ObjectTooltipOptions tooltipOptions = goal.amount < 0 ? HintLocations.OnConsumingRecipes : HintLocations.OnProducingRecipes;
+        tooltipOptions.DrawBelowHeader = gui => {
+            gui.BuildGroupName(group);
+
+            if (link != null) {
+                gui.BuildGroupLinkFlows(link);
+                gui.BuildLinkWarnings(link);
+            }
+
+            gui.AllocateSpacing();
+        };
+
+        switch (gui.BuildGroupGoal(group, goal.goods, iconColor, tooltipOptions)) {
+            case GoodsWithAmountEvent.LeftButtonClick when link != null:
+                OpenProductDropdown(gui, gui.lastRect, goal.goods, goal.amount, link,
+                    goal.amount < 0 ? ProductDropdownType.DesiredIngredient : ProductDropdownType.DesiredProduct, null, model);
+                break;
+            case GoodsWithAmountEvent.LeftButtonClick:
+                gui.ShowDropDown(dropDown => dropDown.BuildGroupGoodsSettings(group, goal.goods));
+                break;
+        }
+    }
+
     private void BuildSummary(ImGui gui, ProductionTable table) {
         bool isRoot = table == model;
         if (!isRoot && !table.containsDesiredProducts) {
@@ -2299,9 +2332,27 @@ goodsHaveNoProduction:;
         Padding pad = new Padding(1f, 0.2f);
         int elementsPerRow = MathUtils.Floor((flatHierarchyBuilder.width - pad.left - pad.right) / (ElementWidth + ElementSpacing));
         gui.spacing = 1f;
+        // A page in a group shows the desired products of the group, which all its pages share.
+        PageGroup? group = isRoot && table.owner is ProjectPage page ? page.group : null;
+
         using (gui.EnterGroup(pad)) {
-            gui.BuildText(LSs.ProductionTableDesiredProducts);
+            if (group != null) {
+                gui.BuildTextWithName(LSs.GroupLinkDesiredProducts, group.name);
+            }
+            else {
+                gui.BuildText(LSs.ProductionTableDesiredProducts);
+            }
+
             using ImGuiUtils.InlineGridBuilder grid = gui.EnterInlineGrid(ElementWidth, ElementSpacing, elementsPerRow);
+
+            if (group != null) {
+                foreach (GroupGoods goal in group.goods.Where(g => g.amount != 0f).ToList()) {
+                    grid.Next();
+                    DrawGroupDesiredProduct(gui, group, goal);
+                }
+            }
+
+            // Joining a group removes the desired products of the page. If a file still has them, they are solved, so they are shown.
             foreach (var link in table.links.ToList()) {
                 if (link.amount != 0f) {
                     grid.Next();
@@ -2311,7 +2362,12 @@ goodsHaveNoProduction:;
 
             grid.Next();
             if (gui.BuildButton(Icon.Plus, SchemeColor.Primary, SchemeColor.PrimaryAlt, size: 2.5f)) {
-                AddDesiredProductAtLevel(table);
+                if (group != null) {
+                    AddGroupDesiredProduct(group);
+                }
+                else {
+                    AddDesiredProductAtLevel(table);
+                }
             }
         }
 

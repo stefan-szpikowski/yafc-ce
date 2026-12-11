@@ -143,4 +143,27 @@ public static class PageGroupWidgets {
             }
         }
     }
+
+    /// <summary>
+    /// Draws <paramref name="goods"/> of <paramref name="group"/> with the goal of the group, which the player can edit. A right click removes
+    /// the goal; the goods stay linked in the group, with their algorithm. The caller handles a left click.
+    /// </summary>
+    public static GoodsWithAmountEvent BuildGroupGoal(this ImGui gui, PageGroup group, IObjectWithQuality<Goods> goods, SchemeColor iconColor,
+        ObjectTooltipOptions tooltipOptions, bool allowScroll = true) {
+
+        GroupGoods? settings = group.GetSettings(goods);
+        LinkAlgorithm algorithm = settings?.algorithm ?? LinkAlgorithm.Match;
+        DisplayAmount amount = new(settings?.amount ?? 0, goods.target.flowUnitOfMeasure);
+        GoodsWithAmountEvent evt = gui.BuildFactorioObjectWithEditableAmount(goods, amount, ButtonDisplayStyle.ProductionTableScaled(iconColor),
+            allowScroll, tooltipOptions);
+
+        if (evt == GoodsWithAmountEvent.TextEditing && amount.Value != 0) {
+            group.SetSettings(goods, algorithm, amount.Value);
+        }
+        else if (evt == GoodsWithAmountEvent.RightButtonClick && settings?.amount is not (null or 0)) {
+            group.SetSettings(goods, algorithm, 0);
+        }
+
+        return evt;
+    }
 }

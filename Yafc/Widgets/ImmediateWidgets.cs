@@ -60,6 +60,13 @@ public enum Click {
 }
 
 public static class ImmediateWidgets {
+    /// <summary>Draws the <see cref="IProductionLink.LinkWarnings"/> of <paramref name="link"/>, one below another, or nothing if it has none.</summary>
+    public static void BuildLinkWarnings(this ImGui gui, IProductionLink link) {
+        foreach (string warning in link.LinkWarnings) {
+            gui.BuildText(warning, TextBlockDisplayStyle.ErrorText);
+        }
+    }
+
     /// <summary>Draws the icon belonging to a <see cref="FactorioObject"/>, or an empty box as a placeholder if no object is available.</summary>
     /// <param name="obj">Draw the icon for this object, or an empty box if this is <see langword="null"/>.</param>
     public static void BuildFactorioObjectIcon(this ImGui gui, IFactorioObjectWrapper? obj, IconDisplayStyle? displayStyle = null) {
