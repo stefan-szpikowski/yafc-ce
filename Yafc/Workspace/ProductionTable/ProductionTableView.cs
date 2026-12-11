@@ -1637,7 +1637,8 @@ goodsHaveNoProduction:;
         for (int i = firstProduct; i < flow.Length; i++) {
             float amt = flow[i].amount;
 
-            if (isForSummary && flow[i].link is IProductionLink link) {
+            // A page does not subtract a goal of its group: the goal belongs to the whole group, and the page gives the group all that it makes.
+            if (isForSummary && flow[i].link is IProductionLink link and not GroupLink) {
                 amt -= table.ShownAmount(link);
             }
 
