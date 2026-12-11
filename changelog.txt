@@ -24,6 +24,7 @@ Date:
     Features:
         - Add page groups. The pages of a group are solved together, and the goods that a page does not link itself are linked across the group. The settings of a page choose its group, and a window lets you choose what joining the group changes on the page. A page that leaves its group gets its links back. The link types and desired products of a group can be edited on its pages and on the Summary page, which shows each group above its pages.
         - Add tooltips that explain the colors of the amounts on the Summary page.
+        - Add an option to show only the desired products on the Summary page.
     Fixes:
         - Fix pages that show an outdated error, or none, after the Legacy Summary solved them.
         - Fix the Legacy Summary keeping old amounts: an edit of it now updates the amounts of pages that changed earlier, and undoing a change of a multiplier restores the amounts.
