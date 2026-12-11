@@ -56,6 +56,63 @@ public class SizingSearchTests {
     private static RangeMaximum MaximumOf(RangeSizing sizing, int column) => sizing.ColumnMaximum(column)!.Value;
 
     [Fact]
+    public void SheetWithoutABalancedState_HasNoMaxima() {
+        // The sheet must deliver X (a constant row, like a desired product), which nothing makes, so every state is unbalanced.
+        RangeModelBuilder builder = new();
+        int a = builder.Chest(0, 1);
+        int x = builder.Row(RangeRowKind.Equal, 1);
+        builder.Column((a, 1));
+        builder.Column((x, -1));
+        List<bool[]> unbalanced = [];
+
+        RangeSizing sizing = Search(builder.Build(Threshold), unbalanced.Add);
+
+        Assert.Equal(2, unbalanced.Count);
+        Assert.Null(sizing.ColumnMaximum(0));
+        Assert.Null(sizing.ColumnMaximum(1));
+    }
+
+    /// <summary>
+    /// A random sheet with six chests, on which the search goes beyond the simple states: it also evaluates the states to which the linear
+    /// approximation of a column points. Each maximum is the plan of its own state.
+    /// </summary>
+    [Fact]
+    public void Search_OnASheetWithSixChests_SizesEachMaximumByTheStateThatProducedIt() {
+        RangeModelBuilder builder = new();
+        int r0 = builder.Chest(0, 1.06);
+        int r1 = builder.Chest(0, 0.64, RangeRowKind.AtLeast);
+        int r2 = builder.Chest(0, 1.78);
+        int r3 = builder.Chest(0, 1.47);
+        int r4 = builder.Chest(0, 1.44);
+        int r5 = builder.Chest(0, 1.6);
+        int r6 = builder.Row();
+        int r7 = builder.Row();
+        int r8 = builder.Row(RangeRowKind.AtLeast, 0);
+        int r9 = builder.Row();
+        builder.Column((r0, 0.75), (r9, -1.83), (r7, -0.68));
+        builder.Column((r1, 0.52), (r9, -0.48));
+        builder.Column((r2, 1.1), (r8, 1.17));
+        builder.Column((r3, 0.88), (r9, -2.45));
+        builder.Column((r4, 0.77), (r6, 1.06));
+        builder.Column((r5, 1.2), (r7, 0.76), (r9, 1.88));
+        builder.Column((r6, -1.17), (r7, -0.38));
+        builder.Column((r9, 2.43));
+        builder.Column((r9, 0.54));
+        builder.Column((r8, -1.84), (r7, 0.61));
+        builder.Column((r6, 0.72));
+        RangeModel model = RangeModelBuilder.WithCosts(builder.Build(Threshold), [1.13, 0.86, 0.55, 1.06, 0.65, 0.89, 0.5, 0.94, 1.26, 0.78, 1.03]);
+        using StateEvaluator evaluator = new(model);
+
+        RangeSizing sizing = Search(model);
+
+        for (int column = 0; column < model.columnCount; column++) {
+            RangeMaximum maximum = MaximumOf(sizing, column);
+            double[] plan = evaluator.Evaluate(model.ChestAmounts(maximum.state)).recipesPerSecond!;
+            Assert.Equal(maximum.value, plan[column], 6);
+        }
+    }
+
+    [Fact]
     public void ShownScenario_IsInTheFirstPublishedMaxima() {
         // The player shows the state "chest A full", in which B-alt runs; the first snapshot must already have that maximum.
         RangeModel model = WasteConsumer();
@@ -192,7 +249,7 @@ public class SizingSearchTests {
     /// For up to five chests, the simple states (at most two chests changed from "all requesting" or from "all full") are all the states, so
     /// the search must find the same maxima and unbalanced states as brute force.
     /// </summary>
-    [Theory]
+    [BruteForceTheory]
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(3)]

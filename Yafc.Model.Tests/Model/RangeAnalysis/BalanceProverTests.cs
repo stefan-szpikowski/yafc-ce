@@ -424,7 +424,7 @@ public class BalanceProverTests {
     /// The ranking of the unbalanced states that Stage B meets (on small sheets, all states): after it, the witness is the worst slowdown of all
     /// states, up to the noise of the solver. Homogeneous sheets have no slowdown without a stall, so only general sheets are ranked.
     /// </summary>
-    [Fact]
+    [BruteForceFact]
     public void RankState_OfAllUnbalancedStates_FindsTheWorstSlowdown() {
         Random random = new(5);
         int ranked = 0;
