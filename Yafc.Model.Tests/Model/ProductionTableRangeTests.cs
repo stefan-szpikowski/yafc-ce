@@ -514,14 +514,15 @@ public class ProductionTableRangeTests {
         public ModelThreadSwitch SwitchToBackground() => default;
         public ModelThreadSwitch SwitchToForeground() => new(this);
 
-        /// <summary>Runs the queued work until <paramref name="task"/> completes.</summary>
+        /// <summary>Runs the queued work in order until <paramref name="task"/> completes, and leaves the rest queued.</summary>
         public async Task RunUntil(Task task) {
             while (!task.IsCompleted) {
-                while (queue.TryDequeue(out Action continuation)) {
+                if (queue.TryDequeue(out Action continuation)) {
                     continuation();
                 }
-
-                await Task.Delay(1);
+                else {
+                    await Task.Delay(1);
+                }
             }
 
             await task;
@@ -577,28 +578,28 @@ public class ProductionTableRangeTests {
         RecipeRow makeBAlt = sheet.table.recipes.Single(r => r.recipe.target.name == "make-b-alt");
         makeBAlt.builtBuildings = 1;
         sheet.b.amount = 2;
-        // Each solve must finish before its analysis, as in the app.
-        RangeAnalysis.debounce = TimeSpan.FromSeconds(1);
+        // Each solve finishes before its analysis, as in the app: the solve queues its work on the model thread before the analysis starts.
+        QueueingModelThreadSwitcher switcher = new();
+        sheet.project.modelThreadSwitcher = switcher;
 
-        try {
-            // As ProjectPage.RunSolveJob does. The nominal state needs one make-b-alt, and there is no sizing yet.
-            sheet.page.modelError = await sheet.table.Solve(sheet.page);
-            Assert.Null(sheet.page.modelError);
-            await sheet.table.rangeAnalysis!.task;
+        // As ProjectPage.RunSolveJob does. The nominal state needs one make-b-alt, and there is no sizing yet.
+        Task<string> solve = sheet.table.Solve(sheet.page);
+        await switcher.RunUntil(solve);
+        sheet.page.modelError = await solve;
+        Assert.Null(sheet.page.modelError);
+        await switcher.RunUntil(sheet.table.rangeAnalysis!.task);
 
-            // The worst case (the chest of a full) needs two.
-            Assert.Equal(LSs.ProductionTableRequiresMoreBuildings, sheet.page.modelError);
-            Assert.True(makeBAlt.warningFlags.HasFlags(WarningFlags.ExceedsBuiltCount));
+        // The worst case (the chest of a full) needs two.
+        Assert.Equal(LSs.ProductionTableRequiresMoreBuildings, sheet.page.modelError);
+        Assert.True(makeBAlt.warningFlags.HasFlags(WarningFlags.ExceedsBuiltCount));
 
-            // The solve compares with the previous sizing until the new one finishes; its worst case needs only one.
-            sheet.b.amount = 1;
-            sheet.page.modelError = await sheet.table.Solve(sheet.page);
-            Assert.Equal(LSs.ProductionTableRequiresMoreBuildings, sheet.page.modelError);
-            await sheet.table.rangeAnalysis.task;
-        }
-        finally {
-            RangeAnalysis.debounce = TimeSpan.Zero;
-        }
+        // The solve compares with the previous sizing until the new one finishes; its worst case needs only one.
+        sheet.b.amount = 1;
+        solve = sheet.table.Solve(sheet.page);
+        await switcher.RunUntil(solve);
+        sheet.page.modelError = await solve;
+        Assert.Equal(LSs.ProductionTableRequiresMoreBuildings, sheet.page.modelError);
+        await switcher.RunUntil(sheet.table.rangeAnalysis.task);
 
         Assert.Null(sheet.page.modelError);
         Assert.False(makeBAlt.warningFlags.HasFlags(WarningFlags.ExceedsBuiltCount));
