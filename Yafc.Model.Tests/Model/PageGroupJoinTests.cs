@@ -1,4 +1,5 @@
 ﻿using System.Linq;
+using System.Threading.Tasks;
 using Xunit;
 
 namespace Yafc.Model.Tests.Model;
@@ -54,7 +55,7 @@ public class PageGroupJoinTests {
     [Theory]
     [InlineData(false, PageGroupJoin.DesiredProductAction.LinkInGroup, 2.25f)] // 0.45 runs per second of "recipe" use 2.25 dummy_1.
     [InlineData(true, PageGroupJoin.DesiredProductAction.GroupGoal, 0f)]
-    public void Create_DesiredProductThatAPageOutsideTheGroupUses_IsLinkedInTheGroupIfThePageMayJoin(bool otherGroup,
+    public async Task Create_DesiredProductThatAPageOutsideTheGroupUses_IsLinkedInTheGroupIfThePageMayJoin(bool otherGroup,
         PageGroupJoin.DesiredProductAction expectedAction, float expectedUngroupedAmount) {
 
         (Project project, PageGroup group, ProjectPage page, ProductionTable table) = CreateGroup();
@@ -67,7 +68,7 @@ public class PageGroupJoinTests {
         }
 
         Solve(group, page);
-        _ = outsidePage.ExternalSolve().Result;
+        _ = await outsidePage.ExternalSolve();
 
         PageGroupJoin join = new(page, group);
 
