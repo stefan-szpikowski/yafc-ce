@@ -13,7 +13,6 @@ public sealed class GroupLink : IProductionLink {
         this.goods = goods;
         algorithm = settings?.algorithm ?? LinkAlgorithm.Match;
         amount = settings?.amount ?? 0;
-        hasSettings = settings != null;
     }
 
     public PageGroup group { get; }
@@ -28,18 +27,14 @@ public sealed class GroupLink : IProductionLink {
     /// <summary>How much the pages of the group use of these goods, from the last solve.</summary>
     public float used { get; internal set; }
     /// <summary>
-    /// <see langword="true"/> if the group has settings (<see cref="GroupGoods"/>) for these goods.
-    /// </summary>
-    public bool hasSettings { get; }
-    /// <summary>
     /// <see langword="true"/> if the group both makes and uses these goods (counting the goal), so this link constrains the solution.
     /// Otherwise the group imports or exports the goods freely.
     /// </summary>
     public bool isConstraint => flags.HasFlags(ProductionLink.Flags.HasProductionAndConsumption);
     /// <summary>
-    /// <see langword="true"/> if the goods have settings in the group, but nothing in the group makes or uses them, so the settings have no effect.
+    /// <see langword="true"/> if the group has a goal for these goods, but nothing in the group makes or uses them, so the goal has no effect.
     /// </summary>
-    public bool lostProducerOrConsumer => hasSettings && !isConstraint;
+    public bool lostProducerOrConsumer => amount != 0 && !isConstraint;
     public ProductionLink.Flags flags { get; internal set; }
     public float notMatchedFlow { get; internal set; }
     public HashSet<ISolverRow> capturedRecipes { get; } = [];

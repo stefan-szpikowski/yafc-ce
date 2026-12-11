@@ -1518,7 +1518,7 @@ goodsHaveNoProduction:;
         SchemeColor iconColor;
         bool drawTransparent = false;
 
-        if (link is GroupLink { isConstraint: false, hasSettings: false }) {
+        if (link is GroupLink { isConstraint: false, amount: 0 }) {
             // The group imports or exports these goods freely, like goods that are not linked.
             iconColor = goods.IsSourceResource() ? SchemeColor.Green : SchemeColor.None;
         }

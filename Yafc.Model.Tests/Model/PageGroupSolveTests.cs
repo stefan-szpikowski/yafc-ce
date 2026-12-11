@@ -163,6 +163,25 @@ public class PageGroupSolveTests {
         Assert.False(Assert.Single(sheet.group.links, l => l.goods == Ash()).lostProducerOrConsumer);
     }
 
+    // The group only imports dummy_1, and nothing in it makes or uses wood. A link algorithm without a goal does not change that, so it
+    // neither adds a link nor warns, like the default algorithm.
+    [Fact]
+    public void Solve_LinkAlgorithmWithoutAGoal_DoesNotAddALinkOrAWarning() {
+        Sheet sheet = CreateGroup();
+        IObjectWithQuality<Goods> dummy1 = Database.items.all.Single(g => g.name == "dummy_1").With(Quality.Normal);
+        IObjectWithQuality<Goods> wood = Database.items.all.Single(g => g.name == "wood").With(Quality.Normal);
+        sheet.group.SetGoods(dummy1, LinkAlgorithm.AllowOverConsumption, 0f);
+        sheet.group.SetGoods(wood, LinkAlgorithm.AllowOverProduction, 0f);
+
+        sheet.producerPage.SetActive();
+
+        GroupLink import = Assert.Single(sheet.group.links, l => l.goods == dummy1);
+        Assert.False(import.isConstraint);
+        Assert.Empty(import.LinkWarnings);
+        Assert.DoesNotContain(sheet.group.links, l => l.goods == wood);
+        Assert.Equal(2, sheet.group.goods.Count); // The settings stay for when the group makes and uses the goods.
+    }
+
     // A group link explains why it is not matched, like a link of a page.
     [Theory]
     [InlineData(ProductionLink.Flags.ChildNotMatched, 0f, "link-warning-unmatched-nested-link")]

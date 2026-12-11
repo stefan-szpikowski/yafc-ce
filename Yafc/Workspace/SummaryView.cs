@@ -98,8 +98,15 @@ public class SummaryView : ProjectPageView<Summary> {
 
                         // With only the issues, the flows that the group balances are shown only if their group link has a problem.
                         bool balanced = flow.link is GroupLink { isConstraint: true } balancedLink && !balancedLink.LinkWarnings.Any();
+                        // The goods of a group link are shown also without a flow, so that each goods in the row of the group is also in the rows
+                        // of the pages that make or use it.
+                        bool visible = Math.Abs(flow.amount) > Epsilon || flow.link is GroupLink;
 
-                        if (Math.Abs(flow.amount) > Epsilon && !(balanced && view.model?.filter == SummaryFilter.Issues)) {
+                        if (visible && !(balanced && view.model?.filter == SummaryFilter.Issues)) {
+                            if (Math.Abs(flow.amount) <= Epsilon) {
+                                flow.amount = 0; // 0 instead of the noise of the solution.
+                            }
+
                             Click click = flow.link is GroupLink { isConstraint: true } exchange ? DrawGroupExchange(gui, flow, exchange)
                                 : DrawRequestProduct(gui, flow, enoughProduced);
 
