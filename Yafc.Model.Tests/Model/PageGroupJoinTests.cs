@@ -131,7 +131,7 @@ public class PageGroupJoinTests {
         Solve(group, page);
         project.undo.FlushPendingChanges();
         PageGroupJoin join = new(page, group);
-        Assert.Single(join.desiredProducts, c => c.link == dummy1).action = PageGroupJoin.DesiredProductAction.Keep;
+        Assert.Single(join.desiredProducts, c => c.link == dummy1).action = PageGroupJoin.DesiredProductAction.LinkInGroup;
         Assert.Single(join.desiredProducts, c => c.link == dummy3).action = PageGroupJoin.DesiredProductAction.GroupGoal;
         Assert.Single(join.desiredProducts, c => c.link == dummy3).groupGoal = 1f;
 
@@ -139,7 +139,8 @@ public class PageGroupJoinTests {
         project.undo.FlushPendingChanges();
 
         Assert.Same(group, page.group);
-        Assert.Equal([dummy1], table.links);
+        Assert.Empty(table.links);
+        Assert.Null(group.GetGoods(dummy1.goods));
         // The algorithm of the removed ash link becomes the algorithm of the group, which had no settings for ash.
         Assert.Equal(LinkAlgorithm.AllowOverProduction, group.GetGoods(ash.goods)!.algorithm);
         Assert.Equal(1f, group.GetGoods(dummy3.goods)!.amount);

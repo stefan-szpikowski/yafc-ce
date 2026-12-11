@@ -2220,6 +2220,72 @@ goodsHaveNoProduction:;
             }
         });
 
+    private static void AddGroupDesiredProduct(PageGroup group) => SelectMultiObjectPanel.SelectWithQuality(
+        Database.goods.all.Except(group.goods.Where(g => g.amount != 0).Select(g => g.goods.target)).Where(g => g.isLinkable),
+        new(LSs.ProductionTableAddDesiredProduct, Multiple: true, SelectedQuality: Quality.Normal),
+        product => {
+            var goods = product.target.With(product.quality);
+            GroupGoods? settings = group.GetGoods(goods);
+
+            if ((settings?.amount ?? 0) == 0) {
+                group.SetGoods(goods, settings?.algorithm ?? LinkAlgorithm.Match, 1f);
+            }
+        });
+
+    /// <summary>
+    /// Draws a desired product of the group of the page. Its menu adds recipes to the page, like the menu of a desired product of the page.
+    /// </summary>
+    private void DrawGroupDesiredProduct(ImGui gui, PageGroup group, GroupGoods goal) {
+        gui.allocator = RectAllocator.Stretch;
+        gui.spacing = 0f;
+        // The group creates the link of a new goal in its next solve.
+        GroupLink? link = group.links.FirstOrDefault(l => l.goods == goal.goods);
+        SchemeColor iconColor = link?.LinkWarnings.Any() == true ? SchemeColor.Error : SchemeColor.Primary;
+
+        ObjectTooltipOptions tooltipOptions = goal.amount < 0 ? HintLocations.OnConsumingRecipes : HintLocations.OnProducingRecipes;
+        tooltipOptions.DrawBelowHeader = gui => {
+            gui.BuildGroupName(group);
+
+            if (link != null) {
+                gui.BuildGroupLinkFlows(link);
+
+                foreach (string warning in link.LinkWarnings) {
+                    gui.BuildText(warning, TextBlockDisplayStyle.ErrorText);
+                }
+            }
+
+            gui.AllocateSpacing();
+        };
+
+        GoodsWithAmountEvent evt;
+
+        if (model.IsChest(goal)) {
+            evt = gui.BuildChest(model, goal, iconColor, tooltipOptions);
+        }
+        else {
+            DisplayAmount amount = new(goal.amount, goal.goods.target.flowUnitOfMeasure);
+            evt = gui.BuildFactorioObjectWithEditableAmount(goal.goods, amount, ButtonDisplayStyle.ProductionTableScaled(iconColor), tooltipOptions: tooltipOptions);
+
+            if (evt == GoodsWithAmountEvent.TextEditing && amount.Value != 0) {
+                group.SetGoods(goal.goods, goal.algorithm, amount.Value);
+            }
+        }
+
+        switch (evt) {
+            case GoodsWithAmountEvent.LeftButtonClick when link != null:
+                OpenProductDropdown(gui, gui.lastRect, goal.goods, goal.amount, link,
+                    goal.amount < 0 ? ProductDropdownType.DesiredIngredient : ProductDropdownType.DesiredProduct, null, model);
+                break;
+            case GoodsWithAmountEvent.LeftButtonClick:
+                gui.ShowDropDown(dropDown => dropDown.BuildGroupGoodsSettings(group, goal.goods));
+                break;
+            case GoodsWithAmountEvent.RightButtonClick:
+                // The goods stay linked in the group, with their algorithm.
+                group.SetGoods(goal.goods, goal.algorithm, 0);
+                break;
+        }
+    }
+
     private void BuildSummary(ImGui gui, ProductionTable table) {
         bool isRoot = table == model;
         if (!isRoot && !table.containsDesiredProducts) {
@@ -2229,9 +2295,27 @@ goodsHaveNoProduction:;
         int elementsPerRow = MathUtils.Floor((flatHierarchyBuilder.width - 2f) / 4f);
         gui.spacing = 1f;
         Padding pad = new Padding(1f, 0.2f);
+        // A page in a group shows the desired products of the group, which all its pages share.
+        PageGroup? group = isRoot && table.owner is ProjectPage page ? page.group : null;
+
         using (gui.EnterGroup(pad)) {
-            gui.BuildText(LSs.ProductionTableDesiredProducts);
+            if (group != null) {
+                gui.BuildTextWithNames(LSs.GroupLinkDesiredProducts.L(PageGroupWidgets.NamePlaceholder(0)), null, false, group.name);
+            }
+            else {
+                gui.BuildText(LSs.ProductionTableDesiredProducts);
+            }
+
             using var grid = gui.EnterInlineGrid(3f, 1f, elementsPerRow);
+
+            if (group != null) {
+                foreach (var goal in group.goods.Where(g => g.amount != 0f).ToList()) {
+                    grid.Next();
+                    DrawGroupDesiredProduct(gui, group, goal);
+                }
+            }
+
+            // Joining a group removes the desired products of the page, so in a group they come only from older files.
             foreach (var link in table.links.ToList()) {
                 if (link.amount != 0f) {
                     grid.Next();
@@ -2241,7 +2325,12 @@ goodsHaveNoProduction:;
 
             grid.Next();
             if (gui.BuildButton(Icon.Plus, SchemeColor.Primary, SchemeColor.PrimaryAlt, size: 2.5f)) {
-                AddDesiredProductAtLevel(table);
+                if (group != null) {
+                    AddGroupDesiredProduct(group);
+                }
+                else {
+                    AddDesiredProductAtLevel(table);
+                }
             }
         }
 

@@ -176,12 +176,6 @@ public class PageGroupJoinScreen : PseudoScreen {
                 if (choice.action == PageGroupJoin.DesiredProductAction.GroupGoal) {
                     BuildGoalInput(gui, choice.groupGoal, unit, value => choice.groupGoal = value);
                 }
-
-                if (gui.BuildRadioButton(LSs.GroupJoinKeepDesiredProduct, choice.action == PageGroupJoin.DesiredProductAction.Keep)
-                    .WithTooltip(gui, LSs.GroupJoinKeepDesiredProductHint)) {
-
-                    choice.action = PageGroupJoin.DesiredProductAction.Keep;
-                }
             }
         }
     }

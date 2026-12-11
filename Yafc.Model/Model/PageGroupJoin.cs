@@ -16,8 +16,6 @@ public sealed class PageGroupJoin {
         LinkInGroup,
         /// <summary>The desired product is removed, and its amount becomes the goal of the group.</summary>
         GroupGoal,
-        /// <summary>The desired product stays on the page, so its goods stay out of the group.</summary>
-        Keep,
     }
 
     /// <summary>
@@ -177,7 +175,7 @@ public sealed class PageGroupJoin {
 
                 _ = choice.link.Destroy();
             }
-            else if (choice.action == DesiredProductAction.LinkInGroup) {
+            else {
                 LinkInGroup(choice.link);
             }
         }
