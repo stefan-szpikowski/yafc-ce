@@ -979,6 +979,16 @@ goodsHaveNoProduction:;
     /// <param name="variants">If not <see langword="null"/>, the fluid variants (temperatures) that are valid for this particular ingredient.
     /// This may exclude some fluid temperatures that aren't acceptable for the current <paramref name="recipe"/>. This is always
     /// <see cref="null"/> if the source icon is not directly owned by a <see cref="RecipeRow"/>.</param>
+    /// <summary>
+    /// Links <paramref name="goods"/> in <paramref name="context"/> for a recipe that the player adds there, so that the recipe joins their flow. Goods
+    /// that the page group links stay linked in the group: a link in the table would keep them out of it.
+    /// </summary>
+    private void LinkForNewRecipe(ProductionTable context, IObjectWithQuality<Goods> goods) {
+        if (!context.FindLink(goods, out IProductionLink? link) || link is not GroupLink) {
+            RebuildIf(context.CreateLink(goods));
+        }
+    }
+
     private void OpenProductDropdown(ImGui targetGui, Rect rect, IObjectWithQuality<Goods> goods, float amount, IProductionLink? iLink,
         ProductDropdownType type, RecipeRow? recipe, ProductionTable context, Goods[]? variants = null) {
 
@@ -994,7 +1004,7 @@ goodsHaveNoProduction:;
                 .FirstOrDefault();
 
             if (bestRecipe != null) {
-                RebuildIf(context.CreateLink(goods));
+                LinkForNewRecipe(context, goods);
                 context.AddRecipe(bestRecipe.With(goods.quality), DefaultVariantOrdering);
             }
             return;
@@ -1013,7 +1023,7 @@ goodsHaveNoProduction:;
 
         async void addRecipe(RecipeOrTechnology rec) {
             IObjectWithQuality<RecipeOrTechnology> qualityRecipe = rec.With(goods.quality);
-            RebuildIf(context.CreateLink(goods));
+            LinkForNewRecipe(context, goods);
 
             if (!context.Contains(qualityRecipe) || (await MessageBox.Show(LSs.ProductionTableAlertRecipeExists,
                 LSs.ProductionTableQueryAddCopy.L(rec.locName), LSs.ProductionTableAddCopy, LSs.Cancel)).GetValueOrDefault()) {
