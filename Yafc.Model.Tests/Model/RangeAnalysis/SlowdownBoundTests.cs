@@ -49,7 +49,7 @@ public class SlowdownBoundTests {
     /// easy chests full, with the imbalance budget of the policy LP, in which the closing compares the states. The bound holds for any sheet, so
     /// it is checked on all of them, also where Stage A decides (homogeneous sheets have a stall or a proof).
     /// </summary>
-    [Theory]
+    [BruteForceTheory]
     [InlineData(false)]
     [InlineData(true)]
     public void RandomModels_BoundIsProvenAndExactAtTheEnd(bool general) {
@@ -81,6 +81,74 @@ public class SlowdownBoundTests {
         }
 
         Assert.True(!general || slowdowns >= 5, $"Only {slowdowns} models with a slowdown.");
+    }
+
+    /// <summary>
+    /// Runs the search from the witness of Stage A, and checks its final bound like <see cref="RandomModels_BoundIsProvenAndExactAtTheEnd"/>: not
+    /// above the lowest share of all states, and not below the lowest share of the states with the easy chests full in the policy LP.
+    /// </summary>
+    private static void AssertProvenAndExact(RangeModel model) {
+        SlowdownBound bound = new(model, RangeModelBuilder.RunStageA(model).witness);
+
+        double final = bound.Run(_ => { }, _ => { }, CancellationToken.None);
+
+        Assert.True(final <= LowestShare(model, model.threshold) + ShareLp.Noise);
+        Assert.True(final >= LowestShare(model, PolicyLp.LpBudgetShare * bound.budget, bound) - (2 * ShareLp.Noise));
+    }
+
+    // A random sheet on which the search closes nodes that the bound has reached since they were queued, instead of branching on them.
+    [Fact]
+    public void Run_ClosesTheNodesThatTheBoundReached() {
+        RangeModelBuilder builder = new();
+        int r0 = builder.Chest(0, 1.06, RangeRowKind.AtLeast);
+        int r1 = builder.Chest(0, 1.06);
+        int r2 = builder.Chest(0, 1.37);
+        int r3 = builder.Chest(0, 1.19);
+        int r4 = builder.Chest(0, 1.51);
+        int r5 = builder.Row();
+        int r6 = builder.Row();
+        int r7 = builder.Row(RangeRowKind.AtLeast, 0);
+        int r8 = builder.Row();
+        builder.Column((r0, 0.81), (r8, -2.83), (r7, -2.23));
+        builder.Column((r1, 0.71), (r6, -0.61), (r5, 0.74));
+        builder.Column((r2, 0.51), (r5, -2.08));
+        builder.Column((r3, 0.73), (r7, 1.1), (r5, 0.49));
+        builder.Column((r4, 1.13), (r5, 1.74));
+        builder.Column((r5, 1.11));
+        builder.Column((r5, -2.91), (r7, -1.4));
+        builder.Column((r6, 2.96));
+        builder.Column((r7, -1.66), (r8, 1.71));
+        builder.Column((r5, 1.33), (r8, 2.14));
+
+        AssertProvenAndExact(builder.Build(Threshold));
+    }
+
+    // A random sheet on which neither the cheapest plan of all chests full nor its union with the phase-1 plan closes the root, so the search
+    // branches after trying both.
+    [Fact]
+    public void Run_TriesTheLargerRootColumnsBeforeBranching() {
+        RangeModelBuilder builder = new();
+        int r0 = builder.Chest(0, 1.52, RangeRowKind.AtLeast);
+        int r1 = builder.Chest(0, 0.77, RangeRowKind.AtLeast);
+        int r2 = builder.Chest(0, 1.23);
+        int r3 = builder.Chest(0.64, 0.84);
+        int r4 = builder.Row(RangeRowKind.Equal, -0.57);
+        int r5 = builder.Row();
+        int r6 = builder.Row();
+        int r7 = builder.Row();
+        builder.Column((r0, 1.04), (r4, 2.34), (r5, -0.98));
+        builder.Column((r1, 1.12), (r6, -2.44));
+        builder.Column((r2, 1.1), (r5, -2.8), (r4, 2.26));
+        builder.Column((r3, 1.02), (r7, 2.22));
+        builder.Column((r4, 1.23), (r6, -0.32));
+        builder.Column((r6, 1.28), (r5, -2.69));
+        builder.Column((r4, -1.81));
+        builder.Column((r7, 2.93));
+        builder.Column((r6, 0.34), (r5, -2.06));
+        builder.Column((r5, -1.12));
+        builder.Column((r6, 0.58));
+
+        AssertProvenAndExact(builder.Build(Threshold));
     }
 
     [Fact]
