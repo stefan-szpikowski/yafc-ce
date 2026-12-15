@@ -266,7 +266,8 @@ public partial class Project : ModelObject {
 
     /// <summary>
     /// Moves a production page of this project to <paramref name="group"/>, which is added to the project if it is new, or out of its group if
-    /// <paramref name="group"/> is <see langword="null"/>. A group that has no pages left is removed.
+    /// <paramref name="group"/> is <see langword="null"/>. A group that has no pages left is removed. A page that leaves its group gets back its
+    /// links from before it joined (see <see cref="LeaveGroup"/>).
     /// </summary>
     public void SetPageGroup(ProjectPage page, PageGroup? group) {
         if (page.content is not ProductionTable) {
@@ -274,6 +275,11 @@ public partial class Project : ModelObject {
         }
 
         _ = this.RecordUndo();
+
+        if (page.group is PageGroup oldGroup && oldGroup != group) {
+            LeaveGroup(page, oldGroup);
+        }
+
         page.RecordUndo().groupGuid = group?.guid;
 
         if (group != null && !pageGroups.Contains(group)) {
@@ -281,6 +287,40 @@ public partial class Project : ModelObject {
         }
 
         RemoveEmptyGroups();
+    }
+
+    /// <summary>
+    /// Gives <paramref name="page"/> back the links that it had before it joined <paramref name="group"/>. The group no longer requests what the
+    /// page added to its desired products when it joined, because the page requests it again. The last page takes over the desired products
+    /// of the group as they are now, because the group is removed.
+    /// </summary>
+    private static void LeaveGroup(ProjectPage page, PageGroup group) {
+        ProductionTable table = ((ProductionTable)page.content).RecordUndo();
+        bool lastPage = group.pages.All(p => p == page);
+
+        foreach (ProductionLink link in table.linksOutsideGroup) {
+            GroupGoods? settings = group.GetSettings(link.goods);
+            _ = link.RecordUndo();
+
+            if (lastPage) {
+                link.amount = settings?.amount ?? 0;
+                link.algorithm = settings?.algorithm ?? LinkAlgorithm.Match;
+            }
+            else if (settings != null && settings.amount * link.addedToGroupGoal > 0) { // The goal still has the sign of what the page added.
+                float rest = Math.Max(0, Math.Abs(settings.amount) - Math.Abs(link.addedToGroupGoal));
+                group.SetSettings(link.goods, settings.algorithm, Math.Sign(settings.amount) * rest);
+            }
+        }
+
+        if (lastPage) {
+            foreach (GroupGoods goal in group.goods) {
+                if (goal.amount != 0 && !table.linksOutsideGroup.Exists(l => l.goods == goal.goods)) {
+                    table.linksOutsideGroup.Add(new ProductionLink(table, goal.goods) { amount = goal.amount, algorithm = goal.algorithm });
+                }
+            }
+        }
+
+        table.RestoreLinksOutsideGroup();
     }
 
     private void RemoveEmptyGroups() => pageGroups.RemoveAll(g => !g.pages.Any());

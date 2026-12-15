@@ -39,6 +39,7 @@ public class SerializationTreeChangeDetection {
         [typeof(ProductionTable)] = new() {
             [nameof(ProductionTable.expanded)] = typeof(bool),
             [nameof(ProductionTable.links)] = typeof(List<ProductionLink>),
+            [nameof(ProductionTable.linksOutsideGroup)] = typeof(List<ProductionLink>),
             [nameof(ProductionTable.recipes)] = typeof(List<RecipeRow>),
             [nameof(ProductionTable.modules)] = typeof(ModuleFillerParameters),
             [nameof(ProductionTable.selectedSurface)] = typeof(SelectedSurface),
@@ -77,6 +78,7 @@ public class SerializationTreeChangeDetection {
             [nameof(ProductionLink.amount)] = typeof(float),
             [nameof(ProductionLink.amountMin)] = typeof(float?),
             [nameof(ProductionLink.algorithm)] = typeof(LinkAlgorithm),
+            [nameof(ProductionLink.addedToGroupGoal)] = typeof(float),
         },
         [typeof(Project)] = new() {
             [nameof(Project.settings)] = typeof(ProjectSettings),

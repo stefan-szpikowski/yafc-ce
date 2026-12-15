@@ -951,6 +951,11 @@ public class ProductionLink(ProductionTable group, IObjectWithQuality<Goods> goo
     /// </summary>
     public float? amountMin { get; set; }
     public LinkAlgorithm algorithm { get; set; }
+    /// <summary>
+    /// For a link in <see cref="ProductionTable.linksOutsideGroup"/>: how much the page added to the desired product of its group for these
+    /// goods when it joined the group. Leaving the group takes it back.
+    /// </summary>
+    public float addedToGroupGoal { get; set; }
 
     /// <summary>
     /// The smallest amount of this desired product in the range analysis mode: <see cref="amountMin"/>, limited to the range from 0 to

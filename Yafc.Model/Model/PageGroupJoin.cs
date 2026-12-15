@@ -270,7 +270,7 @@ public sealed class PageGroupJoin {
 
         foreach (DesiredProductChoice choice in desiredProducts) {
             SetSettings(choice.link.goods, choice.algorithm, choice.groupGoal);
-            _ = choice.link.Destroy();
+            SetAside(choice.link, choice.groupGoal - (choice.existingGroupGoal ?? 0));
         }
 
         foreach (GoodsChoice choice in linkedGoods) {
@@ -290,14 +290,27 @@ public sealed class PageGroupJoin {
     }
 
     /// <summary>
-    /// Removes <paramref name="link"/>. Its algorithm becomes the algorithm of the group for its goods, unless the group already has settings
-    /// for them.
+    /// Removes <paramref name="link"/> from the page. Its algorithm becomes the algorithm of the group for its goods, unless the group already has
+    /// settings for them.
     /// </summary>
     private void LinkInGroup(ProductionLink link) {
         if (group.GetSettings(link.goods) == null && link.algorithm != LinkAlgorithm.Match) {
             group.SetSettings(link.goods, link.algorithm, 0);
         }
 
-        _ = link.Destroy();
+        SetAside(link, 0);
+    }
+
+    /// <summary>
+    /// Moves <paramref name="link"/> to the <see cref="ProductionTable.linksOutsideGroup"/> of the page, which it gets back when it leaves the
+    /// group.
+    /// </summary>
+    /// <param name="addedToGroupGoal">How much the page adds to the desired product of the group for the goods of the link.</param>
+    private static void SetAside(ProductionLink link, float addedToGroupGoal) {
+        link.RecordUndo().addedToGroupGoal = addedToGroupGoal;
+        ProductionTable table = link.owner.RecordUndo();
+        _ = table.links.Remove(link);
+        table.linksOutsideGroup.Add(link);
+        table.RebuildLinkMap();
     }
 }

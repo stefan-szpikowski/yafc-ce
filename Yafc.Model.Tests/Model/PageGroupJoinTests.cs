@@ -6,7 +6,7 @@ using static Yafc.Model.Tests.ProductionTableTestHelper;
 namespace Yafc.Model.Tests.Model;
 
 /// <summary>
-/// Tests a page that joins a group with <see cref="PageGroupJoin"/>, with the recipes of ProductionTableTests.InfeasibleLink.lua:
+/// Tests a page that joins a group with <see cref="PageGroupJoin"/>, and leaves it, with the recipes of ProductionTableTests.InfeasibleLink.lua:
 /// "recipe" makes 5 dummy_3 and 3 ash from 5 dummy_1 and 10 dummy_2, and "recipe2" makes 5 dummy_3 from 5 dummy_3 and 10 ash. The group has a page
 /// with "recipe2", and the joining page has "recipe".
 /// </summary>
@@ -332,6 +332,123 @@ public class PageGroupJoinTests {
         new PageGroupJoin(page, group).Apply();
 
         Assert.Equal(LinkAlgorithm.AllowOverConsumption, group.GetSettings(ash.goods)!.algorithm);
+    }
+
+    [Fact]
+    public async Task Apply_KeepsTheRemovedLinksOfThePage_WithWhatItAddedToTheGroupGoal_AlsoAfterSaveAndLoad() {
+        (Project project, PageGroup group, ProjectPage page, ProductionTable table) = CreateGroup();
+        ProductionLink ash = CreateLink(table, "ash");
+        ProductionLink dummy3 = CreateLink(table, "dummy_3", 2f);
+        group.SetSettings(dummy3.goods, LinkAlgorithm.Match, 1f);
+        await Solve(group, page);
+
+        new PageGroupJoin(page, group).Apply();
+        project.undo.FlushPendingChanges();
+
+        Assert.Empty(table.links);
+        Assert.Equal([ash, dummy3], table.linksOutsideGroup);
+        Assert.Equal(1f + 2f, group.GetSettings(dummy3.goods)!.amount);
+
+        (Project newProject, ErrorSeverity severity) = project.SaveAndLoad();
+
+        Assert.Equal(ErrorSeverity.None, severity);
+        ProductionTable newTable = (ProductionTable)newProject.pages.Single(p => p.guid == page.guid).content;
+        Assert.Empty(newTable.links);
+        ProductionLink newDummy3 = Assert.Single(newTable.linksOutsideGroup, l => l.goods.QualityName() == dummy3.goods.QualityName());
+        Assert.Equal(2f, newDummy3.amount);
+        Assert.Equal(2f, newDummy3.addedToGroupGoal);
+    }
+
+    // The page gets its desired product back, and the group no longer requests the 2 that the page added when it joined.
+    [Theory]
+    [InlineData(3f, 3f - 2f)]
+    [InlineData(1.5f, null)]
+    public async Task Leave_GivesThePageItsLinksBack_AndLowersTheGroupGoalByWhatThePageAdded(float groupGoal, float? expectedGroupGoal) {
+        (Project project, PageGroup group, ProjectPage page, ProductionTable table) = CreateGroup();
+        ProductionLink ash = CreateLink(table, "ash");
+        ProductionLink dummy3 = CreateLink(table, "dummy_3", 2f);
+        group.SetSettings(dummy3.goods, LinkAlgorithm.Match, 1f);
+        await Solve(group, page);
+        new PageGroupJoin(page, group).Apply();
+        group.SetSettings(dummy3.goods, LinkAlgorithm.Match, groupGoal);
+        project.undo.FlushPendingChanges();
+
+        project.SetPageGroup(page, null);
+
+        Assert.Equal([ash, dummy3], table.links);
+        Assert.Empty(table.linksOutsideGroup);
+        Assert.Equal(2f, dummy3.amount);
+        Assert.Equal(0f, dummy3.addedToGroupGoal);
+        Assert.Equal(expectedGroupGoal, group.GetSettings(dummy3.goods)?.amount);
+    }
+
+    [Fact]
+    public async Task ForgetGroup_GivesACopyOfAPageItsLinksBack_AndKeepsTheGroup() {
+        (Project project, PageGroup group, ProjectPage page, ProductionTable table) = CreateGroup();
+        ProductionLink dummy3 = CreateLink(table, "dummy_3", 2f);
+        await Solve(group, page);
+        new PageGroupJoin(page, group).Apply();
+        float groupGoal = group.GetSettings(dummy3.goods)!.amount;
+        ProjectPage copy = JsonUtils.Copy(page, project, new ErrorCollector())!;
+
+        copy.ForgetGroup();
+
+        Assert.Null(copy.group);
+        ProductionTable copiedTable = (ProductionTable)copy.content;
+        Assert.Equal(2f, Assert.Single(copiedTable.links, l => l.goods == dummy3.goods).amount);
+        Assert.Empty(copiedTable.linksOutsideGroup);
+        Assert.Equal(groupGoal, group.GetSettings(dummy3.goods)!.amount);
+        Assert.Same(dummy3, Assert.Single(table.linksOutsideGroup));
+    }
+
+    // The last page takes over the desired products of the group as they are now, also those set while it was in the group.
+    [Fact]
+    public async Task Leave_OfTheLastPage_TakesOverTheDesiredProductsOfTheGroup() {
+        (Project project, PageGroup group, ProjectPage page, ProductionTable table) = CreateGroup();
+        ProductionLink ash = CreateLink(table, "ash", algorithm: LinkAlgorithm.AllowOverProduction);
+        ProductionLink dummy3 = CreateLink(table, "dummy_3", 2f);
+        ProductionLink dummy2 = CreateLink(table, "dummy_2", -1f);
+        await Solve(group, page);
+        new PageGroupJoin(page, group).Apply();
+        group.SetSettings(dummy3.goods, LinkAlgorithm.AllowOverConsumption, 5f);
+        group.SetSettings(dummy2.goods, LinkAlgorithm.Match, 0f);
+        group.SetSettings(GetGoods("dummy_1"), LinkAlgorithm.Match, -1f);
+        group.SetSettings(GetGoods("wood"), LinkAlgorithm.AllowOverConsumption, 0f); // Not a desired product.
+        project.SetPageGroup(group.pages.Single(p => p != page), null);
+        project.undo.FlushPendingChanges();
+
+        project.SetPageGroup(page, null);
+
+        Assert.Empty(project.pageGroups);
+        Assert.Equal(["ash", "dummy_1", "dummy_2", "dummy_3"], table.links.Select(l => l.goods.target.name).Order());
+        Assert.Equal(0f, dummy2.amount);
+        Assert.Equal(LinkAlgorithm.AllowOverProduction, ash.algorithm); // The algorithm that the group took from the removed link.
+        Assert.Equal(5f, dummy3.amount);
+        Assert.Equal(LinkAlgorithm.AllowOverConsumption, dummy3.algorithm);
+        Assert.Equal(-1f, Assert.Single(table.links, l => l.goods == GetGoods("dummy_1")).amount);
+    }
+
+    [Fact]
+    public async Task Leave_KeepsALinkThatThePageGotInTheGroup_AndUndoRestoresTheGroup() {
+        (Project project, PageGroup group, ProjectPage page, ProductionTable table) = CreateGroup();
+        ProductionLink dummy3 = CreateLink(table, "dummy_3", 2f);
+        await Solve(group, page);
+        new PageGroupJoin(page, group).Apply();
+        ProductionLink newLink = CreateLink(table, "dummy_3");
+        project.undo.FlushPendingChanges();
+
+        project.SetPageGroup(page, null);
+        project.undo.FlushPendingChanges();
+
+        Assert.Same(newLink, Assert.Single(table.links));
+        Assert.Empty(table.linksOutsideGroup);
+
+        project.undo.PerformUndo();
+
+        Assert.Same(group, page.group);
+        Assert.Same(newLink, Assert.Single(table.links));
+        Assert.Same(dummy3, Assert.Single(table.linksOutsideGroup));
+        Assert.Equal(2f, dummy3.addedToGroupGoal);
     }
 
     /// <summary>

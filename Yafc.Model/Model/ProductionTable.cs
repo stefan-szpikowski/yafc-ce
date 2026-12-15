@@ -29,6 +29,11 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
     /// </summary>
     public List<ProductionLink> links { get; } = [];
     /// <summary>
+    /// Gets the links that the page of this root table had before it joined its group. They are not solved; the page gets them back when it
+    /// leaves the group (see <see cref="Project.SetPageGroup"/>).
+    /// </summary>
+    public List<ProductionLink> linksOutsideGroup { get; } = [];
+    /// <summary>
     /// Gets all links in this production table, containing both <see cref="links"/> and <see cref="implicitLinks"/>.
     /// </summary>
     public IEnumerable<IProductionLink> allLinks => links.UnionBy(implicitLinks, l => l.goods);
@@ -258,6 +263,22 @@ public sealed partial class ProductionTable : ProjectPageContents, IComparer<Pro
         else if (owner is RecipeRow recipe) {
             recipe.ThisChanged(visualOnly);
         }
+    }
+
+    /// <summary>
+    /// Moves the <see cref="linksOutsideGroup"/> back to the <see cref="links"/>, except for goods that already have a link. The caller records the
+    /// undo of this table and of the moved links.
+    /// </summary>
+    internal void RestoreLinksOutsideGroup() {
+        foreach (ProductionLink link in linksOutsideGroup) {
+            if (!links.Exists(l => l.goods == link.goods)) {
+                link.addedToGroupGoal = 0;
+                links.Add(link);
+            }
+        }
+
+        linksOutsideGroup.Clear();
+        RebuildLinkMap();
     }
 
     public void RebuildLinkMap() {

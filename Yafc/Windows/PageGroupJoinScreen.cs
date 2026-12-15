@@ -34,8 +34,22 @@ public class PageGroupJoinScreen : PseudoScreen {
     /// <summary>The indent of the options below the goods that they are for.</summary>
     private const float OptionsIndent = 2f;
 
-    private PageGroupJoinScreen(PageGroupJoin join) : base(78f) {
+    private bool joined;
+
+    /// <param name="undoOnCancel">If <see langword="true"/>, closing the screen without joining undoes the pending changes, in which the page left
+    /// its previous group.</param>
+    private PageGroupJoinScreen(PageGroupJoin join, bool undoOnCancel) : base(78f) {
         this.join = join;
+
+        if (undoOnCancel) {
+            cleanupCallback = () => {
+                if (!joined) {
+                    join.page.owner.undo.FlushPendingChanges();
+                    join.page.owner.undo.PerformUndo();
+                }
+            };
+        }
+
         choices = new ScrollArea(40f, BuildChoices, default, true);
 
         desiredProductsColumns = [
@@ -78,16 +92,32 @@ public class PageGroupJoinScreen : PseudoScreen {
     }
 
     /// <summary>
-    /// Joins <paramref name="page"/> to <paramref name="group"/> at once if that changes nothing on the page, or shows the choices first.
+    /// Joins <paramref name="page"/> to <paramref name="group"/> at once if that changes nothing on the page, or shows the choices first. A page
+    /// in another group leaves it first, so that the choices start from the links of the page from before it joined that group. Leaving and
+    /// joining are one undo step.
     /// </summary>
     public static void Show(ProjectPage page, PageGroup group) {
+        UndoSystem undo = page.owner.undo;
+        bool left = page.group != null;
+
+        if (left) {
+            // The earlier changes stay a separate undo step. The pseudo screen keeps the undo suspended until it closes.
+            undo.FlushPendingChanges();
+            undo.Suspend();
+            page.owner.SetPageGroup(page, null);
+        }
+
         PageGroupJoin join = new(page, group);
 
         if (join.links.Count == 0 && join.desiredProducts.Count == 0 && join.linkedGoods.Count == 0) {
             join.Apply();
+
+            if (left) {
+                undo.Resume();
+            }
         }
         else {
-            MainScreen.Instance.ShowPseudoScreen(new PageGroupJoinScreen(join));
+            MainScreen.Instance.ShowPseudoScreen(new PageGroupJoinScreen(join, left));
         }
     }
 
@@ -265,6 +295,7 @@ public class PageGroupJoinScreen : PseudoScreen {
     }
 
     protected override void ReturnPressed() {
+        joined = true;
         join.Apply();
         Close();
     }

@@ -50,6 +50,14 @@ public class ProjectPage : ModelObject<Project> {
 
     public void GenerateNewGuid() => guid = Guid.NewGuid();
 
+    /// <summary>
+    /// Takes a page that is not in the project yet, such as a copy, out of its group, and gives it back its links from before it joined the group.
+    /// </summary>
+    public void ForgetGroup() {
+        groupGuid = null;
+        (content as ProductionTable)?.RestoreLinksOutsideGroup();
+    }
+
     public void SetActive() {
         active = true;
         _ = solveState.CheckSolve();
