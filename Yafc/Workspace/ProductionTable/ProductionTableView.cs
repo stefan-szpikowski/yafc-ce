@@ -1516,8 +1516,10 @@ goodsHaveNoProduction:;
     /// <param name="variants">If not <see langword="null"/>, the fluid variants (temperatures) that are valid for this particular ingredient.
     /// This may exclude some fluid temperatures that aren't acceptable for the current <paramref name="recipe"/>. This is always
     /// <see cref="null"/> if <paramref name="recipe"/> is <see cref="null"/>.</param>
+    /// <param name="excess">If <see langword="true"/>, the amount goes beyond what its link requires (it is overproduced or imported), and is in
+    /// <see cref="ExcessWidgets.ExcessColor"/>.</param>
     private void BuildGoodsIcon(ImGui gui, IObjectWithQuality<Goods>? goods, IProductionLink? link, float amount, ProductDropdownType dropdownType,
-        RecipeRow? recipe, ProductionTable context, ObjectTooltipOptions tooltipOptions, Goods[]? variants = null) {
+        RecipeRow? recipe, ProductionTable context, ObjectTooltipOptions tooltipOptions, Goods[]? variants = null, bool excess = false) {
 
         SchemeColor iconColor;
         bool drawTransparent = false;
@@ -1557,6 +1559,10 @@ goodsHaveNoProduction:;
         }
         else if (recipe is { enabled: false }) {
             textColor = SchemeColor.BackgroundTextFaint;
+        }
+
+        if (excess) {
+            textColor = ExcessWidgets.ExcessColor;
         }
 
         GoodsWithAmountEvent evt;
@@ -1648,7 +1654,8 @@ goodsHaveNoProduction:;
             initializeDrawArea = null;
 
             grid.Next();
-            BuildGoodsIcon(gui, flow[i].goods, flow[i].link, amt, ProductDropdownType.Product, null, context, HintLocations.OnConsumingRecipes);
+            BuildGoodsIcon(gui, flow[i].goods, flow[i].link, amt, ProductDropdownType.Product, null, context, HintLocations.OnConsumingRecipes,
+                excess: IsExcessOf(flow[i].link, table, LinkAlgorithm.AllowOverProduction));
 
             if (table == model) {
                 BuildPageExcess(gui, flow[i]);
@@ -1780,13 +1787,21 @@ goodsHaveNoProduction:;
             }
 
             grid.Next();
-            BuildGoodsIcon(gui, flow.goods, flow.link, -flow.amount, ProductDropdownType.Ingredient, null, context, HintLocations.OnProducingRecipes);
+            BuildGoodsIcon(gui, flow.goods, flow.link, -flow.amount, ProductDropdownType.Ingredient, null, context, HintLocations.OnProducingRecipes,
+                excess: IsExcessOf(flow.link, table, LinkAlgorithm.AllowOverConsumption));
 
             if (table == model) {
                 BuildPageExcess(gui, flow);
             }
         }
     }
+
+    /// <summary>
+    /// Returns <see langword="true"/> if the flow of <paramref name="table"/> through <paramref name="link"/> is what goes out of the table unused
+    /// or comes from outside it: the link is a link of the table with the <paramref name="algorithm"/> that allows it.
+    /// </summary>
+    private static bool IsExcessOf(IProductionLink? link, ProductionTable table, LinkAlgorithm algorithm)
+        => link is ProductionLink productionLink && productionLink.owner == table && productionLink.algorithm == algorithm;
 
     private static void DrawRecipeTagSelect(ImGui gui, RecipeRow recipe) {
         using (gui.EnterRow()) {
