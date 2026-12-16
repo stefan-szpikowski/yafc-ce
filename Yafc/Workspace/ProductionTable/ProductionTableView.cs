@@ -1654,11 +1654,13 @@ goodsHaveNoProduction:;
             initializeDrawArea = null;
 
             grid.Next();
+            Rect cell = gui.statePosition;
             BuildGoodsIcon(gui, flow[i].goods, flow[i].link, amt, ProductDropdownType.Product, null, context, HintLocations.OnConsumingRecipes,
                 excess: IsExcessOf(flow[i].link, table, LinkAlgorithm.AllowOverProduction));
 
             if (table == model) {
                 BuildPageExcess(gui, flow[i]);
+                FrameIfDesiredProduct(gui, cell, flow[i].goods, product: true);
             }
         }
     }
@@ -1787,13 +1789,47 @@ goodsHaveNoProduction:;
             }
 
             grid.Next();
+            Rect cell = gui.statePosition;
             BuildGoodsIcon(gui, flow.goods, flow.link, -flow.amount, ProductDropdownType.Ingredient, null, context, HintLocations.OnProducingRecipes,
                 excess: IsExcessOf(flow.link, table, LinkAlgorithm.AllowOverConsumption));
 
             if (table == model) {
                 BuildPageExcess(gui, flow);
+                FrameIfDesiredProduct(gui, cell, flow.goods, product: false);
             }
         }
+    }
+
+    /// <summary>
+    /// Frames a cell of the summary of the page whose goods are a desired product of the page or of its group (among the products), or a desired
+    /// input (among the ingredients), so that the player sees which flows of the page go to the final products or come from the inputs.
+    /// </summary>
+    /// <param name="cell">The state position at the start of the cell.</param>
+    /// <param name="product"><see langword="true"/> for a product of the page, <see langword="false"/> for an ingredient.</param>
+    private void FrameIfDesiredProduct(ImGui gui, Rect cell, IObjectWithQuality<Goods> goods, bool product) {
+        bool isGoal(float? amount) => product ? amount > 0 : amount < 0;
+        bool desired = (model.owner is ProjectPage { group: PageGroup group } && isGoal(group.GetSettings(goods)?.amount))
+            || model.links.Any(l => l.goods == goods && isGoal(l.amount));
+
+        if (desired) {
+            DrawDesiredProductFrame(gui, cell);
+        }
+    }
+
+    /// <summary>
+    /// Frames the goods button at the top of a cell of goods, centered like <see cref="ImmediateWidgets.BuildFactorioObjectIcon"/> draws it. The
+    /// grey frame is a pixel wider than the button, with a gap in the middle of each side.
+    /// </summary>
+    /// <param name="cell">The state position at the start of the cell.</param>
+    private static void DrawDesiredProductFrame(ImGui gui, Rect cell) {
+        if (!gui.isBuilding) {
+            return;
+        }
+
+        float size = ButtonDisplayStyle.ProductionTableScaled(SchemeColor.None).Size;
+        float pixel = gui.PixelsToUnits(1);
+        Rect button = new(cell.X + ((cell.Width - size) / 2), cell.Y, size, size);
+        gui.DrawFrame(button.Expand(pixel), SchemeColor.DesiredProductFrame, width: gui.UnitsToPixels(0.1f) + 1, gap: 1f / 3);
     }
 
     /// <summary>
@@ -2323,7 +2359,13 @@ goodsHaveNoProduction:;
             if (group != null) {
                 foreach (GroupGoods goal in group.goods.Where(g => g.amount != 0f).ToList()) {
                     grid.Next();
+                    Rect cell = gui.statePosition;
                     DrawGroupDesiredProduct(gui, group, goal);
+
+                    // Of the desired products of the group, those that this page makes, and of the desired inputs, those that it uses.
+                    if (goal.amount > 0 ? table.HasProducerOf(goal.goods) : table.HasConsumerOf(goal.goods)) {
+                        DrawDesiredProductFrame(gui, cell);
+                    }
                 }
             }
 

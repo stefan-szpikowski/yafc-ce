@@ -60,6 +60,35 @@ public enum Click {
 }
 
 public static class ImmediateWidgets {
+    /// <summary>A side of a frame: a renderable, so that it is drawn above the rectangles, such as the backgrounds of buttons.</summary>
+    private static readonly AlphaRect FrameSide = new();
+
+    /// <summary>
+    /// Draws the outline of <paramref name="rect"/>, inside it, above the other drawings, with lines <paramref name="width"/> pixels thick and a
+    /// gap in the middle of each side, <paramref name="gap"/> of its length. The parts are whole pixels apart, so that they meet exactly.
+    /// </summary>
+    public static void DrawFrame(this ImGui gui, Rect rect, SchemeColor color, int width, float gap) {
+        int w = gui.UnitsToPixels(rect.Width);
+        int h = gui.UnitsToPixels(rect.Height);
+        int gapW = (int)MathF.Round(w * gap);
+        int gapH = (int)MathF.Round(h * gap);
+        int partW = (w - gapW) / 2;
+        int partH = (h - gapH) / 2;
+
+        foreach (int y in (int[])[0, h - width]) {
+            drawPart(0, y, partW, width);
+            drawPart(partW + gapW, y, w - partW - gapW, width);
+        }
+
+        foreach (int x in (int[])[0, w - width]) {
+            drawPart(x, 0, width, partH);
+            drawPart(x, partH + gapH, width, h - partH - gapH);
+        }
+
+        void drawPart(int x, int y, int partWidth, int partHeight) => gui.DrawRenderable(new Rect(rect.X + gui.PixelsToUnits(x),
+            rect.Y + gui.PixelsToUnits(y), gui.PixelsToUnits(partWidth), gui.PixelsToUnits(partHeight)), FrameSide, color);
+    }
+
     /// <summary>Draws the <see cref="IProductionLink.LinkWarnings"/> of <paramref name="link"/>, one below another, or nothing if it has none.</summary>
     public static void BuildLinkWarnings(this ImGui gui, IProductionLink link) {
         foreach (string warning in link.LinkWarnings) {

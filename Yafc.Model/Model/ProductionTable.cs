@@ -604,6 +604,27 @@ match:
     public IEnumerable<RecipeRow> GetAllRecipes(ProductionTable? skip = null) => this == skip ? [] : recipes
         .SelectMany<RecipeRow, RecipeRow>(row => [row, .. row?.subgroup?.GetAllRecipes(skip) ?? []]);
 
+    /// <summary>
+    /// Returns <see langword="true"/> if an enabled recipe of this table or of its nested tables makes more <paramref name="goods"/> than it uses
+    /// (<see cref="NetAmount"/>), or one of its several fuels leaves them as spent fuel, also when it is idle.
+    /// </summary>
+    public bool HasProducerOf(IObjectWithQuality<Goods> goods)
+        => GetAllRecipes().Any(row => row.hierarchyEnabled && (row.fuelConversions.Any(c => c.spentFuel == goods) || NetAmount(row, goods) > 0));
+
+    /// <summary>
+    /// Returns <see langword="true"/> if an enabled recipe of this table or of its nested tables uses more <paramref name="goods"/> than it makes
+    /// (<see cref="NetAmount"/>), or can burn them as fuel, also when it is idle.
+    /// </summary>
+    public bool HasConsumerOf(IObjectWithQuality<Goods> goods)
+        => GetAllRecipes().Any(row => row.hierarchyEnabled && (row.fuels.Contains(goods) || NetAmount(row, goods) < 0));
+
+    /// <summary>
+    /// Returns how much more of <paramref name="goods"/> one run of a recipe row makes than it uses as an ingredient: a recipe that gives back
+    /// some of an ingredient (a catalyst) only uses it.
+    /// </summary>
+    private static float NetAmount(RecipeRow row, IObjectWithQuality<Goods> goods)
+        => row.ProductsForSolver.Where(p => p.Goods == goods).Sum(p => p.Amount) - row.IngredientsForSolver.Where(i => i.Goods == goods).Sum(i => i.Amount);
+
     private static void AddFlow(RecipeRow recipe, Dictionary<IObjectWithQuality<Goods>, (double prod, double cons)> summer) {
         foreach (var product in recipe.Products) {
             _ = summer.TryGetValue(product.Goods!, out var prev); // Null-forgiving: recipe is always enabled, so products are never blank.

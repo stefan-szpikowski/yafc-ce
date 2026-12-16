@@ -28,6 +28,7 @@ Date:
         - Add the output chest mode to page groups: it is on or off for the whole group, and one analysis covers the chests of all its pages and the desired products of the group. The Summary page shows the chests, also of pages without a group.
         - Add the surplus and shortage of the goods of a page group to the Summary page. Each page of the group shows up to how much of it comes from that page.
         - Update the extra products and ingredients of a sheet to show in magenta what a link that allows overproduction or overconsumption leaves over or imports.
+        - Update the extra products and ingredients of a sheet to show the desired products and inputs of the sheet and of its group in a frame. The desired products of a group are also framed on the pages that make them.
     Fixes:
         - Fix pages that show an outdated error, or none, after the Legacy Summary solved them.
         - Fix the Legacy Summary keeping old amounts: an edit of it now updates the amounts of pages that changed earlier, and undoing a change of a multiplier restores the amounts.

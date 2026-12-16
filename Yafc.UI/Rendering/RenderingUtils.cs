@@ -173,6 +173,7 @@ public static class RenderingUtils {
         setColor(SchemeColor.BannerYellowStrong, ColorFromHex(0xd4b000));
         setColor(SchemeColor.BannerGrey, ColorFromHex(0xc4c4c4));
         setColor(SchemeColor.BannerGreyStrong, ColorFromHex(0x8a8a8a));
+        setColor(SchemeColor.DesiredProductFrame, ColorFromHex(0x999999));
         setColor(SchemeColor.ExcessFaint, ColorFromHex(0xe0a0d4));
 
         return colors;
@@ -309,6 +310,7 @@ public static class RenderingUtils {
         setColor(SchemeColor.BannerYellowStrong, ColorFromHex(0x8c7600));
         setColor(SchemeColor.BannerGrey, ColorFromHex(0x484848));
         setColor(SchemeColor.BannerGreyStrong, ColorFromHex(0x6a6a6a));
+        setColor(SchemeColor.DesiredProductFrame, ColorFromHex(0x8a8a8a));
         setColor(SchemeColor.ExcessFaint, ColorFromHex(0x7a4572));
 
         return colors;

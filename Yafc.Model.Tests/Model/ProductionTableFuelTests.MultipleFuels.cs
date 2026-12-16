@@ -95,6 +95,22 @@ public partial class ProductionTableFuelTests {
     }
 
     [Fact]
+    public async Task HasProducerOfAndHasConsumerOf_RowWithSeveralFuels_CountAllItsFuelsAndSpentFuels() {
+        (ProductionTable table, ProjectPage page) = CreatePage();
+        _ = AddSmelter(table, "coal", "canister");
+        _ = CreateLink(table, "plate", 1f);
+
+        Assert.Null(await table.Solve(page)); // Burns only the coal.
+
+        Assert.True(table.HasConsumerOf(Goods("coal")));
+        Assert.True(table.HasConsumerOf(Goods("canister")));
+        Assert.False(table.HasConsumerOf(Goods("wood")));
+        Assert.True(table.HasProducerOf(Goods("ash")));
+        Assert.True(table.HasProducerOf(Goods("empty-canister")));
+        Assert.False(table.HasProducerOf(Goods("coal")));
+    }
+
+    [Fact]
     public async Task Solve_LinkedFuelWithoutSupply_CountsAsUnlinked() {
         (ProductionTable table, ProjectPage page) = CreatePage();
         RecipeRow row = AddSmelter(table, "coal", "canister");

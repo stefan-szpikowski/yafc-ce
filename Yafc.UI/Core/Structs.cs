@@ -102,6 +102,8 @@ public enum SchemeColor {
     BannerYellowStrong,
     BannerGrey,
     BannerGreyStrong,
+    // The frame of a desired product (a medium grey)
+    DesiredProductFrame,
     // Text of an excess of 0 (a faint magenta)
     ExcessFaint
 }

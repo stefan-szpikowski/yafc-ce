@@ -484,6 +484,38 @@ public class PageGroupSolveTests {
         Assert.Equal(expected, link.PageExcess(pageFlow));
     }
 
+    [Fact]
+    public void HasProducerOfAndHasConsumerOf_CountTheEnabledRecipesAlsoWhenIdle() {
+        GroupPages pages = CreateGroup();
+        pages.producer.fixedBuildings = 0f;
+        pages.producerPage.SetActive();
+
+        Assert.True(pages.producerTable.HasProducerOf(Ash()));
+        Assert.False(pages.producerTable.HasConsumerOf(Ash()));
+        Assert.True(pages.consumerTable.HasConsumerOf(Ash()));
+        Assert.False(pages.consumerTable.HasProducerOf(Ash()));
+
+        pages.producer.RecordUndo().enabled = false;
+        pages.consumer.RecordUndo().enabled = false;
+        pages.project.undo.FlushPendingChanges();
+
+        Assert.False(pages.producerTable.HasProducerOf(Ash()));
+        Assert.False(pages.consumerTable.HasConsumerOf(Ash()));
+    }
+
+    // "recipe2" gives back all the dummy_3 that it uses, so it neither makes nor uses them.
+    [Fact]
+    public void HasProducerOfAndHasConsumerOf_CountWhatARecipeMakesBeyondWhatItUses() {
+        GroupPages pages = CreateGroup();
+        IObjectWithQuality<Goods> dummy3 = GetGoods("dummy_3");
+
+        pages.producerPage.SetActive();
+
+        Assert.False(pages.consumerTable.HasProducerOf(dummy3));
+        Assert.False(pages.consumerTable.HasConsumerOf(dummy3));
+        Assert.True(pages.producerTable.HasProducerOf(dummy3));
+    }
+
     // The group only imports dummy_1, and nothing in it makes or uses wood, so a link algorithm without a goal has no effect on them.
     [Fact]
     public void Solve_LinkAlgorithmWithoutAGoal_DoesNotAddALinkOrAWarning() {
