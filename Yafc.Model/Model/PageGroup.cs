@@ -15,6 +15,11 @@ namespace Yafc.Model;
 /// The group keeps the solve state of its pages: an edit of any page makes the whole group stale, and one solve updates all its pages.
 /// </remarks>
 public class PageGroup : ModelObject<Project> {
+    /// <summary>
+    /// A <see cref="GroupLink.excess"/> up to this amount per second, or up to this share of what the recipes make, is a rounding error.
+    /// </summary>
+    private const float ExcessTolerance = 1e-4f;
+
     private readonly Dictionary<IObjectWithQuality<Goods>, GroupLink> linkMap = [];
 
     public PageGroup(Project project, Guid guid = default) : base(project) {
@@ -129,6 +134,7 @@ public class PageGroup : ModelObject<Project> {
 
         if (solved) {
             SumPageFlows(tables);
+            SetExcess(model, solution, tables[0]);
         }
     }
 
@@ -145,6 +151,32 @@ public class PageGroup : ModelObject<Project> {
                 else {
                     link.used -= flow.amount;
                 }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Sets the <see cref="GroupLink.excess"/> of the links in <paramref name="model"/>. It does not use the flows of the pages, which are net
+    /// amounts in float: if a page makes and uses much of the goods, their rounding error is large compared to the net amount.
+    /// </summary>
+    /// <param name="table">The root table of a page of the group, for the shown chest scenario.</param>
+    private static void SetExcess(SolverModel model, SolverModel.Solution solution, ProductionTable table) {
+        double[] net = new double[model.links.Count];
+        double[] made = new double[model.links.Count];
+
+        foreach ((int row, int column, float amount) in model.coefficients) {
+            double flow = amount * solution.recipesPerSecond[column];
+            net[row] += flow;
+            made[row] += Math.Max(0, flow);
+        }
+
+        for (int i = 0; i < model.links.Count; i++) {
+            if (model.links[i] is GroupLink { isConstraint: true } link) {
+                // A full chest needs only its minimum, but takes up to its amount.
+                double surplus = Math.Max(0, net[i] - link.amount);
+                double shortage = Math.Max(0, table.ShownAmount(link) - net[i]);
+                double excess = surplus - shortage;
+                link.excess = Math.Abs(excess) > ExcessTolerance * Math.Max(1, made[i]) ? (float)excess : 0;
             }
         }
     }

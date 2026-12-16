@@ -1,4 +1,5 @@
-﻿using System.Linq;
+﻿using System;
+using System.Linq;
 using System.Threading.Tasks;
 using Xunit;
 using Yafc.I18n;
@@ -420,6 +421,67 @@ public class PageGroupSolveTests {
         Assert.True(link.goalHasNoEffect);
         Assert.False(link.isImportOrExport);
         Assert.Equal([new LocalizableString0("yafc." + expectedKey).L()], link.LinkWarnings);
+    }
+
+    // The producer page makes more ash than 2 buildings of the consumer page use, and less than 10 buildings use.
+    [Theory]
+    [InlineData(LinkAlgorithm.AllowOverProduction, 2f)]
+    [InlineData(LinkAlgorithm.AllowOverConsumption, 10f)]
+    public void Solve_UnbalancedGroupLink_HasAnExcessThatComesFromThePagesOnItsSide(LinkAlgorithm algorithm, float consumerBuildings) {
+        GroupPages pages = CreateGroup();
+        pages.consumer.fixedBuildings = consumerBuildings;
+        pages.group.SetSettings(Ash(), algorithm, 0f);
+
+        pages.producerPage.SetActive();
+
+        float made = 10 * AshPerBuilding;
+        float used = consumerBuildings * RunsPerBuilding * AshPerConsumerRun;
+        GroupLink ash = GetGroupLink(pages.group, Ash());
+        Assert.Equal(made - used, ash.excess, 4);
+        Assert.Equal(Math.Max(0, made - used), ash.PageExcess(made), 4);
+        Assert.Equal(Math.Min(0, made - used), ash.PageExcess(-used), 4);
+    }
+
+    [Fact]
+    public void Solve_BalancedGroupLinkWithAGoal_HasNoExcess() {
+        GroupPages pages = CreateGroup();
+        pages.group.SetSettings(Ash(), LinkAlgorithm.Match, 1.5f);
+
+        pages.producerPage.SetActive();
+
+        Assert.Equal(0f, GetGroupLink(pages.group, Ash()).excess);
+    }
+
+    // The same small surplus is a rounding error of large flows.
+    [Theory]
+    [InlineData(1f, true)]
+    [InlineData(1e6f, false)]
+    public void Solve_SurplusThatIsSmallForTheFlows_IsNoExcess(float usedBuildings, bool expectedExcess) {
+        const float surplusBuildings = 10;
+        GroupPages pages = CreateGroup();
+        pages.producer.fixedBuildings = (usedBuildings * AshPerConsumerRun / AshPerProducerRun) + surplusBuildings;
+        pages.consumer.fixedBuildings = usedBuildings;
+        pages.group.SetSettings(Ash(), LinkAlgorithm.AllowOverProduction, 0f);
+
+        pages.producerPage.SetActive();
+
+        Assert.Equal(expectedExcess, GetGroupLink(pages.group, Ash()).excess > 0);
+    }
+
+    // Each page that gives 1 of a surplus of 1.5 could give nothing while the others still gave theirs, so each may cause 1 of it.
+    [Theory]
+    [InlineData(1.5f, 1f, 1f)]
+    [InlineData(1.5f, 2f, 1.5f)]
+    [InlineData(1.5f, -2f, 0f)]
+    [InlineData(-1.5f, -2f, -1.5f)]
+    [InlineData(-1.5f, 1f, 0f)]
+    [InlineData(0f, 1f, 0f)]
+    public void PageExcess_IsAtMostThePartOfTheExcessOnTheSideOfThePage(float excess, float pageFlow, float expected) {
+        GroupPages pages = CreateGroup();
+        GroupLink link = pages.group.AddLink(Ash());
+        link.excess = excess;
+
+        Assert.Equal(expected, link.PageExcess(pageFlow));
     }
 
     // The group only imports dummy_1, and nothing in it makes or uses wood, so a link algorithm without a goal has no effect on them.

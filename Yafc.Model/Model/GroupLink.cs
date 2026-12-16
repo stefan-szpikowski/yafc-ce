@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using Yafc.I18n;
 
 namespace Yafc.Model;
@@ -27,6 +28,11 @@ public sealed class GroupLink : IProductionLink {
     /// <summary>How much of these goods the pages take from the group after their own production, from the last solve.</summary>
     public float used { get; internal set; }
     /// <summary>
+    /// What the group has beyond its goal, from the last solve: a surplus that goes out unused (positive), or a shortage that comes from outside
+    /// the group (negative). 0 within the rounding error, and for goods that the group imports or exports freely.
+    /// </summary>
+    public float excess { get; internal set; }
+    /// <summary>
     /// <see langword="true"/> if the group both makes and uses these goods (counting the goal), so this link constrains the solution.
     /// Otherwise the group imports or exports the goods freely.
     /// </summary>
@@ -54,6 +60,13 @@ public sealed class GroupLink : IProductionLink {
             }
         }
     }
+
+    /// <summary>
+    /// Returns up to how much of the <see cref="excess"/> comes from a page that gives <paramref name="pageFlow"/> to the group (or takes it, if
+    /// negative): how much less the page could give or take while the group still had enough. Every page is counted as the last one to give or
+    /// take, so the amounts of the pages may add up to more than the excess.
+    /// </summary>
+    public float PageExcess(float pageFlow) => excess > 0 ? Math.Clamp(pageFlow, 0, excess) : -Math.Clamp(-pageFlow, 0, -excess);
 
     ProductionLink.Flags IProductionLink.flags { get => flags; set => flags = value; }
     float IProductionLink.notMatchedFlow { get => notMatchedFlow; set => notMatchedFlow = value; }

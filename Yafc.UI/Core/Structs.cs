@@ -101,7 +101,9 @@ public enum SchemeColor {
     BannerYellow,
     BannerYellowStrong,
     BannerGrey,
-    BannerGreyStrong
+    BannerGreyStrong,
+    // Text of an excess of 0 (a faint magenta)
+    ExcessFaint
 }
 
 public enum SchemeColorGroup {

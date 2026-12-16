@@ -1649,7 +1649,34 @@ goodsHaveNoProduction:;
 
             grid.Next();
             BuildGoodsIcon(gui, flow[i].goods, flow[i].link, amt, ProductDropdownType.Product, null, context, HintLocations.OnConsumingRecipes);
+
+            if (table == model) {
+                BuildPageExcess(gui, flow[i]);
+            }
         }
+    }
+
+    /// <summary>
+    /// Draws below goods in the summary of the page how much of what the page gives its group may go out of the group unused, or of what it takes
+    /// may come from outside the group (<see cref="GroupLink.PageExcess"/>), if any.
+    /// </summary>
+    private static void BuildPageExcess(ImGui gui, ProductionTableFlow flow) {
+        if (flow.link is not GroupLink link) {
+            return;
+        }
+
+        float excess = link.PageExcess(flow.amount);
+
+        if (excess == 0) {
+            return;
+        }
+
+        UnitOfMeasure unit = flow.goods.target.flowUnitOfMeasure;
+        string pageAmount = DataUtils.FormatAmount(MathF.Abs(excess), unit);
+        string groupAmount = DataUtils.FormatAmount(MathF.Abs(link.excess), unit);
+        string hint = excess > 0 ? LSs.GroupPageExcessSurplus.L(pageAmount, groupAmount) : LSs.GroupPageExcessShortage.L(pageAmount, groupAmount);
+        // Like the amount above it, what the page takes is positive.
+        gui.BuildExcess(MathF.Abs(excess), unit, hint);
     }
 
     private static void FillRecipeList(ProductionTable table, List<RecipeRow> list) {
@@ -1754,6 +1781,10 @@ goodsHaveNoProduction:;
 
             grid.Next();
             BuildGoodsIcon(gui, flow.goods, flow.link, -flow.amount, ProductDropdownType.Ingredient, null, context, HintLocations.OnProducingRecipes);
+
+            if (table == model) {
+                BuildPageExcess(gui, flow);
+            }
         }
     }
 

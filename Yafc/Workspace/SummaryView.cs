@@ -227,6 +227,14 @@ public class SummaryView : ProjectPageView<Summary> {
             if (gui.BuildGroupGoal(group, link.goods, iconColor, tooltipOptions, allowScroll: false) == GoodsWithAmountEvent.LeftButtonClick) {
                 gui.ShowDropDown(dropDown => dropDown.BuildGroupGoodsSettings(group, link.goods));
             }
+
+            // A link that allows an excess always shows it, so that the player sees the setting also without an excess. A matched link has
+            // an excess only when it is not balanced. A chest shows its range instead.
+            bool isChest = settings != null && PageGroupWidgets.ChestTable(group, settings) != null;
+
+            if (!isChest && link.isConstraint && (algorithm != LinkAlgorithm.Match || link.excess != 0)) {
+                gui.BuildExcess(link.excess, link.goods.target.flowUnitOfMeasure, PageGroupWidgets.ExcessHint(link));
+            }
         }
 
         /// <summary>

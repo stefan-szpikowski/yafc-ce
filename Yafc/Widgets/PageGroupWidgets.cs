@@ -106,17 +106,22 @@ public static class PageGroupWidgets {
 
         UnitOfMeasure unit = link.goods.target.flowUnitOfMeasure;
         gui.BuildText(LSs.GroupLinkFlows.L(DataUtils.FormatAmount(link.made, unit), DataUtils.FormatAmount(link.used, unit)), TextBlockDisplayStyle.WrappedText);
-        // In a chest scenario, a full chest of the goal gets its minimum.
-        float goal = ChestModeTable(link.group)?.ShownAmount(link) ?? link.amount;
-        float rest = link.made - link.used - goal;
-        float threshold = 1e-4f * MathF.Max(1f, MathF.Max(link.made, link.used));
 
-        if (rest > threshold) {
-            gui.BuildText(LSs.GroupLinkSurplus.L(DataUtils.FormatAmount(rest, unit)), TextBlockDisplayStyle.WrappedText);
+        if (link.excess > 0) {
+            gui.BuildText(LSs.GroupLinkSurplus.L(DataUtils.FormatAmount(link.excess, unit)), TextBlockDisplayStyle.WrappedText);
         }
-        else if (rest < -threshold) {
-            gui.BuildText(LSs.GroupLinkShortage.L(DataUtils.FormatAmount(-rest, unit)), TextBlockDisplayStyle.WrappedText);
+        else if (link.excess < 0) {
+            gui.BuildText(LSs.GroupLinkShortage.L(DataUtils.FormatAmount(-link.excess, unit)), TextBlockDisplayStyle.WrappedText);
         }
+    }
+
+    /// <summary>Returns the tooltip of the <see cref="GroupLink.excess"/> of a group link: what goes out of the group unused or comes from outside.</summary>
+    public static string ExcessHint(GroupLink link) {
+        string amount = DataUtils.FormatAmount(MathF.Abs(link.excess), link.goods.target.flowUnitOfMeasure);
+
+        return link.excess > 0 ? LSs.GroupExcessSurplus.L(amount)
+            : link.excess < 0 ? LSs.GroupExcessShortage.L(amount)
+            : link.algorithm == LinkAlgorithm.AllowOverConsumption ? LSs.GroupExcessNoShortage : LSs.GroupExcessNoSurplus;
     }
 
     /// <summary>

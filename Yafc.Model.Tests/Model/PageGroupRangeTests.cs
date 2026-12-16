@@ -133,6 +133,36 @@ public class PageGroupRangeTests {
         Assert.True(pageA.IsSolutionStale());
     }
 
+    // A full chest of the goal b gets the 1 b that make-b makes from the waste of a.
+    [Theory]
+    [InlineData(0.5f, 1f - 0.5f)]
+    [InlineData(2f, 0f)]
+    public async Task Solve_FullGroupGoal_HasAnExcessOnlyBeyondItsAmount(float amount, float expectedExcess) {
+        (PageGroup group, ProjectPage pageA, _) = CreateGroup(bAsGroupGoal: true);
+        ProductionTable tableA = (ProductionTable)pageA.content;
+        group.SetSettings(GetGoods("b"), LinkAlgorithm.AllowOverProduction, amount);
+        group.owner.undo.FlushPendingChanges();
+
+        tableA.ShowChestToggled(group.GetSettings(GetGoods("b"))!);
+        _ = await pageA.ExternalSolve();
+
+        Assert.Equal(expectedExcess, group.links.Single(l => l.goods == GetGoods("b")).excess, 1e-5f);
+    }
+
+    [Theory]
+    [InlineData(1f, false)]
+    [InlineData(2f, true)]
+    [InlineData(0f, true)]
+    public void IsStale_WhenTheAmountOfAGroupGoalChanged(float newAmount, bool expected) {
+        (PageGroup group, ProjectPage pageA, _) = CreateGroup(bAsGroupGoal: true);
+        ProductionTable tableA = (ProductionTable)pageA.content;
+        tableA.ShowChestToggled(group.GetSettings(GetGoods("b"))!);
+
+        group.SetSettings(GetGoods("b"), LinkAlgorithm.AllowOverProduction, newAmount);
+
+        Assert.Equal(expected, tableA.scenario!.IsStale());
+    }
+
     [Fact]
     public async Task SetSettings_KeepsTheChestOfTheGoalFull() {
         (PageGroup group, ProjectPage pageA, _) = CreateGroup(bAsGroupGoal: true);
