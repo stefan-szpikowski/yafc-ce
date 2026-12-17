@@ -1631,18 +1631,17 @@ goodsHaveNoProduction:;
     private void BuildTableProducts(ImGui gui, ProductionTable table, ProductionTable context, ref ImGuiUtils.InlineGridBuilder grid,
         bool isForSummary, Action<ImGui>? initializeDrawArea = null) {
 
-        var flow = table.flow;
-        int firstProduct = Array.BinarySearch(flow, new ProductionTableFlow(Database.voidEnergy, 1e-9f, null), model);
+        int firstProduct = Array.BinarySearch(table.flow, new ProductionTableFlow(Database.voidEnergy, 1e-9f, null), model);
 
         if (firstProduct < 0) {
             firstProduct = ~firstProduct;
         }
 
-        for (int i = firstProduct; i < flow.Length; i++) {
-            float amt = flow[i].amount;
+        foreach (ProductionTableFlow flow in InDisplayOrder(table, table.flow.Skip(firstProduct), product: true)) {
+            float amt = flow.amount;
 
             // A page does not subtract a goal of its group: the goal belongs to the whole group, and the page gives the group all that it makes.
-            if (isForSummary && flow[i].link is IProductionLink link and not GroupLink) {
+            if (isForSummary && flow.link is IProductionLink link and not GroupLink) {
                 amt -= table.ShownAmount(link);
             }
 
@@ -1655,12 +1654,12 @@ goodsHaveNoProduction:;
 
             grid.Next();
             Rect cell = gui.statePosition;
-            BuildGoodsIcon(gui, flow[i].goods, flow[i].link, amt, ProductDropdownType.Product, null, context, HintLocations.OnConsumingRecipes,
-                excess: IsExcessOf(flow[i].link, table, LinkAlgorithm.AllowOverProduction));
+            BuildGoodsIcon(gui, flow.goods, flow.link, amt, ProductDropdownType.Product, null, context, HintLocations.OnConsumingRecipes,
+                excess: IsExcessOf(flow.link, table, LinkAlgorithm.AllowOverProduction));
 
             if (table == model) {
-                BuildPageExcess(gui, flow[i]);
-                FrameIfDesiredProduct(gui, cell, flow[i].goods, product: true);
+                BuildPageExcess(gui, flow);
+                FrameIfDesiredProduct(gui, cell, flow.goods, product: true);
             }
         }
     }
@@ -1783,11 +1782,7 @@ goodsHaveNoProduction:;
     }
 
     private void BuildTableIngredients(ImGui gui, ProductionTable table, ProductionTable context, ref ImGuiUtils.InlineGridBuilder grid) {
-        foreach (var flow in table.flow) {
-            if (flow.amount >= 0f) {
-                break;
-            }
-
+        foreach (ProductionTableFlow flow in InDisplayOrder(table, table.flow.TakeWhile(f => f.amount < 0f), product: false)) {
             grid.Next();
             Rect cell = gui.statePosition;
             BuildGoodsIcon(gui, flow.goods, flow.link, -flow.amount, ProductDropdownType.Ingredient, null, context, HintLocations.OnProducingRecipes,
@@ -1807,13 +1802,37 @@ goodsHaveNoProduction:;
     /// <param name="cell">The state position at the start of the cell.</param>
     /// <param name="product"><see langword="true"/> for a product of the page, <see langword="false"/> for an ingredient.</param>
     private void FrameIfDesiredProduct(ImGui gui, Rect cell, IObjectWithQuality<Goods> goods, bool product) {
-        bool isGoal(float? amount) => product ? amount > 0 : amount < 0;
-        bool desired = (model.owner is ProjectPage { group: PageGroup group } && isGoal(group.GetSettings(goods)?.amount))
-            || model.links.Any(l => l.goods == goods && isGoal(l.amount));
-
-        if (desired) {
+        if (DesiredGoods(product).Any(g => g == goods)) {
             DrawDesiredProductFrame(gui, cell);
         }
+    }
+
+    /// <summary>
+    /// Returns the goods of the desired products of the page (the goals of its group and its own), in the order of the desired products box:
+    /// the positive ones for its products, the negative ones (desired inputs) for its ingredients.
+    /// </summary>
+    private IEnumerable<IObjectWithQuality<Goods>> DesiredGoods(bool product) {
+        bool isGoal(float amount) => product ? amount > 0 : amount < 0;
+        IEnumerable<IObjectWithQuality<Goods>> groupGoals = model.owner is ProjectPage { group: PageGroup group }
+            ? group.goods.Where(g => isGoal(g.amount)).Select(g => g.goods) : [];
+
+        return groupGoals.Concat(model.links.Where(l => isGoal(l.amount)).Select(l => l.goods));
+    }
+
+    /// <summary>
+    /// Returns <paramref name="flows"/> of <paramref name="table"/> in the order to show them. The summary of the page shows its desired products
+    /// (the framed goods) first, in the order of the desired products box.
+    /// </summary>
+    /// <param name="product"><see langword="true"/> for the products of the table, <see langword="false"/> for its ingredients.</param>
+    private IEnumerable<ProductionTableFlow> InDisplayOrder(ProductionTable table, IEnumerable<ProductionTableFlow> flows, bool product) {
+        if (table != model) {
+            return flows;
+        }
+
+        List<IObjectWithQuality<Goods>> desired = [.. DesiredGoods(product)];
+
+        // OrderBy is stable, so the other flows keep their order.
+        return flows.OrderBy(f => desired.IndexOf(f.goods) is int rank and >= 0 ? rank : int.MaxValue);
     }
 
     /// <summary>
