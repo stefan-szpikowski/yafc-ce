@@ -48,7 +48,7 @@ public class PageGroup : ModelObject<Project> {
     internal void ClearLinks() => linkMap.Clear();
 
     internal GroupLink AddLink(IObjectWithQuality<Goods> goods) {
-        GroupLink link = new(goods, GetSettings(goods));
+        GroupLink link = new(this, goods, GetSettings(goods));
         linkMap.Add(goods, link);
 
         return link;
@@ -105,6 +105,27 @@ public class PageGroup : ModelObject<Project> {
 
         for (int i = 0; i < solvedPages.Count; i++) {
             solvedPages[i].modelError = solved ? tables[i].FinishSolve(error) : error;
+        }
+
+        if (solved) {
+            SumPageFlows(tables);
+        }
+    }
+
+    /// <summary>
+    /// Adds up what each of the solved <paramref name="tables"/> exchanges with the group, in <see cref="GroupLink.made"/> and
+    /// <see cref="GroupLink.used"/>.
+    /// </summary>
+    private static void SumPageFlows(List<ProductionTable> tables) {
+        foreach (ProductionTableFlow flow in tables.SelectMany(t => t.flow)) {
+            if (flow.link is GroupLink link) {
+                if (flow.amount > 0) {
+                    link.made += flow.amount;
+                }
+                else {
+                    link.used -= flow.amount;
+                }
+            }
         }
     }
 

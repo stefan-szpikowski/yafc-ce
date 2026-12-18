@@ -42,6 +42,10 @@ public class PageGroupSolveTests {
         Assert.Same(ash, pages.consumer.Ingredients.Single(i => i.Goods == ash.goods).Link);
         Assert.Same(ash, pages.producer.Products.Single(p => p.Goods == ash.goods).Link);
         Assert.Equal(ProductionLink.Flags.HasProductionAndConsumption, ash.flags);
+        Assert.False(ash.isImportOrExport);
+        Assert.Same(ash, ((IProductionLink)ash).DisplayLink);
+        Assert.Equal(10 * AshPerBuilding, ash.made, 4);
+        Assert.Equal(10 * AshPerBuilding, ash.used, 4);
         Assert.Equal(["ash", "dummy_1", "dummy_2", "dummy_3", "electricity"], pages.group.links.Select(l => l.goods.target.name).Order());
     }
 
@@ -355,6 +359,9 @@ public class PageGroupSolveTests {
         const float exchangedAsh = (10 * AshPerBuilding) - (2 * RunsPerBuilding * AshPerConsumerRun);
         AssertFlow(pages.producerTable, "ash", exchangedAsh);
         AssertFlow(pages.consumerTable, "ash", -exchangedAsh);
+        GroupLink ash = GetGroupLink(pages.group, Ash());
+        Assert.Equal(exchangedAsh, ash.made, 4);
+        Assert.Equal(exchangedAsh, ash.used, 4);
         Assert.Equal(exchangedAsh / AshPerConsumerRun, pages.consumer.recipesPerSecond, 6);
     }
 
@@ -411,6 +418,7 @@ public class PageGroupSolveTests {
         Assert.Null(pages.producerPage.modelError);
         GroupLink link = GetGroupLink(pages.group, GetGoods(goodsName));
         Assert.True(link.goalHasNoEffect);
+        Assert.False(link.isImportOrExport);
         Assert.Equal([new LocalizableString0("yafc." + expectedKey).L()], link.LinkWarnings);
     }
 
@@ -427,6 +435,7 @@ public class PageGroupSolveTests {
 
         GroupLink import = GetGroupLink(pages.group, dummy1);
         Assert.False(import.isConstraint);
+        Assert.True(import.isImportOrExport);
         Assert.False(import.goalHasNoEffect);
         Assert.Empty(import.LinkWarnings);
         Assert.DoesNotContain(pages.group.links, l => l.goods == wood);

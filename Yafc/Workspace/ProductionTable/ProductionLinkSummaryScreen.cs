@@ -10,25 +10,31 @@ using Yafc.UI;
 
 namespace Yafc;
 
+/// <summary>
+/// Shows the recipes that make and use the goods of a link: a link of a sheet, or a link of a page group, whose recipes are on the pages of the
+/// group.
+/// </summary>
 public class ProductionLinkSummaryScreen : PseudoScreen, INavigationTarget, IComparer<(RecipeRow row, float flow)> {
 
-    private ProductionLink link;
+    private IProductionLink link;
     private List<(RecipeRow row, float flow)> input;
     private List<(RecipeRow row, float flow)> output;
     private float totalInput, totalOutput;
     private readonly ScrollArea scrollArea;
 
-    private readonly NavigationHelper<ProductionLink> localNavigationHelper;
+    private readonly NavigationHelper<IProductionLink> localNavigationHelper;
     public INavigationHelper navigationHelper => localNavigationHelper;
 
-    private ProductionLinkSummaryScreen(ProductionLink link) {
-        localNavigationHelper = new NavigationHelper<ProductionLink>(CalculateFlow, link);
+    private UnitOfMeasure unit => link.goods.target.flowUnitOfMeasure;
+
+    private ProductionLinkSummaryScreen(IProductionLink link) {
+        localNavigationHelper = new NavigationHelper<IProductionLink>(CalculateFlow, link);
         scrollArea = new ScrollArea(30, BuildScrollArea);
         CalculateFlow(link);
     }
 
     private void BuildScrollArea(ImGui gui) {
-        gui.BuildText(LSs.LinkSummaryProduction.L(DataUtils.FormatAmount(totalInput, link.flowUnitOfMeasure)), Font.subheader);
+        gui.BuildText(LSs.LinkSummaryProduction.L(DataUtils.FormatAmount(totalInput, unit)), Font.subheader);
         BuildFlow(gui, input, totalInput, false);
         if (link.capturedRecipes.Any(r => r.RecipeRow is null)) {
             // captured recipes that are not user-visible RecipeRows imply the existence of implicit links
@@ -38,47 +44,53 @@ public class ProductionLinkSummaryScreen : PseudoScreen, INavigationTarget, ICom
             }
         }
         gui.spacing = 0.5f;
-        gui.BuildText(LSs.LinkSummaryConsumption.L(DataUtils.FormatAmount(totalOutput, link.flowUnitOfMeasure)), Font.subheader);
+        gui.BuildText(LSs.LinkSummaryConsumption.L(DataUtils.FormatAmount(totalOutput, unit)), Font.subheader);
         BuildFlow(gui, output, totalOutput, true);
         if (link.amount != 0) {
             gui.spacing = 0.5f;
             gui.BuildText((link.amount > 0 ? LSs.LinkSummaryRequestedProduction : LSs.LinkSummaryRequestedConsumption).L(DataUtils.FormatAmount(MathF.Abs(link.amount),
-                link.flowUnitOfMeasure)), new TextBlockDisplayStyle(Font.subheader, Color: SchemeColor.GreenAlt));
+                unit)), new TextBlockDisplayStyle(Font.subheader, Color: SchemeColor.GreenAlt));
         }
-        if (link.flags.HasFlags(ProductionLink.Flags.LinkNotMatched) && totalInput != totalOutput + link.amount) {
+        if (link.flags.HasFlags(ProductionLink.Flags.LinkNotMatched) && link is not GroupLink { isImportOrExport: true } && totalInput != totalOutput + link.amount) {
             float amount = totalInput - totalOutput - link.amount;
             gui.spacing = 0.5f;
-            gui.BuildText((amount > 0 ? LSs.LinkSummaryOverproduction : LSs.LinkSummaryOverconsumption).L(DataUtils.FormatAmount(MathF.Abs(amount), link.flowUnitOfMeasure)),
+            gui.BuildText((amount > 0 ? LSs.LinkSummaryOverproduction : LSs.LinkSummaryOverconsumption).L(DataUtils.FormatAmount(MathF.Abs(amount), unit)),
                 new TextBlockDisplayStyle(Font.subheader, Color: SchemeColor.Error));
         }
         ShowRelatedLinks(gui);
     }
 
     private void ShowRelatedLinks(ImGui gui) {
-        var prodTable = FindProductionTable(link, out List<ModelObject> parents);
         Dictionary<IProductionLink, List<(RecipeRow row, float flow)>> childLinks = [], parentLinks = [], otherLinks = [];
         List<(RecipeRow row, float flow)> unlinked = [], table;
-        if (prodTable is not null) {
-            foreach (var (row, relationLinks) in
-                    prodTable.GetAllRecipes(link.owner)
-                        .Select(e => (e, IsLinkParent(e, parents) ? parentLinks : otherLinks))
-                        .Concat(link.owner.GetAllRecipes().Select(e => (e, childLinks)))) {
-                if (isPartOfCurrentLink(row)
-                    || isNotRelatedToCurrentLink(row)) {
-                    continue;
-                }
-                float localFlow = row.DetermineFlow(link.goods);
+        IEnumerable<(RecipeRow row, Dictionary<IProductionLink, List<(RecipeRow row, float flow)>> relationLinks)> rows = [];
 
-                if ((row.FindLink(link.goods, out var otherLink) && otherLink != link)) {
-                    relationLinks.TryAdd(otherLink, []); // Guarantee that the entry will exist, but don't modify it if it already does.
-                    table = relationLinks[otherLink];
-                }
-                else {
-                    table = unlinked;
-                }
+        if (link is GroupLink groupLink) {
+            // The links of the pages of the group keep their goods out of the group, like the links of nested tables.
+            rows = groupLink.group.pages.SelectMany(p => ((ProductionTable)p.content).GetAllRecipes()).Select(e => (e, childLinks));
+        }
+        else if (link is ProductionLink productionLink && FindProductionTable(productionLink, out List<ModelObject> parents) is ProductionTable prodTable) {
+            rows = prodTable.GetAllRecipes(productionLink.owner)
+                .Select(e => (e, IsLinkParent(e, parents) ? parentLinks : otherLinks))
+                .Concat(productionLink.owner.GetAllRecipes().Select(e => (e, childLinks)));
+        }
 
-                table.Add((row, localFlow));
+        foreach ((RecipeRow row, Dictionary<IProductionLink, List<(RecipeRow row, float flow)>> relationLinks) in rows) {
+            if (isPartOfCurrentLink(row)
+                || isNotRelatedToCurrentLink(row)) {
+                continue;
             }
+            float localFlow = row.DetermineFlow(link.goods);
+
+            if ((row.FindLink(link.goods, out IProductionLink? otherLink) && otherLink != link)) {
+                relationLinks.TryAdd(otherLink, []); // Guarantee that the entry will exist, but don't modify it if it already does.
+                table = relationLinks[otherLink];
+            }
+            else {
+                table = unlinked;
+            }
+
+            table.Add((row, localFlow));
         }
         int color = 1;
         gui.spacing = 0.75f;
@@ -127,6 +139,9 @@ public class ProductionLinkSummaryScreen : PseudoScreen, INavigationTarget, ICom
                         && !row.Products.Any(e => e.Goods == link.goods)
                         && !row.fuels.Contains(link.goods));
     private bool isPartOfCurrentLink(RecipeRow row) => link.capturedRecipes.Any(e => e.RecipeRow == row);
+
+    private static bool CanShow(IProductionLink? link) => link is ProductionLink or GroupLink;
+
     private bool IsLinkParent(RecipeRow row, List<ModelObject> parents) => row.Ingredients.Select(e => e.Link)
         .Concat(row.Products.Select(e => e.Link))
         .Concat(row.FuelsInformation.Select(e => e.Link))
@@ -140,9 +155,16 @@ public class ProductionLinkSummaryScreen : PseudoScreen, INavigationTarget, ICom
             gui.BuildText(LSs.LinkSummaryHeader, topOffset: 0.5f);
             _ = gui.BuildFactorioObjectButtonWithText(link.goods, tooltipOptions: DrawParentRecipes(link.owner, LSs.LinkSummaryLinkNestedUnder));
         }
+        if (link is GroupLink groupLink) {
+            gui.BuildGroupName(groupLink.group);
+        }
+
         scrollArea.Build(gui);
-        if (gui.BuildButton(LSs.RemoveLink, link.owner.allLinks.Contains(link) ? SchemeColor.Primary : SchemeColor.Grey)) {
-            DestroyLink(link);
+        // The links of a group come from the recipes of its pages, so they cannot be removed.
+        if (link is ProductionLink productionLink
+            && gui.BuildButton(LSs.RemoveLink, productionLink.owner.allLinks.Contains(productionLink) ? SchemeColor.Primary : SchemeColor.Grey)) {
+
+            DestroyLink(productionLink);
             Close();
         }
         if (gui.BuildButton(LSs.Done)) {
@@ -161,19 +183,20 @@ public class ProductionLinkSummaryScreen : PseudoScreen, INavigationTarget, ICom
     private void BuildFlow(ImGui gui, List<(RecipeRow row, float flow)> list, float total, bool isLinkOutput, int colorIndex = 0) {
         gui.spacing = 0f;
         foreach (var (row, flow) in list) {
-            string amount = DataUtils.FormatAmount(flow, link.flowUnitOfMeasure);
-            if (gui.BuildFactorioObjectButtonWithText(row.recipe, amount, tooltipOptions: DrawParentRecipes(row.owner, LSs.LinkSummaryRecipeNestedUnder)) == Click.Left) {
+            string amount = DataUtils.FormatAmount(flow, unit);
+            DrawBelowHeader tooltip = DrawParentRecipes(row.owner, LSs.LinkSummaryRecipeNestedUnder, link is GroupLink);
+            if (gui.BuildFactorioObjectButtonWithText(row.recipe, amount, tooltipOptions: tooltip) == Click.Left) {
                 // Find the corresponding links associated with the clicked recipe,
                 IEnumerable<IObjectWithQuality<Goods>> goods = (isLinkOutput ? row.Products.Select(p => p.Goods) : row.Ingredients.Select(i => i.Goods))!;
-                Dictionary<IObjectWithQuality<Goods>, ProductionLink> links = goods
-                    .Select(goods => { row.FindLink(goods, out IProductionLink? link); return link as ProductionLink; })
+                Dictionary<IObjectWithQuality<Goods>, IProductionLink> links = goods
+                    .Select(goods => { row.FindLink(goods, out IProductionLink? link); return CanShow(link) ? link : null; })
                     .WhereNotNull()
                     .ToDictionary(x => x.goods);
                 links.Remove(link.goods); // except the current one, only applicable for recipes like kovarex that have catalysts.
 
                 // Jump to the only link, or offer a selection of links to inspect next.
-                if (row.FindLink(link.goods, out var otherLink) && otherLink != link && otherLink is ProductionLink destLink) {
-                    localNavigationHelper.NavigateTo(destLink);
+                if (row.FindLink(link.goods, out IProductionLink? otherLink) && otherLink != link && CanShow(otherLink)) {
+                    localNavigationHelper.NavigateTo(otherLink);
                 }
                 else if (links.Count == 1) {
                     localNavigationHelper.NavigateTo(links.First().Value);
@@ -229,13 +252,18 @@ public class ProductionLinkSummaryScreen : PseudoScreen, INavigationTarget, ICom
     /// </summary>
     /// <param name="table">The first table to consider when determining what recipe rows to report.</param>
     /// <param name="type">"link" or "recipe", for the text "This X is nested under:"</param>
+    /// <param name="showPage">If <see langword="true"/>, also shows the page of <paramref name="table"/>, for a recipe of a group link.</param>
     /// <returns>A <see cref="DrawBelowHeader"/> that will draw the appropriate information when called.</returns>
-    private static DrawBelowHeader DrawParentRecipes(ProductionTable table, LocalizableString0 type) => gui => {
+    private static DrawBelowHeader DrawParentRecipes(ProductionTable? table, LocalizableString0 type, bool showPage = false) => gui => {
         // Collect the parent recipes (equivalently, the table headers of all tables that contain table)
         Stack<RecipeRow> parents = new();
         while (table?.owner is RecipeRow row) {
             parents.Push(row);
             table = row.owner;
+        }
+
+        if (showPage && table?.owner is ProjectPage page) {
+            gui.BuildTextWithName(LSs.LinkSummaryRecipeOnPage, page.name);
         }
 
         if (parents.Count > 0) {
@@ -263,7 +291,7 @@ public class ProductionLinkSummaryScreen : PseudoScreen, INavigationTarget, ICom
     }
 
     [MemberNotNull(nameof(link), nameof(input), nameof(output))]
-    private void CalculateFlow(ProductionLink link) {
+    private void CalculateFlow(IProductionLink link) {
         // BuildFlow calls this via localNavigationHelper.NavigateTo while iterating over one of these lists. We must create new lists rather than editing the existing ones.
         List<(RecipeRow row, float flow)> input = [], output = [];
         totalInput = totalOutput = 0;
@@ -291,7 +319,8 @@ public class ProductionLinkSummaryScreen : PseudoScreen, INavigationTarget, ICom
     }
 
 
-    public static void Show(ProductionLink link) => MainScreen.Instance.ShowPseudoScreen(new ProductionLinkSummaryScreen(link));
+    /// <summary>Shows the summary of <paramref name="link"/>, a link of a sheet or of a page group.</summary>
+    public static void Show(IProductionLink link) => MainScreen.Instance.ShowPseudoScreen(new ProductionLinkSummaryScreen(link));
 
     public int Compare((RecipeRow row, float flow) x, (RecipeRow row, float flow) y) => y.flow.CompareTo(x.flow);
 }

@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System;
+using System.Collections.Generic;
 using System.Linq;
 using Yafc.I18n;
 using Yafc.Model;
@@ -15,16 +16,11 @@ public static class PageGroupWidgets {
     ];
 
     /// <summary>
-    /// Draws the choice of the algorithm of a <see cref="GroupLink"/> in a row, and returns <see langword="true"/> if the player chose another one.
+    /// Draws the choice of the algorithm of a <see cref="GroupLink"/>, one option below another, and returns <see langword="true"/> if the
+    /// player chose another one.
     /// </summary>
     public static bool BuildGroupAlgorithm(this ImGui gui, LinkAlgorithm algorithm, out LinkAlgorithm newAlgorithm) {
-        bool changed;
-        int newIndex;
-
-        using (gui.EnterRow()) {
-            changed = gui.BuildRadioGroup(AlgorithmOptions, (int)algorithm, out newIndex);
-        }
-
+        bool changed = gui.BuildRadioGroup(AlgorithmOptions, (int)algorithm, out int newIndex);
         newAlgorithm = (LinkAlgorithm)newIndex;
 
         return changed;
@@ -34,6 +30,9 @@ public static class PageGroupWidgets {
     /// Returns the name of <paramref name="algorithm"/>, as the choice of <see cref="BuildGroupAlgorithm"/> shows it.
     /// </summary>
     public static string AlgorithmName(LinkAlgorithm algorithm) => AlgorithmOptions[(int)algorithm].option;
+
+    /// <summary>Draws <paramref name="text"/> in one line, with <paramref name="name"/> in it in the accent color.</summary>
+    public static void BuildTextWithName(this ImGui gui, LocalizableString1 text, string name) => BuildTextWithNames(gui, text, null, centered: false, name);
 
     /// <summary>Draws <paramref name="text"/> as a centered header, with <paramref name="names"/> in it in the accent color.</summary>
     public static void BuildHeaderWithNames(this ImGui gui, LocalizableString text, params string[] names)
@@ -70,7 +69,77 @@ public static class PageGroupWidgets {
             }
 
             foreach ((string part, bool isName) in parts) {
-                gui.BuildText(part, new TextBlockDisplayStyle(font, Color: isName ? SchemeColor.Primary : SchemeColor.None));
+                // PrimaryAlt is the accent color that stands out from the background in both the light and the dark theme.
+                gui.BuildText(part, new TextBlockDisplayStyle(font, Color: isName ? SchemeColor.PrimaryAlt : SchemeColor.None));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Draws the line "Group <paramref name="group"/>" with the name of the group in the accent color, above texts about the group.
+    /// </summary>
+    public static void BuildGroupName(this ImGui gui, PageGroup group)
+        => gui.BuildTextWithName(LSs.GroupLinkGroup, group.name);
+
+    /// <summary>
+    /// Draws what a page exchanges with its group through <paramref name="link"/>, for a tooltip: the name of the group, whether the group
+    /// balances the goods or imports or exports them, and how much the pages of the group give and take.
+    /// </summary>
+    /// <param name="usedHere"><see langword="true"/> if the tooltip is for goods that the page uses, <see langword="false"/> if it makes them.</param>
+    public static void BuildGroupLinkInfo(this ImGui gui, GroupLink link, bool usedHere) {
+        gui.BuildGroupName(link.group);
+        string text = link.isConstraint ? (usedHere ? LSs.GroupLinkMadeBy : LSs.GroupLinkUsedBy)
+            : link.flags.HasFlags(ProductionLink.Flags.HasProduction) ? LSs.GroupLinkExported : LSs.GroupLinkImported;
+        gui.BuildText(text, TextBlockDisplayStyle.WrappedText);
+        gui.BuildGroupLinkFlows(link);
+        gui.AllocateSpacing();
+    }
+
+    /// <summary>
+    /// Draws how much the pages of the group give to <paramref name="link"/> and take from it, and, if the group does not balance them, how
+    /// much goes out of the group or comes from outside it, besides the goal.
+    /// </summary>
+    public static void BuildGroupLinkFlows(this ImGui gui, GroupLink link) {
+        if (!link.isConstraint) {
+            return;
+        }
+
+        UnitOfMeasure unit = link.goods.target.flowUnitOfMeasure;
+        gui.BuildText(LSs.GroupLinkFlows.L(DataUtils.FormatAmount(link.made, unit), DataUtils.FormatAmount(link.used, unit)), TextBlockDisplayStyle.WrappedText);
+        float rest = link.made - link.used - link.amount;
+        float threshold = 1e-4f * MathF.Max(1f, MathF.Max(link.made, link.used));
+
+        if (rest > threshold) {
+            gui.BuildText(LSs.GroupLinkSurplus.L(DataUtils.FormatAmount(rest, unit)), TextBlockDisplayStyle.WrappedText);
+        }
+        else if (rest < -threshold) {
+            gui.BuildText(LSs.GroupLinkShortage.L(DataUtils.FormatAmount(-rest, unit)), TextBlockDisplayStyle.WrappedText);
+        }
+    }
+
+    /// <summary>
+    /// Draws the settings of <paramref name="goods"/> in <paramref name="group"/>, for a menu: the name of the group, the algorithm and the goal.
+    /// </summary>
+    public static void BuildGroupGoodsSettings(this ImGui gui, PageGroup group, IObjectWithQuality<Goods> goods) {
+        gui.BuildGroupName(group);
+        gui.BuildText(LSs.GroupLinkDropdownLinked.L(goods.target.locName), TextBlockDisplayStyle.WrappedText);
+        // The menu may stay open while the group solves again, so it shows the settings, not the link of the last solve.
+        GroupGoods? settings = group.GetSettings(goods);
+        LinkAlgorithm algorithm = settings?.algorithm ?? LinkAlgorithm.Match;
+        float goal = settings?.amount ?? 0;
+
+        gui.BuildText(LSs.GroupLinkAlgorithm);
+
+        if (gui.BuildGroupAlgorithm(algorithm, out LinkAlgorithm newAlgorithm)) {
+            group.SetSettings(goods, newAlgorithm, goal);
+        }
+
+        using (gui.EnterRowWithHelpIcon(LSs.GroupLinkGoalHint)) {
+            gui.BuildText(LSs.GroupLinkGoal, topOffset: 0.5f);
+            DisplayAmount amount = new(goal, goods.target.flowUnitOfMeasure);
+
+            if (gui.BuildFloatInput(amount, TextBoxDisplayStyle.DefaultTextInput)) {
+                group.SetSettings(goods, algorithm, amount.Value);
             }
         }
     }

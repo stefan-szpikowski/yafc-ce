@@ -890,7 +890,7 @@ public enum LinkAlgorithm {
 /// An <see cref="IProductionLink"/> may or may not be visible to the user, and may or may not be saved in the project file.
 /// </summary>
 public interface IProductionLink {
-    internal LinkAlgorithm algorithm { get; }
+    LinkAlgorithm algorithm { get; }
     IObjectWithQuality<Goods> goods { get; }
     float amount { get; }
     internal int solverIndex { get; set; }
@@ -898,7 +898,7 @@ public interface IProductionLink {
     /// <summary>
     /// The recipes belonging to this production link
     /// </summary>
-    internal HashSet<ISolverRow> capturedRecipes { get; }
+    HashSet<ISolverRow> capturedRecipes { get; }
     internal float notMatchedFlow { get; set; }
     /// <summary>
     /// The table that owns this link, or <see langword="null"/> for a <see cref="GroupLink"/>, which links the pages of a <see cref="PageGroup"/>.
@@ -908,10 +908,10 @@ public interface IProductionLink {
     internal float linkFlow { set; }
 
     /// <summary>
-    /// The link that should be displayed when the user requests a link summary; <see langword="null"/> for a <see cref="GroupLink"/> and for
-    /// a link that the user does not see.
+    /// The link that should be displayed when the user requests a link summary; <see langword="null"/> for a link that the user does not
+    /// see.
     /// </summary>
-    ProductionLink? DisplayLink { get; }
+    IProductionLink? DisplayLink { get; }
 }
 
 /// <summary>
@@ -980,7 +980,7 @@ public class ProductionLink(ProductionTable group, IObjectWithQuality<Goods> goo
     float IProductionLink.notMatchedFlow { get => notMatchedFlow; set => notMatchedFlow = value; }
     float IProductionLink.linkFlow { set => linkFlow = value; }
     int IProductionLink.solverIndex { get; set; }
-    ProductionLink? IProductionLink.DisplayLink => this;
+    IProductionLink? IProductionLink.DisplayLink => this;
 
     public IEnumerable<string> LinkWarnings {
         get {

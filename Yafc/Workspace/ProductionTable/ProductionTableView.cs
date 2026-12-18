@@ -999,6 +999,18 @@ goodsHaveNoProduction:;
         content.RebuildLinkMap();
     }
 
+    /// <summary>
+    /// Links <paramref name="goods"/> in <paramref name="context"/> for a recipe that the player adds there, so that the recipe joins their flow. Goods
+    /// that the page group links stay linked in the group: a link in the table would keep them out of it.
+    /// </summary>
+    private void LinkForNewRecipe(ProductionTable context, IObjectWithQuality<Goods> goods) {
+        _ = context.FindLink(goods, out IProductionLink? link);
+
+        if (link is not GroupLink) {
+            RebuildIf(context.CreateLink(goods));
+        }
+    }
+
     /// <param name="recipe">If not <see langword="null"/>, the source icon for this dropdown is associated with this <see cref="RecipeRow"/>.
     /// If <see langword="null"/>, the icon is from a non-<see cref="RecipeRow"/> location, such as the desired products box or a collapsed
     /// sub-table.</param>
@@ -1020,7 +1032,7 @@ goodsHaveNoProduction:;
                 .FirstOrDefault();
 
             if (bestRecipe != null) {
-                RebuildIf(context.CreateLink(goods));
+                LinkForNewRecipe(context, goods);
                 context.AddRecipe(bestRecipe.With(goods.quality), DefaultVariantOrdering);
             }
             return;
@@ -1039,7 +1051,7 @@ goodsHaveNoProduction:;
 
         async void addRecipe(RecipeOrTechnology rec) {
             IObjectWithQuality<RecipeOrTechnology> qualityRecipe = rec.With(goods.quality);
-            RebuildIf(context.CreateLink(goods));
+            LinkForNewRecipe(context, goods);
 
             if (!context.Contains(qualityRecipe) || (await MessageBox.Show(LSs.ProductionTableAlertRecipeExists,
                 LSs.ProductionTableQueryAddCopy.L(rec.locName), LSs.ProductionTableAddCopy, LSs.Cancel)).GetValueOrDefault()) {
@@ -1234,11 +1246,16 @@ goodsHaveNoProduction:;
                 }
             }
 
-            if (iLink?.DisplayLink is ProductionLink displayLink && gui.BuildButton(LSs.ProductionTableViewLinkSummary) && gui.CloseDropdown()) {
+            if (iLink?.DisplayLink is IProductionLink displayLink && gui.BuildButton(LSs.ProductionTableViewLinkSummary) && gui.CloseDropdown()) {
                 ProductionLinkSummaryScreen.Show(displayLink);
             }
 
             if (link != null && link.owner == context) {
+                if (link.owner.owner is ProjectPage { group: PageGroup linkGroup } && linkGroup.links.Any(l => l.goods == link.goods)) {
+                    gui.BuildGroupName(linkGroup);
+                    gui.BuildText(LSs.GroupLinkKeepsOut.L(link.goods.target.locName), TextBlockDisplayStyle.WrappedText);
+                }
+
                 if (link.amount != 0) {
                     gui.BuildText(LSs.ProductionTableCannotUnlink.L(goods.target.locName), TextBlockDisplayStyle.WrappedText);
                 }
@@ -1262,6 +1279,9 @@ goodsHaveNoProduction:;
             else if (goods != null) {
                 if (link != null) {
                     gui.BuildText(LSs.ProductionTableLinkedInParent.L(goods.target.locName), TextBlockDisplayStyle.WrappedText);
+                }
+                else if (iLink is GroupLink groupLink) {
+                    BuildGroupLinkSettings(gui, groupLink.group, goods, context);
                 }
                 else if (iLink != null) {
                     string implicitLink = LSs.ProductionTableImplicitlyLinked.L(goods.target.locName, goods.quality.locName);
@@ -1567,14 +1587,14 @@ goodsHaveNoProduction:;
         SchemeColor iconColor;
         bool drawTransparent = false;
 
-        if (link != null) {
+        if (link is not (null or GroupLink { isImportOrExport: true })) {
             // The icon is part of a production link
             if ((link.flags & (ProductionLink.Flags.HasProductionAndConsumption | ProductionLink.Flags.LinkRecursiveNotMatched | ProductionLink.Flags.ChildNotMatched)) != ProductionLink.Flags.HasProductionAndConsumption) {
                 // The link has production and consumption sides, but either the production and consumption is not matched, or 'child was not matched'
                 iconColor = SchemeColor.Error;
             }
             // TODO (Yafc-CE/yafc-ce/issues/269): refactor enum check into explicit instead of ordinal instructions
-            else if (dropdownType >= ProductDropdownType.Product && CheckPossibleOverproducing(link as ProductionLink)) {
+            else if (dropdownType >= ProductDropdownType.Product && CheckPossibleOverproducing(link)) {
                 // Actual overproduction occurred in the recipe
                 iconColor = SchemeColor.Magenta;
             }
@@ -1586,10 +1606,10 @@ goodsHaveNoProduction:;
                 // Regular (nothing going on) linked icon
                 iconColor = SchemeColor.Primary;
             }
-            drawTransparent = link is not ProductionLink;
+            drawTransparent = link is not ProductionLink and not GroupLink;
         }
         else {
-            // The icon is not part of a production link
+            // The icon is not part of a production link, or its link has no effect
             iconColor = goods.IsSourceResource() ? SchemeColor.Green : SchemeColor.None;
         }
 
@@ -1606,6 +1626,11 @@ goodsHaveNoProduction:;
 
         GoodsWithAmountEvent evt;
         DisplayAmount displayAmount = new(amount, goods?.target.flowUnitOfMeasure ?? UnitOfMeasure.None);
+
+        if (link is GroupLink groupLink) {
+            bool used = dropdownType is ProductDropdownType.Ingredient or ProductDropdownType.Fuel or ProductDropdownType.DesiredIngredient;
+            tooltipOptions.DrawBelowHeader += gui => gui.BuildGroupLinkInfo(groupLink, used);
+        }
 
         if (link?.LinkWarnings is IEnumerable<string> warnings) {
             tooltipOptions.DrawBelowHeader += gui => {
@@ -1648,7 +1673,19 @@ goodsHaveNoProduction:;
     /// <summary>
     /// Checks some criteria that are necessary but not sufficient to consider something overproduced.
     /// </summary>
-    private static bool CheckPossibleOverproducing(ProductionLink? link) => link?.algorithm == LinkAlgorithm.AllowOverProduction && link.flags.HasFlag(ProductionLink.Flags.LinkNotMatched);
+    private static bool CheckPossibleOverproducing(IProductionLink? link) => link?.algorithm == LinkAlgorithm.AllowOverProduction && link.flags.HasFlag(ProductionLink.Flags.LinkNotMatched);
+
+    /// <summary>
+    /// Draws the settings of <paramref name="goods"/> in <paramref name="group"/> in the menu of goods that the group links, and the button that
+    /// keeps them on the page instead.
+    /// </summary>
+    private void BuildGroupLinkSettings(ImGui gui, PageGroup group, IObjectWithQuality<Goods> goods, ProductionTable context) {
+        gui.BuildGroupGoodsSettings(group, goods);
+
+        if (goods.target.isLinkable && gui.BuildButton(LSs.GroupLinkCreateLocalLink).WithTooltip(gui, LSs.GroupLinkCreateLocalLinkHint) && gui.CloseDropdown()) {
+            RebuildIf(context.CreateLink(goods));
+        }
+    }
 
     /// <param name="isForSummary">If <see langword="true"/>, this call is for a summary box, at the top of a root-level or nested table.
     /// If <see langword="false"/>, this call is for collapsed recipe row.</param>
@@ -1667,7 +1704,8 @@ goodsHaveNoProduction:;
         for (int i = firstProduct; i < flow.Length; i++) {
             float amt = flow[i].amount;
 
-            if (isForSummary && flow[i].link is IProductionLink link) {
+            // A page does not subtract a goal of its group: the goal belongs to the whole group, and the page gives the group all that it makes.
+            if (isForSummary && flow[i].link is IProductionLink link and not GroupLink) {
                 amt -= table.ShownAmount(link);
             }
 
@@ -2031,6 +2069,12 @@ goodsHaveNoProduction:;
             return;
         }
 
+        if (model.owner is ProjectPage { group: not null }) {
+            BuildRangeAnalysisButtonInGroup(gui);
+
+            return;
+        }
+
         bool enabled = model.rangeAnalysisEnabled;
         (string status, string? hint, SchemeColor color) = enabled ? DescribeRangeAnalysis(model)
             : (LSs.RangeAnalysisOff, null, SchemeColor.BackgroundTextFaint);
@@ -2052,6 +2096,22 @@ goodsHaveNoProduction:;
         }
         else if (evt == ButtonEvent.Click) {
             model.rangeAnalysisEnabled = !enabled;
+        }
+    }
+
+    /// <summary>
+    /// Builds the button of the range analysis mode for a page in a group, which does not use the mode yet.
+    /// </summary>
+    private static void BuildRangeAnalysisButtonInGroup(ImGui gui) {
+        Rect cell = gui.statePosition;
+        Rect rect = new Rect(cell.X + ((cell.Width - 2f) / 2), cell.Y - 0.1f, 2f, 2f);
+
+        if (gui.isBuilding) {
+            gui.DrawIcon(rect, Icon.Search, SchemeColor.BackgroundTextFaint);
+        }
+
+        if (gui.BuildButton(rect, SchemeColor.None, SchemeColor.None) == ButtonEvent.MouseOver) {
+            gui.ShowTooltip(rect, LSs.RangeAnalysisNotInGroups, 25f);
         }
     }
 

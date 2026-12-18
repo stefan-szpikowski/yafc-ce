@@ -8,18 +8,24 @@ namespace Yafc.Model;
 /// they are not saved.
 /// </summary>
 public sealed class GroupLink : IProductionLink {
-    internal GroupLink(IObjectWithQuality<Goods> goods, GroupGoods? settings) {
+    internal GroupLink(PageGroup group, IObjectWithQuality<Goods> goods, GroupGoods? settings) {
+        this.group = group;
         this.goods = goods;
         algorithm = settings?.algorithm ?? LinkAlgorithm.Match;
         amount = settings?.amount ?? 0;
     }
 
+    public PageGroup group { get; }
     public IObjectWithQuality<Goods> goods { get; }
     public LinkAlgorithm algorithm { get; }
     /// <summary>
     /// The goal of the group for these goods (see <see cref="GroupGoods.amount"/>).
     /// </summary>
     public float amount { get; }
+    /// <summary>How much of these goods the pages give to the group after their own use, from the last solve.</summary>
+    public float made { get; internal set; }
+    /// <summary>How much of these goods the pages take from the group after their own production, from the last solve.</summary>
+    public float used { get; internal set; }
     /// <summary>
     /// <see langword="true"/> if the group both makes and uses these goods (counting the goal), so this link constrains the solution.
     /// Otherwise the group imports or exports the goods freely.
@@ -30,6 +36,10 @@ public sealed class GroupLink : IProductionLink {
     /// goods that a negative goal imports.
     /// </summary>
     public bool goalHasNoEffect => amount != 0 && !isConstraint;
+    /// <summary>
+    /// <see langword="true"/> if the group has no goal for these goods and only imports or exports them, like goods without a link.
+    /// </summary>
+    public bool isImportOrExport => amount == 0 && !isConstraint;
     public ProductionLink.Flags flags { get; internal set; }
     public float notMatchedFlow { get; internal set; }
     public HashSet<ISolverRow> capturedRecipes { get; } = [];
@@ -50,5 +60,5 @@ public sealed class GroupLink : IProductionLink {
     float IProductionLink.linkFlow { set { } }
     int IProductionLink.solverIndex { get; set; }
     ProductionTable? IProductionLink.owner => null;
-    ProductionLink? IProductionLink.DisplayLink => null;
+    IProductionLink? IProductionLink.DisplayLink => this;
 }

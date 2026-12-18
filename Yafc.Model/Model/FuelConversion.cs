@@ -79,5 +79,5 @@ internal sealed class FuelEnergyLink(RecipeRow row) : IProductionLink {
     public ProductionTable owner => row.owner;
     public ProductionLink.Flags flags { get; set; }
     public IEnumerable<string> LinkWarnings => [];
-    public ProductionLink? DisplayLink => null;
+    public IProductionLink? DisplayLink => null;
 }

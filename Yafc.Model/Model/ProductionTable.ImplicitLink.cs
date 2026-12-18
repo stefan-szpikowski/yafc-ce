@@ -50,6 +50,6 @@ public partial class ProductionTable {
         /// </summary>
         public IEnumerable<string> LinkWarnings { get; } = [];
 
-        public ProductionLink DisplayLink { get; } = displayLink;
+        public IProductionLink DisplayLink { get; } = displayLink;
     }
 }
