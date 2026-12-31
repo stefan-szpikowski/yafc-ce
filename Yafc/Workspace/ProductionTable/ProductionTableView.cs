@@ -1212,36 +1212,10 @@ goodsHaveNoProduction:;
                 link.RecordUndo().algorithm = newValue ? LinkAlgorithm.AllowOverProduction : LinkAlgorithm.Match;
             }
 
-            if (type == ProductDropdownType.DesiredProduct && link != null && model.IsChest(link)) {
-                using (gui.EnterRowWithHelpIcon(LSs.RangeAnalysisMinimumHint)) {
-                    gui.BuildText(LSs.RangeAnalysisMinimum, topOffset: 0.5f);
-                    DisplayAmount minimum = new(link.rangeMin, goods.target.flowUnitOfMeasure);
-
-                    if (gui.BuildFloatInput(minimum, TextBoxDisplayStyle.DefaultTextInput) && minimum.Value >= 0) {
-                        link.RecordUndo().amountMin = Math.Min(minimum.Value, link.amount);
-                        // Show the new value (formatted) at once, in this field and in the amount under the chest, not after the analysis.
-                        gui.Rebuild();
-                        targetGui.Rebuild();
-                    }
-                }
-
-                // A chest with a fixed target (minimum = amount) is the same when full, so it has no scenarios of its own.
-                if (link.rangeMin < link.amount) {
-                    bool full = model.scenario?.IsFull(link) == true;
-
-                    if (gui.BuildButton(full ? LSs.RangeAnalysisShowChestRequesting : LSs.RangeAnalysisShowChestFull)
-                        .WithTooltip(gui, LSs.RangeAnalysisShowChestToggledHint) && gui.CloseDropdown()) {
-
-                        model.ShowChestToggled(link);
-                    }
-
-                    // With one chest that can be full, it requests alone in the nominal state.
-                    if (model.VariableChests().Skip(1).Any()
-                        && gui.BuildButton(LSs.RangeAnalysisShowAlone).WithTooltip(gui, LSs.RangeAnalysisShowAloneHint) && gui.CloseDropdown()) {
-
-                        model.ShowChestAlone(link);
-                    }
-                }
+            if (type == ProductDropdownType.DesiredProduct && link != null && model.IsChest(link) && gui.BuildChestSettings(model, link)) {
+                // Show the new minimum (formatted) at once, in its field and in the amount under the chest, not after the analysis.
+                gui.Rebuild();
+                targetGui.Rebuild();
             }
 
             if (iLink?.DisplayLink is IProductionLink displayLink && gui.BuildButton(LSs.ProductionTableViewLinkSummary) && gui.CloseDropdown()) {
@@ -1416,45 +1390,14 @@ goodsHaveNoProduction:;
         }
     }
 
-    /// <summary>
-    /// Draws a desired product of the root table in the range analysis mode: an output chest with the range "min–max". In a chest
-    /// scenario, a full chest shows its minimum in grey.
-    /// </summary>
+    /// <summary>Draws a desired product of the root table in the range analysis mode, as an output chest.</summary>
     private void DrawChest(ImGui gui, ProductionLink element, SchemeColor iconColor, ObjectTooltipOptions tooltipOptions) {
-        UnitOfMeasure unit = element.goods.target.flowUnitOfMeasure;
-        string text = DataUtils.FormatAmountRange(element.rangeMin, element.amount, unit);
-
-        if (model.scenario?.IsFull(element) == true) {
-            // A full chest is grey, unless its link is unbalanced: then the red of the imbalance is more important.
-            if (!element.flags.HasFlags(ProductionLink.Flags.LinkNotMatched)) {
-                iconColor = SchemeColor.Grey;
-            }
-
-            string full = LSs.RangeAnalysisFullChest.L(DataUtils.FormatAmount(element.rangeMin, unit), DataUtils.FormatAmount(element.amount, unit));
-            tooltipOptions.DrawBelowHeader += gui => gui.BuildText(full, TextBlockDisplayStyle.WrappedText);
-        }
-
-        if ((model.scenario ?? model.rangeAnalysis?.finishedResult?.baseScenario) is { stall: true } stalled && stalled.slowestGoals.Contains(element)) {
-            tooltipOptions.DrawBelowHeader += gui => gui.BuildText(LSs.RangeAnalysisChestStalled, TextBlockDisplayStyle.WrappedText);
-        }
-
-        switch (gui.BuildFactorioObjectWithEditableText(element.goods, text, out string newText, ButtonDisplayStyle.ProductionTableScaled(iconColor),
-            tooltipOptions)) {
-
+        switch (gui.BuildChest(model, element, iconColor, tooltipOptions)) {
             case GoodsWithAmountEvent.LeftButtonClick:
                 OpenProductDropdown(gui, gui.lastRect, element.goods, element.amount, element, ProductDropdownType.DesiredProduct, null, element.owner);
                 break;
             case GoodsWithAmountEvent.RightButtonClick:
                 RebuildIf(element.Destroy());
-                break;
-            case GoodsWithAmountEvent.TextEditing when DataUtils.TryParseAmountRange(newText, out float? min, out float max, unit) && max != 0:
-                // A single amount changes the maximum and keeps the minimum (limited to the new maximum).
-                element.RecordUndo().amount = max;
-
-                if (min != null || element.amountMin > max) {
-                    element.amountMin = min ?? max;
-                }
-
                 break;
         }
     }
@@ -1837,7 +1780,7 @@ goodsHaveNoProduction:;
 
     protected override void BuildHeader(ImGui gui) {
         base.BuildHeader(gui);
-        BuildRangeAnalysisHeader(gui);
+        BuildRangeAnalysisHeader(gui, model);
         flatHierarchyBuilder.BuildHeader(gui);
     }
 
@@ -1848,7 +1791,7 @@ goodsHaveNoProduction:;
     /// scenario has the light version of the color. The banner links to the witness that the player opened (or else the best one), and to a
     /// worse witness found later; the details are in the tooltip of its text.
     /// </summary>
-    private void BuildRangeAnalysisHeader(ImGui gui) {
+    internal static void BuildRangeAnalysisHeader(ImGui gui, ProductionTable? model) {
         if (model == null || !model.rangeAnalysisEnabled) {
             return;
         }
@@ -2063,15 +2006,22 @@ goodsHaveNoProduction:;
             return;
         }
 
+        // The same size and position as the menu buttons of the other column headers (TextDataColumn.BuildHeader).
+        Rect cell = gui.statePosition;
+        BuildRangeAnalysisButton(gui, model, new Rect(cell.X + ((cell.Width - RangeAnalysisButtonSize) / 2), cell.Y - 0.1f,
+            RangeAnalysisButtonSize, RangeAnalysisButtonSize));
+    }
+
+    /// <summary>The size of the button that switches the range analysis mode.</summary>
+    internal const float RangeAnalysisButtonSize = 2f;
+
+    /// <summary>Builds the button that switches the range analysis mode of <paramref name="model"/> in <paramref name="rect"/>.</summary>
+    internal static void BuildRangeAnalysisButton(ImGui gui, ProductionTable model, Rect rect) {
         bool enabled = model.rangeAnalysisEnabled;
         (string status, string? hint, SchemeColor color) = enabled ? DescribeRangeAnalysis(model)
             : (LSs.RangeAnalysisOff, null, SchemeColor.BackgroundTextFaint);
         string tooltip = LSs.RangeAnalysis + ": " + status + (hint == null ? "" : "\n" + hint) + "\n\n" + LSs.RangeAnalysisHint + "\n\n"
             + (enabled ? LSs.RangeAnalysisClickToSwitchOff : LSs.RangeAnalysisClickToSwitchOn);
-
-        // The same size and position as the menu buttons of the other column headers (TextDataColumn.BuildHeader).
-        Rect cell = gui.statePosition;
-        Rect rect = new Rect(cell.X + ((cell.Width - 2f) / 2), cell.Y - 0.1f, 2f, 2f);
 
         if (gui.isBuilding) {
             gui.DrawIcon(rect, Icon.Chest, color);
@@ -2092,7 +2042,7 @@ goodsHaveNoProduction:;
     /// </summary>
     private static void BuildRangeAnalysisButtonInGroup(ImGui gui) {
         Rect cell = gui.statePosition;
-        Rect rect = new Rect(cell.X + ((cell.Width - 2f) / 2), cell.Y - 0.1f, 2f, 2f);
+        Rect rect = new Rect(cell.X + ((cell.Width - RangeAnalysisButtonSize) / 2), cell.Y - 0.1f, RangeAnalysisButtonSize, RangeAnalysisButtonSize);
 
         if (gui.isBuilding) {
             gui.DrawIcon(rect, Icon.Search, SchemeColor.BackgroundTextFaint);
