@@ -260,13 +260,41 @@ public class PageGroupSolveTests {
         GroupPages pages = CreateGroup();
         (_, ProductionTable nested) = AddNestedTable(pages.producerTable);
         _ = AddRecipe(nested, "recipe", 10f);
-        _ = CreateLink(nested, "ash");
+        ProductionLink nestedAsh = CreateLink(nested, "ash");
 
         pages.producerPage.SetActive();
 
         GroupLink ash = GetGroupLink(pages.group, Ash());
         Assert.True(ash.flags.HasFlag(ProductionLink.Flags.ChildNotMatched));
+        Assert.Equal([LSs.LinkWarningUnmatchedPageLink.L()], ash.LinkWarnings);
+        Assert.Equal([LSs.LinkWarningNoConsumption.L(), LSs.LinkMessageRemoveToLinkWithGroup.L()], nestedAsh.LinkWarnings);
         Assert.Equal(10 * AshPerBuilding / AshPerConsumerRun, pages.consumer.recipesPerSecond, 6);
+    }
+
+    // Without the nested link, the ash would go to the link of the page, and not to the group.
+    [Fact]
+    public void LinkWarnings_OfANestedLinkUnderAPageLink_SuggestToLinkWithThePage() {
+        GroupPages pages = CreateGroup();
+        (_, ProductionTable nested) = AddNestedTable(pages.producerTable);
+        _ = AddRecipe(nested, "recipe", 10f);
+        ProductionLink nestedAsh = CreateLink(nested, "ash");
+        _ = CreateLink(pages.producerTable, "ash");
+
+        pages.producerPage.SetActive();
+
+        Assert.Equal([LSs.LinkWarningNoConsumption.L(), LSs.LinkMessageRemoveToLinkWithParent.L()], nestedAsh.LinkWarnings);
+    }
+
+    [Fact]
+    public void LinkWarnings_OfAPageLinkOfGoodsThatTheGroupDoesNotLink_DoNotSuggestToLinkWithTheGroup() {
+        GroupPages pages = CreateGroup();
+        ProductionLink pageAsh = CreateLink(pages.producerTable, "ash");
+        pages.project.SetPageGroup(pages.consumerPage, null);
+
+        pages.producerPage.SetActive();
+
+        Assert.DoesNotContain(pages.group.links, l => l.goods == Ash());
+        Assert.Equal([LSs.LinkWarningNoConsumption.L()], pageAsh.LinkWarnings);
     }
 
     // One page links its ash itself, but it only makes or only uses it, so its ash flows past the group's link.
@@ -285,6 +313,9 @@ public class PageGroupSolveTests {
         Assert.Equal(pageFlow | ProductionLink.Flags.LinkNotMatched, pageAsh.flags);
         GroupLink ash = GetGroupLink(pages.group, Ash());
         Assert.Equal(groupFlow | ProductionLink.Flags.LinkNotMatched | ProductionLink.Flags.ChildNotMatched, ash.flags);
+        string missingSide = linkOnProducerPage ? LSs.LinkWarningNoConsumption : LSs.LinkWarningNoProduction;
+        Assert.Equal([missingSide, LSs.LinkMessageRemoveToLinkWithGroup.L()], pageAsh.LinkWarnings);
+        Assert.Equal([LSs.LinkWarningUnmatchedPageLink.L()], ash.LinkWarnings);
     }
 
     // The producer page uses all of its ash itself, so the ash of the group only goes from the new page to the consumer page.
@@ -538,7 +569,7 @@ public class PageGroupSolveTests {
 
     // A group link explains why it is not matched, like a link of a page.
     [Theory]
-    [InlineData(ProductionLink.Flags.ChildNotMatched, 0f, "link-warning-unmatched-nested-link")]
+    [InlineData(ProductionLink.Flags.ChildNotMatched, 0f, "link-warning-unmatched-page-link")]
     [InlineData(ProductionLink.Flags.LinkRecursiveNotMatched, -1f, "link-warning-negative-feedback")]
     [InlineData(ProductionLink.Flags.LinkRecursiveNotMatched, 1f, "link-warning-needs-overproduction")]
     public void LinkWarnings_OfALinkThatIsNotMatched_ExplainWhy(ProductionLink.Flags flag, float notMatchedFlow, string expectedKey) {

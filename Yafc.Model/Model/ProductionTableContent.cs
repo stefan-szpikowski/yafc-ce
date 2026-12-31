@@ -994,12 +994,17 @@ public class ProductionLink(ProductionTable group, IObjectWithQuality<Goods> goo
                 yield return LSs.LinkWarningNoConsumption;
             }
 
-            foreach (string warning in NotMatchedWarnings(flags, notMatchedFlow)) {
+            foreach (string warning in NotMatchedWarnings(flags, notMatchedFlow, LSs.LinkWarningUnmatchedNestedLink)) {
                 yield return warning;
             }
 
-            if (!flags.HasFlags(Flags.HasProductionAndConsumption) && owner.owner is RecipeRow recipeRow && recipeRow.FindLink(goods, out _)) {
-                yield return LSs.LinkMessageRemoveToLinkWithParent;
+            if (!flags.HasFlags(Flags.HasProductionAndConsumption)) {
+                if (owner.FindParentLink(goods, out IProductionLink? parent) && parent is GroupLink) {
+                    yield return LSs.LinkMessageRemoveToLinkWithGroup;
+                }
+                else if (owner.owner is RecipeRow recipeRow && recipeRow.FindLink(goods, out _)) {
+                    yield return LSs.LinkMessageRemoveToLinkWithParent;
+                }
             }
         }
     }
@@ -1007,9 +1012,10 @@ public class ProductionLink(ProductionTable group, IObjectWithQuality<Goods> goo
     /// <summary>
     /// Returns the warnings of a link that is not matched, because of a nested link or because the solver could not balance it.
     /// </summary>
-    internal static IEnumerable<string> NotMatchedWarnings(Flags flags, float notMatchedFlow) {
+    /// <param name="childNotMatched">The warning for <see cref="Flags.ChildNotMatched"/>, which says where the nested link is.</param>
+    internal static IEnumerable<string> NotMatchedWarnings(Flags flags, float notMatchedFlow, string childNotMatched) {
         if (flags.HasFlags(Flags.ChildNotMatched)) {
-            yield return LSs.LinkWarningUnmatchedNestedLink;
+            yield return childNotMatched;
         }
 
         if (flags.HasFlags(Flags.LinkRecursiveNotMatched)) {

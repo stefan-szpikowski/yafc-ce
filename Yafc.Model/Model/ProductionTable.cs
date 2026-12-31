@@ -1266,7 +1266,7 @@ match:
     /// <summary>
     /// Finds the link of <paramref name="goods"/> outside this table: the link of the closest table that contains it, or of the group of the page.
     /// </summary>
-    private bool FindParentLink(IObjectWithQuality<Goods> goods, [MaybeNullWhen(false)] out IProductionLink link) {
+    internal bool FindParentLink(IObjectWithQuality<Goods> goods, [MaybeNullWhen(false)] out IProductionLink link) {
         switch (owner) {
             case RecipeRow row:
                 return row.owner.FindLink(goods, out link);

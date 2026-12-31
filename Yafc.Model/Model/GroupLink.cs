@@ -55,7 +55,7 @@ public sealed class GroupLink : IProductionLink {
                 yield return flags.HasFlags(ProductionLink.Flags.HasProduction) ? LSs.LinkWarningNoConsumption : LSs.LinkWarningNoProduction;
             }
 
-            foreach (string warning in ProductionLink.NotMatchedWarnings(flags, notMatchedFlow)) {
+            foreach (string warning in ProductionLink.NotMatchedWarnings(flags, notMatchedFlow, LSs.LinkWarningUnmatchedPageLink)) {
                 yield return warning;
             }
         }
