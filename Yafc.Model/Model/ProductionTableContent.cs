@@ -486,9 +486,12 @@ public sealed partial class RecipeRow : ModelObject<ProductionTable>, IGroupedEl
 
     /// <summary>
     /// The <see cref="fuel"/> with its consumption and link. For a row with several fuels, this is the first entry of <see cref="FuelsInformation"/>.
+    /// The link comes from the last solve, or is the current one if this row is disabled and so not in the solve.
     /// </summary>
     public RecipeRowIngredient FuelInformation
-        => hasSeveralFuels ? FuelsInformation.First() : new(fuel, fuelUsagePerSecond, links.fuel, (fuel?.target as Fluid)?.variants?.ToArray());
+        => hasSeveralFuels
+            ? FuelsInformation.First()
+            : new(fuel, fuelUsagePerSecond, hierarchyEnabled ? links.fuel : FindCurrentLink(fuel), (fuel?.target as Fluid)?.variants?.ToArray());
 
     public IEnumerable<RecipeRowIngredient> Ingredients {
         get {

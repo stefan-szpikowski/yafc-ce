@@ -227,6 +227,7 @@ public sealed partial class RecipeRow {
 
     /// <summary>
     /// Each of the <see cref="fuels"/> with its consumption and link. A row with one fuel (or none) has one entry, the <see cref="FuelInformation"/>.
+    /// A fuel that is not in the last solve, as in a disabled row, has its current link.
     /// </summary>
     public IEnumerable<RecipeRowIngredient> FuelsInformation {
         get {
@@ -236,11 +237,15 @@ public sealed partial class RecipeRow {
 
             return fuels.Select(f => {
                 FuelConversion? conversion = fuelConversions.Find(c => c.burnedFuel == f);
+                ProductionLink? link = conversion is null ? FindCurrentLink(f) : conversion.fuelLink;
 
-                return new RecipeRowIngredient(f, (float)(conversion?.fuelPerSecond ?? 0), conversion?.fuelLink, (f.target as Fluid)?.variants?.ToArray());
+                return new RecipeRowIngredient(f, (float)(conversion?.fuelPerSecond ?? 0), link, (f.target as Fluid)?.variants?.ToArray());
             });
         }
     }
+
+    private ProductionLink? FindCurrentLink(IObjectWithQuality<Goods>? goods)
+        => goods is not null && FindLink(goods, out IProductionLink? link) ? link as ProductionLink : null;
 
     /// <summary>
     /// The entries of <see cref="FuelsInformation"/> of the fuels that this row burns, or the first entry if it burns none.

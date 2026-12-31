@@ -23,6 +23,8 @@ Version:
 Date:
     Features:
         - Add the ability to drag the fuels of a fuel set in the Fuel sets window, to change which of them recipes prefer at equal cost.
+    Bugfixes:
+        - Fix fuels of disabled recipes that could look and act as not linked, for example after opening the project or in a recipe with several fuels.
 ----------------------------------------------------------------------------------------------------------------------
 Version: 2.22.0
 Date: 30 December 2026

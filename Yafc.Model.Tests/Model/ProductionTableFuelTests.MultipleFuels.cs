@@ -111,6 +111,42 @@ public partial class ProductionTableFuelTests {
         AssertFuels(row, ("coal", 0f), ("canister", 0.075f));
     }
 
+    [Theory]
+    [InlineData("coal")]
+    [InlineData("coal", "canister")]
+    public async Task FuelsInformation_DisabledRow_HasTheCurrentLink(params string[] fuels) {
+        (ProductionTable table, ProjectPage page) = CreatePage();
+        RecipeRow row = AddSmelter(table, fuels);
+        _ = CreateLink(table, "plate", 1f);
+        ProductionLink coal = CreateLink(table, "coal", 0f);
+        Assert.Null(await table.Solve(page));
+
+        row.enabled = false;
+        Assert.Null(await table.Solve(page));
+
+        Assert.Same(coal, row.FuelInformation.Link);
+        Assert.Same(coal, row.FuelsInformation.First().Link);
+
+        Assert.True(coal.Destroy());
+
+        Assert.Null(row.FuelInformation.Link);
+
+        Assert.True(table.CreateLink(Goods("coal")));
+
+        Assert.Same(table.linkMap[Goods("coal")], row.FuelInformation.Link);
+    }
+
+    [Fact]
+    public async Task FuelsInformation_FuelWithoutEnergy_HasTheCurrentLink() {
+        (ProductionTable table, ProjectPage page) = CreatePage();
+        RecipeRow row = AddSmelter(table, "coal", "plate"); // A plate has no fuel value.
+        ProductionLink plate = CreateLink(table, "plate", 1f);
+
+        Assert.Null(await table.Solve(page));
+
+        Assert.Same(plate, row.FuelsInformation.Last().Link);
+    }
+
     [Fact]
     public async Task BurnedFuelsInformation_HasTheBurnedFuelsOrElseTheFirstOne() {
         (ProductionTable table, ProjectPage page) = CreatePage();
